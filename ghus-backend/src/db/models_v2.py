@@ -651,50 +651,8 @@ class EventClaim(V2Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class StrategicEntity(V2Base):
-    __tablename__ = "strategic_entity"
-
-    strategic_entity_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
-    canonical_name: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
-    alternate_names: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, nullable=False)
-    parent_strategic_entity_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("strategic_entity.strategic_entity_id")
-    )
-    entity_group: Mapped[str] = mapped_column(Text, nullable=False)
-    source_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("source.source_id"), nullable=False
-    )
-    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class ActorStrategicConnectionCheck(V2Base):
-    __tablename__ = "actor_strategic_connection_check"
-
-    connection_check_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
-    actor_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("actor.actor_id"), nullable=False
-    )
-    topic_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("topic.topic_id")
-    )
-    layer: Mapped[int] = mapped_column(nullable=False)
-    state: Mapped[str] = mapped_column(Text, nullable=False)
-    strategic_entity_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("strategic_entity.strategic_entity_id")
-    )
-    connection_kind: Mapped[str | None] = mapped_column(Text)
-    source_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("source.source_id")
-    )
-    fetched_document_ids: Mapped[list[uuid.UUID]] = mapped_column(
-        ARRAY(UUID(as_uuid=True)), default=list
-    )
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class HubCenterReview(V2Base):

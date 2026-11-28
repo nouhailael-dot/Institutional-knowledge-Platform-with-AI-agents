@@ -236,18 +236,12 @@ LINK_TYPES: tuple[tuple[str, str, bool], ...] = (
     ("collaborates_with", "Collaborates with", False),
     ("organizes", "Organizes", False),
     ("participates_in", "Participates in", False),
-    # The stored code is `connected_to_um6p_ocp`: that is what the entity_edge
-    # CHECK constraint allows, so it is what arrives from the database. The
-    # Guide writes the label with "Entity" on the end, which is what we display.
-    ("connected_to_um6p_ocp", "Connected to UM6P/OCP Entity", False),
+    # 830: "Connected to UM6P/OCP Entity" is gone with the UM6P/OCP master list
+    # (strategic_entity); an organization's UM6P/OCP connection is its own box.
 )
 
-# Appendix B of the Guide spells this code with a trailing `_entity`; the
-# database does not. Accepting both keeps a record written under either spelling
-# displaying its real label instead of a raw code.
-LINK_TYPE_ALIASES: dict[str, str] = {
-    "connected_to_um6p_ocp_entity": "connected_to_um6p_ocp",
-}
+# Other spellings of a link code that should still show the real label (none since 830).
+LINK_TYPE_ALIASES: dict[str, str] = {}
 PARENT_LINK_TYPES: tuple[str, ...] = tuple(
     code for code, _label, is_parent in LINK_TYPES if is_parent
 )

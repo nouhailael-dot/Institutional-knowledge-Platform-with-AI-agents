@@ -380,8 +380,9 @@ def test_only_unit_of_and_operated_by_are_parenthood():
     assert "affiliated_with" in non_parent
 
 
-def test_all_eleven_guide_link_types_are_present():
-    assert len(LINK_TYPES) == 11
+def test_the_ten_guide_link_types_are_present():
+    # 830 removed the eleventh, "Connected to UM6P/OCP Entity", with its master list.
+    assert len(LINK_TYPES) == 10
     # These codes are the ones the database stores: they match the
     # entity_edge_relationship_type_check constraint in the Architecture V2
     # target schema exactly. Appendix B of the Guide spells the last one with a
@@ -390,10 +391,9 @@ def test_all_eleven_guide_link_types_are_present():
     assert {code for code, _label, _p in LINK_TYPES} == {
         "unit_of", "operated_by", "affiliated_with", "member_of", "portfolio_of",
         "spinout_of", "funded_by", "collaborates_with", "organizes", "participates_in",
-        "connected_to_um6p_ocp",
     }
-    assert LINK_TYPE_ALIASES == {"connected_to_um6p_ocp_entity": "connected_to_um6p_ocp"}
-    assert LINK_TYPE_LABELS["connected_to_um6p_ocp"] == "Connected to UM6P/OCP Entity"
+    assert LINK_TYPE_ALIASES == {}
+    assert "connected_to_um6p_ocp" not in LINK_TYPE_LABELS
 
 
 def test_the_six_missingness_words_are_distinct():

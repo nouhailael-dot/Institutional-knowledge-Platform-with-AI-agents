@@ -211,20 +211,6 @@ CANONICAL_ENTITY_TABLES = tuple(model.__tablename__ for model in CANONICAL_ENTIT
 # STRATEGIC ALIGNMENT ENTITIES
 # ============================================================
 
-class StrategicDocument(Base):
-    """Uploaded OCP, UM6P, GHUS strategy documents. Powers RAG."""
-    __tablename__ = "strategic_document"
-
-    document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    title: Mapped[str] = mapped_column(String(500), nullable=False)
-    source_organization: Mapped[Optional[str]] = mapped_column(String(60))
-    document_type: Mapped[Optional[str]] = mapped_column(String(60))
-    upload_date: Mapped[Optional[datetime]] = mapped_column(Date)
-    full_text: Mapped[Optional[str]] = mapped_column(Text)
-    extracted_themes: Mapped[Optional[list[str]]] = mapped_column(ARRAY(String(200)))
-    storage_uri: Mapped[Optional[str]] = mapped_column(String(500))
-    source_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("source.source_id"))
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
 class Challenge(Base):
@@ -238,7 +224,8 @@ class Challenge(Base):
     description: Mapped[Optional[str]] = mapped_column(Text)
     target_sectors: Mapped[Optional[list[str]]] = mapped_column(ARRAY(String(20)))
     target_technologies: Mapped[Optional[list[str]]] = mapped_column(ARRAY(String(200)))
-    source_document_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("strategic_document.document_id"))
+    # strategic_document is gone (830); challenge itself was removed by 820.
+    source_document_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True))
     created_date: Mapped[Optional[datetime]] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 

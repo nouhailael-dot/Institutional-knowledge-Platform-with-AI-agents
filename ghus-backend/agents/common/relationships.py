@@ -26,11 +26,8 @@ RELATIONSHIP_ENDPOINTS: dict[str, frozenset[tuple[str, str]]] = {
     "collaborates_with": frozenset({("actor", "actor")}),
     "organizes": frozenset({("actor", "event")}),
     "participates_in": frozenset({("actor", "event"), ("person", "event")}),
-    "connected_to_um6p_ocp": frozenset({
-        ("actor", "strategic_entity"),
-        ("person", "strategic_entity"),
-        ("event", "strategic_entity"),
-    }),
+    # 830: "connected_to_um6p_ocp" is gone with strategic_entity (the UM6P/OCP master list);
+    # an organization's UM6P/OCP connection is its own box (actor.um6p_ocp_connection).
 }
 
 

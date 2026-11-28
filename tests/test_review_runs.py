@@ -289,7 +289,7 @@ def test_the_api_serves_one_controlled_catalog(tmp_path):
         assert body["not_applicable"] == "not_applicable"
         assert body["retired_catch_all"] == "other"
         assert len(body["states"]) == 51
-        assert len(body["link_types"]) == 11
+        assert len(body["link_types"]) == 10  # 830: no UM6P/OCP link type
         parents = [row["code"] for row in body["link_types"] if row["is_parent"]]
         assert parents == ["unit_of", "operated_by"]
     finally:

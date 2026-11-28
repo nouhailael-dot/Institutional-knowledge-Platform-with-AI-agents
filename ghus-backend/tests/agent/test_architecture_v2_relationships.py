@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED = {
     "unit_of", "operated_by", "affiliated_with", "member_of", "portfolio_of",
     "spinout_of", "funded_by", "collaborates_with", "organizes",
-    "participates_in", "connected_to_um6p_ocp",
+    "participates_in",
 }
 
 
@@ -57,7 +57,6 @@ def test_exact_relationship_vocabulary_and_family_boundary():
     ("collaborates_with", "actor", "actor"),
     ("organizes", "actor", "event"),
     ("participates_in", "person", "event"),
-    ("connected_to_um6p_ocp", "event", "strategic_entity"),
 ])
 def test_valid_entity_pairs(relationship, subject, object_type):
     assert validate_entity_edge(_request(
@@ -69,12 +68,19 @@ def test_valid_entity_pairs(relationship, subject, object_type):
     ("unit_of", "person", "actor"),
     ("affiliated_with", "actor", "actor"),
     ("organizes", "event", "actor"),
-    ("connected_to_um6p_ocp", "actor", "actor"),
 ])
 def test_invalid_cross_entity_pairs_are_rejected(relationship, subject, object_type):
     with pytest.raises(ValueError, match="does not allow"):
         validate_entity_edge(_request(
             relationship_type=relationship, subject_type=subject, object_type=object_type
+        ))
+
+
+def test_the_um6p_ocp_link_type_is_gone_with_its_master_list():
+    # 830 removed strategic_entity and the connected_to_um6p_ocp link type.
+    with pytest.raises(ValueError, match="unsupported relationship_type"):
+        validate_entity_edge(_request(
+            relationship_type="connected_to_um6p_ocp", subject_type="actor", object_type="actor"
         ))
 
 

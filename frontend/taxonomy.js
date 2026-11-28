@@ -225,16 +225,12 @@ export const LINK_TYPES = [
   ["collaborates_with", "Collaborates with", false, "A documented partnership that is not parenthood, membership or funding."],
   ["organizes", "Organizes", false, "An organization to an event it runs."],
   ["participates_in", "Participates in", false, "An organization to an event it takes part in without organizing."],
-  // The stored code is `connected_to_um6p_ocp`: that is what the entity_edge
-  // CHECK constraint allows, so it is what arrives from the database. The Guide
-  // writes the label with "Entity" on the end, which is what we display.
-  ["connected_to_um6p_ocp", "Connected to UM6P/OCP Entity", false, "A documented connection to the master list. Never affects ranking or priority."],
+  // 830: "Connected to UM6P/OCP Entity" is gone with the UM6P/OCP master list
+  // (strategic_entity); an organization's UM6P/OCP connection is its own box.
 ];
 
-// The Intern Guide's Appendix B spells this code with a trailing `_entity`.
-// The database does not. Accepting both means a record written under either
-// spelling still displays its real label instead of a raw code.
-const LINK_TYPE_ALIASES = {connected_to_um6p_ocp_entity: "connected_to_um6p_ocp"};
+// Other spellings of a link code that should still show the real label (none since 830).
+const LINK_TYPE_ALIASES = {};
 
 function canonicalLinkType(code) {
   const value = String(code || "");
