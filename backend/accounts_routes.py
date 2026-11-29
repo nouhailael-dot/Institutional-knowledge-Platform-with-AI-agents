@@ -270,6 +270,8 @@ def _audit_request(request: Request, account: Account, action: str | None, *, no
     if not entity_id:
         entity_type, entity_id = noted_type, noted_id
     detail.update({"route": f"{request.method} {rule.template if rule else request.url.path}"})
+    if values.get("action"):                     # run, pause, resume, cancel (29 Nov 2026)
+        detail["step"] = str(values["action"])[:40]
     if status is not None:
         detail["status"] = status
     if needed:

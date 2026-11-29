@@ -23,7 +23,7 @@ import {
 import {
   BADGES, BUTTONS, CADENCES, FACTS, FIELDS, QUEUE, SECTIONS, SENTENCES,
   TRIGGERS,
-} from "./labels.js?v=20261124c";
+} from "./labels.js?v=20261129a";
 import {isoFromUs, usDate, usDateTime} from "./dates.js?v=20261110b";
 import {askConfirm} from "./dialog.js?v=20261123a";
 
@@ -1787,11 +1787,31 @@ function pageLabel(url) {
 }
 
 /**
+ * A box's value without the box's own name in front of it (29 Nov 2026): a value
+ * stored as {member_types: [...]} or "Member Types: ..." read "Member Types:
+ * Member Types: ..." under the Member Types label.
+ */
+export function ownValue(value, label) {
+  const name = String(label || "").trim().toLowerCase();
+  if (!name || value === null || value === undefined) return value;
+  if (typeof value === "string") {
+    const text = value.trim();
+    return text.toLowerCase().startsWith(name + ":") ? text.slice(name.length + 1).trim() : value;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) return value;
+  const shown = Object.entries(value).filter(([key, item]) => !FACT_DATE_KEYS.has(key)
+    && key !== CARRIED_OVER && item !== null && item !== undefined && item !== "");
+  return shown.length === 1 && fieldLabel(shown[0][0]).trim().toLowerCase() === name
+    ? shown[0][1] : value;
+}
+
+/**
  * One Light Pull fact as a row: its name in the label column, the value - and
  * its source - in the value column. What an update found is in Fact History;
  * a value waiting for a decision is shown with it.
  */
 function lightLine(html, row) {
+  row = {...row, value: ownValue(row.value, row.label)};
   return html`<div class="review-line read" key=${row.key}><b>${row.label}</b>
     <span class="review-value">
       ${row.state ? html`<span class="review-missing">${missingWithPages(row)}</span>`
@@ -3073,7 +3093,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
               <div class="review-line read"><b>Organization Relationships</b>
                 <span class="review-value">
                   ${!parent.hasParent && !relationships.length && !mapRelationships.length
-                    ? html`<span class="review-missing" title=${parent.tooltip}>${parent.missing} — no parent is assumed</span>` : ""}
+                    ? html`<span class="review-missing" title=${parent.tooltip}>${MISSING.notFound}</span>` : ""}
                   ${mapRelationships.map((r, index) => html`<span key=${"m" + index} class="review-value-item">
                     ${r.relationship}: ${r.organization_name}${sourceLink(html, r.source_url)}</span>`)}
                   ${parent.hasParent && html`<span class="review-value-item">
@@ -3089,7 +3109,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
                 && html`<p class="review-hint">${SENTENCES.chooseCategoryForBoxes}</p>`}
               ${mapDetails.map((d, index) => cardLine(html, d.label, formatCardValue(d.value)))}
               ${(mapDetails.length ? [] : lightBoxes.specific).map(row => cardLine(html, row.label,
-                row.state ? "" : formatFactValue(row.value), sourceLink(html, row.source)))}
+                row.state ? "" : formatFactValue(ownValue(row.value, row.label)), sourceLink(html, row.source)))}
             </details>
 
             <div class="review-facts-row">
@@ -3141,11 +3161,6 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
                 </select></label>
               <label class="review-stack"><span>${FIELDS.region}</span>
                 <input class="review-inline" value=${summary.region} readonly disabled aria-readonly="true"/></label>
-              <div class="review-stack"><span>${FIELDS.coordinates}</span>
-                <div class="review-static">${selected.agent_metadata?.coordinates ? "Geocoded"
-                  : html`<span class="review-missing">${MISSING.notFound}</span>`}</div></div>
-              <div class="review-stack"><span>${FIELDS.multiLocation}</span>
-                <div class="review-static">${selected.agent_metadata?.multi_location ? "Yes" : "No"}</div></div>
             </div>
             ${twoWayKind(selected) === "update" && (() => {
               const row = factRows.find(item => item.key === "location");

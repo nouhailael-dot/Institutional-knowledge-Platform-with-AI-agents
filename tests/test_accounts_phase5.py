@@ -285,7 +285,7 @@ def test_ask_answers_record_tokens_and_a_cost_only_when_the_model_has_a_price(wo
     priced, unpriced = asks
     assert (priced["user"], priced["tokens"], priced["basis"]) == ("Ada Asker", 1500, "priced from tokens")
     assert priced["cost_usd"] == round((1200 * 2 + 300 * 10) / 1_000_000, 6)
-    assert (unpriced["cost_usd"], unpriced["basis"]) == (0, "unknown (no price)")
+    assert (unpriced["cost_usd"], unpriced["basis"]) == (0, "not priced")
 
 
 def test_people_running_agents_at_the_same_time_are_each_charged_their_own(world):

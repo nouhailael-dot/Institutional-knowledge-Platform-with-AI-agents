@@ -182,6 +182,7 @@ def load_actors() -> list[dict]:
                (SELECT string_agg(h.name, '{_HUB_SEP}')
                   FROM hub_actor ha JOIN hub h ON h.hub_id = ha.hub_id
                  WHERE ha.actor_id = a.actor_id) AS hub_names
+               __SECTORS__
         FROM actor_read a
         LEFT JOIN actor_category_definition cd ON cd.category_code = a.actor_category
         LEFT JOIN region_state rs ON rs.state_code = a.state_code
@@ -195,7 +196,15 @@ def load_actors() -> list[dict]:
     """
     out = []
     with _readonly() as conn, conn.cursor() as cur:
-        cur.execute(sql)
+        # An organization's own sectors (actor_sector, primary first; 29 Nov 2026).
+        # A database without the table reads no sectors, and the hubs' are used.
+        cur.execute("SELECT to_regclass('public.actor_sector') IS NOT NULL")
+        own_sectors = bool(cur.fetchone()[0])
+        cur.execute(sql.replace("__SECTORS__", (
+            f", (SELECT string_agg(s.name, '{_HUB_SEP}' ORDER BY x.is_primary DESC, s.name) "
+            "FROM actor_sector x JOIN sector s ON s.sector_id = x.sector_id "
+            "WHERE x.actor_id = a.actor_id) AS sector_names")
+            if own_sectors else ", NULL AS sector_names"))
         cols = [c.name for c in cur.description]
         for row in cur.fetchall():
             r = dict(zip(cols, row))
@@ -217,6 +226,7 @@ def load_actors() -> list[dict]:
                 "description": r["description"],
                 "has_profile": bool(r["has_profile"]),
                 "hubs": hubs,
+                "own_sectors": r["sector_names"].split(_HUB_SEP) if r["sector_names"] else [],
                 "region": r["region"],
                 "primary_technical_focus": r["primary_technical_focus"],
                 "technical_approach": r["technical_approach"],

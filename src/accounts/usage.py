@@ -156,7 +156,7 @@ def operations(store, map_db=None) -> list[dict]:
         ops.append({"source": "ask_usage", "reference": ref, "feature": FEATURES["ask"], "user_id": uid, "user": name,
                     "trigger": "manual", "attributed_because": "asked", "started_at": _when(e["occurred_at"]),
                     "status": "answered", "cost_usd": round(e["cost_usd"] or 0, 6),
-                    "basis": "priced from tokens" if e["cost_basis"] == "usage_priced" else "unknown (no price)",
+                    "basis": "priced from tokens" if e["cost_basis"] == "usage_priced" else "not priced",
                     "tokens": (e["input_tokens"] or 0) + (e["output_tokens"] or 0)})
     return ops
 

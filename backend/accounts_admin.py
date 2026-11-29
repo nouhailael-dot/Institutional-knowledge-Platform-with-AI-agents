@@ -507,6 +507,33 @@ def audit_history(request: Request, user_id: str | None = None, action: str | No
             user_id = str(uuid.UUID(user_id))
         except ValueError:
             _fail(422, "Unknown user.")
-    return {"entries": accounts_store().audit_entries(
+    entries = accounts_store().audit_entries(
         user_id=user_id or None, actions=(action,) if action else (), entity_type=entity_type or None,
-        entity_id=entity_id or None, limit=max(1, min(limit, 1000)))}
+        entity_id=entity_id or None, limit=max(1, min(limit, 1000)))
+    return {"entries": with_names(entries)}
+
+
+def with_names(entries: list[dict]) -> list[dict]:
+    """Each entry's record by its name (a request's title, a map's description, a
+    person's name) rather than a short id. Never fails the page: unnamed stays unnamed."""
+    wanted: dict[str, set[str]] = {}
+    for entry in entries:
+        if entry.get("entity_type") and entry.get("entity_id"):
+            wanted.setdefault(entry["entity_type"], set()).add(str(entry["entity_id"]))
+    names: dict[tuple[str, str], str] = {}
+    try:
+        names.update(accounts_store().entity_names(wanted))
+    except Exception:
+        logger.warning("Audit History: record names not read", exc_info=True)
+    if wanted.get("map"):
+        try:
+            from backend.app import map_store
+            names.update({("map", str(m["id"])): m.get("description") for m in map_store().recent()
+                          if str(m["id"]) in wanted["map"] and m.get("description")})
+        except Exception:
+            logger.warning("Audit History: map names not read", exc_info=True)
+    for entry in entries:
+        name = names.get((entry.get("entity_type"), str(entry.get("entity_id"))))
+        if name:
+            entry["entity_name"] = name
+    return entries

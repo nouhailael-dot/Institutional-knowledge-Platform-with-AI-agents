@@ -14,7 +14,7 @@
 // left out; Notifications are added, and Admins and Editors/Reviewers also see
 // Pending Deletion. My profile chooses which parts show.
 
-import {NAVIGATE, formatUsd, isRunning, requestStatus, visibleRequests} from "./discovery.js?v=20261127a";
+import {NAVIGATE, formatUsd, isRunning, requestStatus, visibleRequests} from "./discovery.js?v=20261129a";
 import {usDate} from "./dates.js?v=20261110b";
 import {PAGE_TAB as DELETIONS_TAB, PERMISSION as DELETE_PERMISSION, daysLeftLabel, isUrgent, kindLabel,
   readDeleted, widgetSummary} from "./deletions.js?v=20261120a";
@@ -467,7 +467,7 @@ export function createDashboardPage({html, useState, useEffect}) {
           lead="My latest update and monitoring requests (Monitor and Update)"
           empty=${requestsReady ? `No requests in the last ${days} days.` : "Loading requests…"}
           rows=${requests.map(r => html`<${Entry} key=${r.id} symbol=${ICONS.refresh} name=${r.name}
-            meta=${`${r.type} · ${shortDate(r.date)}`} state=${r.state} onOpen=${() => openRequest(r.id)}/>`)}
+            meta=${`${shortDate(r.date)} · ${r.type}`} state=${r.state} onOpen=${() => openRequest(r.id)}/>`)}
           footer="View all requests" onFooter=${() => navigate({tab: "discovery", view: "requests"})}/>`}
 
         ${show("directory") && html`<${Panel} symbol=${ICONS.building} title="Recent Directory Activity"

@@ -18,7 +18,7 @@ export const SECTIONS = {
   identity: "Identity & Classification",
   location: "Location & Parent",
   sector: "Sector, Topic & Hub",
-  facts: "Light Pull Facts",
+  facts: "Facts Found",
   duplicates: "Possible Duplicates",
   audit: "Audit & Details",
 };
@@ -67,7 +67,7 @@ export const FIELDS = {
   sector: "Sector",
   primarySector: "Sector",
   otherSectors: "Other Sectors",
-  commonLightPull: "Common Light Pull Fields",
+  commonLightPull: "Common Fields",
   categoryLightPull: "Category-Specific Fields",
   whyItMatched: "Why It Matched",
   strength: "Strength",

@@ -883,12 +883,12 @@ import React,{useState,useEffect,useRef} from "react";
 import {createRoot} from "react-dom/client";
 import htm from "htm";
 import {marked} from "marked";
-import {createReviewPage} from "./review.js?v=20261127c";
-import {createDiscoveryPage} from "./discovery.js?v=20261127a";
+import {createReviewPage} from "./review.js?v=20261129a";
+import {createDiscoveryPage} from "./discovery.js?v=20261129a";
 import {createDateInput, usDate} from "./dates.js?v=20261110b";
-import {createDataFeedPage} from "./datafeed.js?v=20261127b";
-import {createAccountPages} from "./accounts.js?v=20261127a";
-import {createDashboardPage, DASHBOARD_UNSEEN, NAVIGATE} from "./dashboard.js?v=20261127b";
+import {createDataFeedPage} from "./datafeed.js?v=20261129a";
+import {createAccountPages} from "./accounts.js?v=20261129a";
+import {createDashboardPage, DASHBOARD_UNSEEN, NAVIGATE} from "./dashboard.js?v=20261129a";
 import {askConfirm, showMessage} from "./dialog.js?v=20261123a";
 const html = htm.bind(React.createElement);
 const md = (t)=>({dangerouslySetInnerHTML:{__html:marked.parse(t||"")}});
@@ -1571,7 +1571,7 @@ function SourcesHistory({kind,r,profile}){
   </div>`;
 }
 
-function RecordTrail({kind,id}){
+function RecordTrail({kind,id,verified=true}){
   const [t,setT]=useState(null);
   useEffect(()=>{let live=true;if(!currentAccount()) return;
     fetch(`/api/account/record-trail?entity_type=${kind}&entity_id=${encodeURIComponent(id)}`)
@@ -1579,7 +1579,8 @@ function RecordTrail({kind,id}){
   if(!t) return null;
   const who=x=>`${x.name}, ${new Date(x.at).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})}`;
   // Only what is recorded (28 Nov 2026): a missing name is left out, not shown as Not recorded.
-  const parts=[["Brought in by",t.owner],["Verified by",t.reviewed_by],["Last edited by",t.last_edited_by]].filter(([,x])=>x);
+  // Verified by: only while the record is verified (29 Nov 2026: parked records read "Verified by").
+  const parts=[["Brought in by",t.owner],["Verified by",verified?t.reviewed_by:null],["Last edited by",t.last_edited_by]].filter(([,x])=>x);
   if(!parts.length) return null;
   return html`<div class="record-trail hint">
     ${parts.map(([k,x])=>html`<span key=${k}><b>${k}</b> ${who(x)}</span>`)}</div>`;
@@ -1635,7 +1636,7 @@ function RecordPage({kind,r,onBack,onChanged,onSaved,sections,children,options,t
             onClick=${()=>setDeleting(true)}>Delete</button>`}
         </div>`}
       </div>
-      <${RecordTrail} kind=${kind} id=${r.id}/>
+      <${RecordTrail} kind=${kind} id=${r.id} verified=${statusOf(r)==="Verified"}/>
       ${deleting&&html`<${DeletePanel} kind=${kind} r=${r} onClose=${()=>setDeleting(false)}
         onDone=${msg=>{setDeleting(false); onChanged&&onChanged(msg);}}/>`}
       ${deciding&&html`<${VerifyPanel} kind=${kind} r=${r} onClose=${()=>setDeciding(false)}
@@ -1861,7 +1862,7 @@ function Actors({focus,visit}){
     columns=${[
       {label:"Category",text:typeOf,cell:a=>dash(shortType(typeOf(a)))},
       {label:"Sector",text:a=>(a.sectors||[]).join("; "),
-        cell:a=>(a.sectors||[]).length?plusMore(a.sectors):html`<span class="dash">${a.hubs.length?"—":"Not in a hub"}</span>`},
+        cell:a=>(a.sectors||[]).length?plusMore(a.sectors):html`<span class="dash">Not Found</span>`},
       {label:"City",text:a=>a.city||""},
       {label:"State",usOnly:true,text:a=>a.state||""},
       {label:"Region",usOnly:true,text:a=>a.region||""},
@@ -2126,6 +2127,22 @@ const CAPITALIZED=new Set(["event_type","date_status","event_format","recurring_
   "audience","access_type","expected_attendance","thematic_focus","actor_type","category_type"]);
 // "not found" from an agent reads Not Found (GHUS, 11 Nov 2026).
 const capFirst=v=>typeof v==="string"&&v?(/^not[ _]found$/i.test(v.trim())?"Not Found":v.charAt(0).toUpperCase()+v.slice(1)):v;
+// A short label (a type, a format, a status) reads as a title: "Expo/Conference",
+// "Conference & International Trade Expo" (29 Nov 2026). Longer text keeps capFirst.
+const titleWords=v=>{
+  if(typeof v!=="string"||!v.trim()) return v;
+  if(/^not[ _]found$/i.test(v.trim())) return "Not Found";
+  const words=v.trim().split(/\s+/);
+  if(words.length>6) return capFirst(v);
+  // SMALL_WORDS: the Directory's list (and, of, the...), lower case unless first.
+  return words.map((w,i)=>w.split("/").map(part=>i&&SMALL_WORDS.has(part.toLowerCase())?part.toLowerCase()
+    :/[A-Z]/.test(part.slice(1))?part:part.charAt(0).toUpperCase()+part.slice(1)).join("/")).join(" ");
+};
+// Notes the research left in a value ("(per source context, September 2026 article)",
+// "... truncated in the supplied text"): not data, so not shown (29 Nov 2026).
+const withoutAgentNotes=v=>typeof v!=="string"?v:v
+  .replace(/\s*\((?:per |according to |based on |source[ds]? |as stated )[^)]*\)/gi,"")
+  .split(/(?<=[.!?])\s+/).filter(x=>!/\b(supplied|provided) (text|content|page|excerpt)s?\b/i.test(x)).join(" ").trim();
 // An edition's dates as src/map_agent/event_dates.py dates_text writes them:
 // "11/16/2026", "11/16/2026 – 11/19/2026", "02/2026", "2026 (Exact Date Not Found)".
 const eventDates=(start,end)=>{
@@ -2328,8 +2345,8 @@ function badgeText(e){
     .map(w=>w[0]).join("").slice(0,4).toUpperCase();
 }
 function CardTags({e}){
-  const sectors=String(e.sector||"").split(/\s*;\s*/).filter(Boolean);
-  const first=e._entity_type==="actor"?e.actor_type:e._entity_type==="event"?capFirst(e.event_type):null;
+  const sectors=String(e.sector||"").split(/\s*;\s*/).filter(x=>x&&!NOT_FOUND_TEXT.test(x)).map(titleWords);
+  const first=e._entity_type==="actor"?e.actor_type:e._entity_type==="event"?titleWords(e.event_type):null;
   if(!first&&!sectors.length) return null;
   return html`<div class="mtags">
     ${first&&html`<span class="mtag">${first}</span>`}
@@ -2363,13 +2380,13 @@ function OrgCardBody({e,deadWeb}){
   ];
   return html`
     <${CardStrip} items=${[
-      ["Location",[e.location_city,e.state].filter(Boolean).join(" · ")||"Not found"],
-      ["Region",[actorRegion(e),e.country].filter(Boolean).join(" · ")||"Not found"],
+      ["Location",[withoutAgentNotes(e.location_city),e.state].filter(Boolean).join(" · ")||"Not Found"],
+      ["Region",[actorRegion(e),e.country].filter(Boolean).join(" · ")||"Not Found"],
       ["Category type",e.category_type&&e.category_type!=="Not classified"?e.category_type:null],
       ...short.filter(d=>STRIP_FACT.test(d.label)).map(d=>[d.label,d.value]),
       ...unitOf.map(r=>[relLabel(r),relValue(r)]),
     ]}/>
-    ${e.description&&html`<div class="mdesc">${e.description}</div>`}
+    ${e.description&&html`<div class="mdesc">${withoutAgentNotes(e.description)}</div>`}
     <${Facts} items=${[
       ["Activity",e.current_activities],
       ["Focus",e.primary_technical_focus],
@@ -2386,14 +2403,18 @@ function OrgCardBody({e,deadWeb}){
       <${Facts} items=${more}/></div>`}`;
 }
 function EventCardBody({e}){
-  const when=e.next_date?eventDates(e.next_date,e.end_date)+(e.date_status?` (${capFirst(e.date_status)})`:""):"Not Found";
+  // A year alone already says "(Exact Date Not Found)": "(Date Unconfirmed)" after it repeated it.
+  const dates=e.next_date?eventDates(e.next_date,e.end_date):"";
+  const status=e.date_status&&!(/Exact Date Not Found/.test(dates)&&/unconfirmed/i.test(e.date_status))
+    ?` (${titleWords(e.date_status)})`:"";
+  const when=e.next_date?dates+status:"Not Found";
   return html`
     <${CardStrip} items=${[
-      ["Date",when],["Location",e.location||"Not Found"],
+      ["Date",when],["Location",withoutAgentNotes(e.location)||"Not Found"],
       ["Region",regionOfState(stateInText(e.location))],
-      ["Format",capFirst(e.event_format)],["Frequency",capFirst(e.recurring_pattern)],
+      ["Format",titleWords(e.event_format)],["Frequency",titleWords(e.recurring_pattern)],
     ]}/>
-    ${e.description&&html`<div class="mdesc">${e.description}</div>`}
+    ${e.description&&html`<div class="mdesc">${withoutAgentNotes(e.description)}</div>`}
     <${Facts} items=${[
       ["Topic",e.thematic_focus],["Organizer",e.organizer],
       ["Previous edition",e.previous_edition?eventDates(e.previous_edition):null],

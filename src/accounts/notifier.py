@@ -67,6 +67,16 @@ def sync_import_ownership(store, created_entities, *, user_id: str | None = None
     return added
 
 
+def run_findings(run: dict) -> int:
+    """A run's findings, counted as Monitor and Update counts them (discovery.js
+    runFindings; 29 Nov 2026: the notification said "52 found" where the run said
+    "4 findings"): an update's organizations found, otherwise records added plus
+    records sent to Review Results."""
+    if run.get("is_update"):
+        return run.get("found") or 0
+    return (run.get("staged") or 0) + (run.get("for_review") or 0)
+
+
 def sync_for(store, user_id: str, *, maps: list[dict] = (), imports: list[dict] = (),
              created_entities=None, force: bool = False) -> int:
     """Turn the state of this person's own work into notifications (at most once a
@@ -87,11 +97,12 @@ def sync_for(store, user_id: str, *, maps: list[dict] = (), imports: list[dict] 
     for run in store.request_runs(user_id):
         title, rid, status = run["title"], run["run_id"], run["status"]
         if status in ("succeeded", "attention"):
-            found = run.get("found") or 0
+            found = run_findings(run)
             review = run.get("for_review") or 0
             made += notify(store, user_id, kind="run_finished", key=f"run:{rid}:done",
                            title=f"Your request '{title}' finished",
-                           body=f"{found} found, {review} waiting in Review Results."
+                           body=f"{found} {'finding' if found == 1 else 'findings'}, "
+                                f"{review} waiting in Review Results."
                            + (" Some items need your attention." if status == "attention" else ""),
                            link="review")
         elif status == "failed":

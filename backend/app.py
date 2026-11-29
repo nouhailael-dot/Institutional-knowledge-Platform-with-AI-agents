@@ -496,9 +496,9 @@ def ask_to_map_handoff(payload: HandoffRequest):
 
 
 # ---------------------------------------------------------------- Browse (JSON)
-# --- sector is DERIVED, not stored: actor_sector is empty, but hubs carry
-# `primary_sectors`. So an actor's sectors = the sectors of the hubs it's in.
-# Approximate (hub-level), but it's the only sector signal the data supports.
+# --- An organization's sectors are its own (actor_sector, read by browse.load_actors).
+# Only an organization with no sector of its own falls back to the sectors of the
+# hubs it is in (hub `primary_sectors`; 29 Nov 2026 - before, hubs were the only source).
 @lru_cache(maxsize=1)
 def _sector_code_to_name() -> dict:
     # Browse's own connection: an instance with BROWSE_DATABASE_URL (the demo)
@@ -516,6 +516,14 @@ def _sectors_by_hub() -> dict:
         codes = [c.strip() for c in (h.get("primary_sectors") or "").split(",") if c.strip()]
         out[h["name"]] = [names.get(c, c) for c in codes]
     return out
+
+
+def _sectors_of(actor: dict, by_hub: dict) -> list[str]:
+    """An organization's own sectors; its hubs' sectors only when it has none."""
+    own = [s for s in actor.get("own_sectors") or [] if s]
+    if own:
+        return list(dict.fromkeys(own))
+    return sorted({s for hub in actor.get("hubs") or [] for s in by_hub.get(hub, [])})
 
 
 # ------------------------------------------- Deleted records are hidden at once (Phase 6)
@@ -567,7 +575,7 @@ def browse_actors():
     all_sectors = set()
     enriched = []
     for a in _actors():
-        secs = sorted({s for hub in a["hubs"] for s in by_hub.get(hub, [])})
+        secs = _sectors_of(a, by_hub)
         all_sectors.update(secs)
         enriched.append({**a, "sectors": secs})
     options = browse.actor_filter_options(_actors())
@@ -2694,7 +2702,7 @@ def account_dashboard():
         by_hub = _sectors_by_hub()
         for sector in preferences["sectors"]:
             count = sum(1 for a in _without_deleted(_actors(), "actor")
-                        if any(sector in by_hub.get(h, []) for h in a.get("hubs", [])))
+                        if sector in _sectors_of(a, by_hub))
             sectors.append({"sector": sector, "organizations": count})
     return {
         "signed_in": True,

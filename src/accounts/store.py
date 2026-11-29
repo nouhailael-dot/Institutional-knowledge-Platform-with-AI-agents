@@ -577,6 +577,37 @@ class AccountsStore:
                     "entity_id", "detail")
             return [dict(zip(keys, row)) for row in cur.fetchall()]
 
+    # Names for Audit History (29 Nov 2026: it showed "Request f3dd1122"). Read-only.
+    _NAME_SQL = {
+        "request": ("public.actor_update_subscription",
+                    "SELECT actor_update_subscription_id::text, title FROM public.actor_update_subscription"
+                    " WHERE actor_update_subscription_id::text = ANY(%s)"),
+        "user": ("compass.user_profile",
+                 "SELECT user_id::text, full_name FROM compass.user_profile WHERE user_id::text = ANY(%s)"),
+        "actor": ("public.actor", "SELECT actor_id::text, name FROM public.actor WHERE actor_id::text = ANY(%s)"),
+        "event": ("public.event", "SELECT event_id::text, name FROM public.event WHERE event_id::text = ANY(%s)"),
+        "person": ("public.person", "SELECT person_id::text, full_name FROM public.person WHERE person_id::text = ANY(%s)"),
+    }
+
+    def entity_names(self, ids_by_type: dict[str, set[str]]) -> dict[tuple[str, str], str]:
+        """{(type, id): name} for the records named in audit entries; unknown ones are left out."""
+        names: dict[tuple[str, str], str] = {}
+        with self.connect() as conn, conn.cursor() as cur:
+            for kind, ids in ids_by_type.items():
+                if kind not in self._NAME_SQL or not ids:
+                    continue
+                table, sql = self._NAME_SQL[kind]
+                cur.execute("SELECT to_regclass(%s) IS NOT NULL", (table,))
+                if not cur.fetchone()[0]:
+                    continue
+                try:
+                    cur.execute(sql, (sorted(ids),))
+                except psycopg.Error:
+                    conn.rollback()
+                    continue
+                names.update({(kind, row[0]): row[1] for row in cur.fetchall() if row[1]})
+        return names
+
     # -- preferences (Phase 4) ----------------------------------------------------
     def preferences(self, user_id: str) -> dict:
         from src.accounts.preferences import complete
@@ -639,7 +670,8 @@ class AccountsStore:
             cur.execute("""
                 SELECT s.actor_update_subscription_id::text, COALESCE(s.title, 'Untitled request'),
                        r.collection_run_id::text, r.status, r.started_at, r.finished_at,
-                       r.status_reason, r.found_count, r.staged_count, r.review_item_count
+                       r.status_reason, r.found_count, r.staged_count, r.review_item_count,
+                       COALESCE(r.config_snapshot ? 'actor_results', false)
                   FROM compass.record_owner o
                   JOIN public.actor_update_subscription s
                     ON s.actor_update_subscription_id::text = o.entity_id
@@ -651,7 +683,7 @@ class AccountsStore:
                  ORDER BY COALESCE(r.finished_at, r.started_at) DESC NULLS LAST LIMIT 50
             """, (user_id, days))
             keys = ("request_id", "title", "run_id", "status", "started_at", "finished_at", "reason",
-                    "found", "staged", "for_review")
+                    "found", "staged", "for_review", "is_update")
             return [dict(zip(keys, row)) for row in cur.fetchall()]
 
     def requests_due(self, user_id: str, *, hours: int = 24) -> list[dict]:

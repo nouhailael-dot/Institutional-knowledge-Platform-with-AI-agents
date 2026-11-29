@@ -503,7 +503,7 @@ export function createAccountPages({html, useState, useEffect}) {
         ${!entries ? html`<p class="hint">Loading…</p>` : entries.length === 0 ? html`<p class="hint">Nothing recorded.</p>`
           : html`<table class="grid"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Record</th></tr></thead>
             <tbody>${entries.map(e => html`<tr key=${e.audit_id}><td>${moment(e.occurred_at)}</td><td>${e.user_label}</td>
-              <td>${activityWords(e)}</td><td>${e.detail?.record_name || (e.entity_type ? `${TYPE_WORDS[e.entity_type] || e.entity_type} ${(e.entity_id || "").slice(0, 8)}` : "—")}</td>
+              <td>${activityWords(e)}</td><td>${e.detail?.record_name || e.entity_name || (e.entity_type ? `${TYPE_WORDS[e.entity_type] || e.entity_type} ${(e.entity_id || "").slice(0, 8)}` : "—")}</td>
             </tr>`)}</tbody></table>`}
       </div>
     </div>`;
@@ -591,13 +591,32 @@ function activityWords(entry) {
   const a = entry.action;
   if (a.startsWith("review.") || a.startsWith("browse.") || a.startsWith("map.save") || a === "datafeed.previews_confirm")
     return actionWords(entry);
+  // A request's run, pause or cancel is logged under the same route family as its creation
+  // (29 Nov 2026: Audit showed "Created an update request" twice for one request).
+  const route = String(entry.detail?.route || "");
+  if (a.startsWith("discovery.") && /\{action\}$/.test(route)) {
+    const step = STEP_WORDS[entry.detail?.step];
+    const what = a === "discovery.update_requests" ? "an update request" : "a request";
+    return step ? `${step} ${what}` : `Changed ${what}`;
+  }
   return ({"map.session": "Started a map", "map.create": "Ran a map search", "map.chat": "Planned a map",
     "discovery.requests": "Created a request", "discovery.update_requests": "Created an update request",
     "discovery.requests_run": "Ran a request now", "auth.login": "Signed in", "auth.logout": "Signed out",
-    "access.denied": "Was refused an action", "invitation.created": "Invited someone",
+    "auth.login_failed": "Could not sign in", "access.denied": "Was refused an action",
+    "invitation.created": "Invited someone", "invitation.resent": "Resent an invitation",
+    "invitation.revoked": "Revoked an invitation", "invitation.accepted": "Accepted an invitation",
+    "admin.bootstrap_invited": "Invited the first administrator", "upload.create": "Uploaded a file",
     "user.role_changed": "Changed a role", "user.deactivated": "Deactivated an account",
     "user.activated": "Activated an account", "profile.updated": "Updated their profile",
-    "auth.password_changed": "Changed their password"})[a] || a;
+    "auth.password_changed": "Changed their password"})[a] || plainAction(a);
+}
+
+const STEP_WORDS = {run: "Ran", pause: "Paused", resume: "Resumed", cancel: "Cancelled"};
+
+/** An action with no wording yet reads as words, never as a code ("map.save_check"). */
+export function plainAction(code) {
+  const words = String(code || "").split(/[._]+/).filter(Boolean).join(" ");
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Action";
 }
 
 const TYPE_WORDS = {actor: "Organization", person: "Person", event: "Event", hub: "Hub", request: "Request",
@@ -611,7 +630,9 @@ function actionWords(entry) {
   const d = entry.detail || {};
   if (entry.action.startsWith("review.")) return DECISION_WORDS[d.decision] || "Review decision";
   return ({"browse.edit": "Edited a record", "browse.actors_remove": "Removed from the Directory",
-           "browse.actors_restore": "Restored to the Directory", "map.save": "Saved map records",
+           "browse.actors_restore": "Restored to the Directory", "browse.delete": "Deleted a record",
+           "browse.verify": "Verified a record", "map.save": "Saved map records",
+           "map.save_check": "Checked map records before saving",
            "map.review": "Parked or rejected a map record", "datafeed.previews_confirm": "Imported records"})[entry.action]
-    || entry.action;
+    || plainAction(entry.action);
 }
