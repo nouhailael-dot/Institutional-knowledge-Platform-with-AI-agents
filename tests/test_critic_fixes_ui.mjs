@@ -47,3 +47,10 @@ test('map cards: titles, Not Found, no agent notes, one date wording', () => {
   assert.doesNotMatch(page, /\|\|"Not found"\]/);
   assert.doesNotMatch(page, /"Not in a hub"/);
 });
+
+test('the sign-in pages show the UM6P Global Hubs logo, top left (29 Nov 2026)', () => {
+  const auth = fs.readFileSync(new URL('../frontend/auth.html', import.meta.url), 'utf8');
+  assert.match(auth, /<div class="site-logo"><img src="\/um6p-global-hubs-logo-light\.png" alt="UM6P Global Hubs, United States"/);
+  assert.match(auth, /\.site-logo\{position:fixed;top:20px;left:20px;background:#27292d/);
+  assert.ok(fs.existsSync(new URL('../frontend/um6p-global-hubs-logo-light.png', import.meta.url)));
+});
