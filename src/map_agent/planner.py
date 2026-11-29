@@ -166,7 +166,8 @@ THE REQUEST IS A SPECIFICATION, NOT JUST A TOPIC. Separate the two:
   the search belongs in BOTH places.
 - Set result_limit only if the user named a number; otherwise 0.
 - If the user stated no requirements, return empty arrays and 0. Do not invent
-  constraints they did not ask for.
+  constraints they did not ask for, nor quality criteria they did not name
+  ("established teams", "leading", "well-funded", "reputable").
 - The ACTOR FOCUS below decides which kinds of organization the searches look
   for. It is not the user's wish: never turn it into a preference.
 
@@ -220,7 +221,11 @@ better - what kind of results to start with (organizations, people or events)
 when they did not say, which area (a state, a region, or the whole US), which
 sub-topics matter most, or what the results are for. Ask only what their message
 leaves open, acknowledge what they already said, and keep it to two or three
-sentences. You will plan after their answer."""
+sentences. You will plan after their answer.
+Start with the questions: no thanks or praise ("Thanks for that", "Great"), since
+they have only made a request. Never promise what one search will not do: each
+search looks for one type, so do not say you will "get both" or find the experts
+too; you may say you can look for them next."""
 
 # What the ACTOR FOCUS rule says, per the caller's actor_focus setting.
 # "research" is the DEFAULT — this platform maps partners for a university, so
@@ -372,6 +377,13 @@ _KINDS_RE = re.compile("|".join(f"(?P<k{i}>\\b(?:{p})\\b)" for i, (_, p) in enum
 _DEFAULT_FOCUS = _FOCUS_RULES["research"]
 
 
+def _a_year_after(day):
+    try:
+        return day.replace(year=day.year + 1)
+    except ValueError:          # 29 February
+        return day.replace(year=day.year + 1, day=28)
+
+
 def named_kinds(messages):
     """The kinds of organization the user's latest message names, in its order,
     else those of their earlier messages."""
@@ -422,7 +434,10 @@ def map_chat(messages: list[dict], doc_text: str | None = None,
         f"{today.year} or {today.year + 1}, never earlier years, unless the user asked "
         "about the past. For events, search for upcoming editions. When the user names a "
         "period (a year, months, 'next 12 months'), put that period's year or years in "
-        "every event query, so the search starts from the dates. Put a date or period "
+        "every event query, so the search starts from the dates. 'The next 12 months' means "
+        f"{today.isoformat()} to {_a_year_after(today).isoformat()}: say and use that whole "
+        "window, never a shorter one ('through mid-" + str(today.year + 1) + "', 'in "
+        f"{today.year + 1}'). Put a date or period "
         "in hard_filters ONLY when the user named one; years in queries are not a "
         "requirement. Keep a period as its own filter, never inside another one.")
     found = _found_summary(result)
