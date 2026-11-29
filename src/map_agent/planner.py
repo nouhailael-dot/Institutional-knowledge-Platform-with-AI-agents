@@ -5,6 +5,7 @@ uses one tracked model request without web tools.
 """
 
 import os
+import re
 from datetime import date
 
 import anthropic
@@ -202,8 +203,9 @@ about the kinds of organizations, labs, and people you will look for. The querie
 are internal.
 
 Write `summary` as if speaking to them: "I'll look for university water-management
-centres, the national labs working on irrigation, and the researchers leading
-them." Then it runs — so phrase it as something happening, not something proposed."""
+centres and the national labs working on irrigation. Once these are in, I can look
+for the researchers leading them." Then it runs — so phrase it as something
+happening, not something proposed."""
 
 FIRST_MESSAGE_RULE = """
 
@@ -311,6 +313,33 @@ def _found_summary(result: dict | None, limit: int = 40) -> str:
     return "\n".join(lines)
 
 
+# One search looks for one type (rule 7). A map of 28 Nov 2026 said "Then I'll
+# find the leading researchers and founders at each" on an organization search
+# that found none, and one of 29 Nov did not offer the experts the user asked for.
+# The summary keeps to what this search does and offers the types asked for next.
+_TYPE_WORDS = {
+    "people": r"experts?|researchers?|scientists?|professors?|faculty|founders?|leaders?|"
+              r"directors?|speakers?|contacts?|people|who (?:works?|is working) on",
+    "events": r"conferences?|summits?|workshops?|symposia|symposiums?|webinars?|events?|demo days?",
+}
+_NEXT_WORDS = {"people": "the experts", "events": "the upcoming events"}
+_PROMISE = re.compile(r"^(?:then|next|after that|afterwards|and then|once)\b|\bat each\b|\bthen i'?ll\b", re.I)
+
+
+def honest_summary(summary, map_type, messages, searched=()):
+    asked = " ".join(str(m.get("content", "")) for m in messages if m.get("role") == "user")
+    later = [t for t, words in _TYPE_WORDS.items() if t != map_type and t not in searched
+             and re.search(rf"\b(?:{words})\b", asked, re.I)]
+    if not later:
+        return summary
+    other = "|".join(_TYPE_WORDS[t] for t in later)
+    sentences = re.split(r"(?<=[.!?])\s+", str(summary).strip())
+    kept = [x for x in sentences if not (_PROMISE.search(x) and re.search(rf"\b(?:{other})\b", x, re.I))]
+    if not any(x.lower().startswith("once these are in") for x in kept):
+        kept.append("Once these are in, I can look for " + " and ".join(_NEXT_WORDS[t] for t in later) + ".")
+    return " ".join(k for k in kept if k)
+
+
 def map_chat(messages: list[dict], doc_text: str | None = None,
              actor_focus: str = "research", run=None,
              ask_context: str | None = None, result: dict | None = None) -> dict:
@@ -401,7 +430,8 @@ def map_chat(messages: list[dict], doc_text: str | None = None,
                         "I couldn't turn that into a search. Say which organizations, "
                         "people or events you'd like me to look for."}
             return {"status": "plan", "map_type": map_type,
-                    "summary": block.input.get("summary", ""),
+                    "summary": honest_summary(block.input.get("summary", ""), map_type, msgs,
+                                              (result or {}).get("round_types") or []),
                     "tasks": tasks,
                     "requirements": {**_EMPTY_REQS, **reqs}}
         if block.type == "text" and block.text.strip():
