@@ -142,11 +142,23 @@ _NAME_PREFIXES = ('', 'get', 'try', 'use', 'join', 'go', 'my', 'the', 'hello')
 def _is_the_name(part, word):
     return any(part.startswith(pre + word) and len(part) - len(pre + word) <= 3 for pre in _NAME_PREFIXES)
 
+# Country endings a US organization's own site may use: startups take .ai, .io, .co...
+# Another country's (.in, .uk, .de) is another organization (29 Nov 2026: Agrisense
+# Technologies, a California startup, got agrisensehub.in).
+_OPEN_ENDINGS = {'us', 'ai', 'io', 'co', 'ag', 'me', 'tv', 'ly', 'so', 'gg', 'sh', 'to', 'fm', 'cc', 'ws'}
+
+def _is_us(entity):
+    country = str(entity.get('country') or '').lower().replace('.', '').strip()
+    return country in ('', 'us', 'usa', 'united states', 'united states of america')
+
 def website_matches(url, entity):
     """True when the web address carries the organization's own name."""
     try:
         host = urlsplit(canonical_url(url)).hostname or ''
     except (ValueError, TypeError, AttributeError):
+        return False
+    ending = host.rsplit('.', 1)[-1].lower()
+    if len(ending) == 2 and ending not in _OPEN_ENDINGS and _is_us(entity):
         return False
     labels = [l for l in host.lower().removeprefix('www.').split('.')[:-1] if l]
     if not labels:

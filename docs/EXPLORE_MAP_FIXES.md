@@ -103,6 +103,16 @@ The agent is `src/map_agent/`; the page is `frontend/index.html`.
 - [x] Deep pages as the website (sensoterra.com/soil-moisture-…): use the front page.
 - [ ] DECISION (optional): a "Web page" fallback for labs and projects with no site of their own.
 
+## Found on the map 3 re-run (29 Nov 2026, after all the fixes)
+
+- [x] Agrisense Technologies (California) got agrisensehub.in: a US organization's
+      website may not end in another country's code (.in, .uk...); .ai, .io, .co stay.
+- [x] While the planner was thinking, the page could read the map as finished: no Stop
+      button and no progress line for the whole run. The page shows it running again
+      once the plan starts.
+- [ ] GroGuru: groguru.com exists but the website search did not return it.
+- [ ] The first reply still adds a little praise ("That's a strong foundation").
+
 ## Not tested yet
 
 - Verify, Park and Reject (they write to the live database), Excel and PowerPoint

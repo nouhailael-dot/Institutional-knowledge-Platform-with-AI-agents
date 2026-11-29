@@ -103,6 +103,19 @@ class WebsiteMatchTests(unittest.TestCase):
             with self.subTest(name=name, url=url):
                 self.assertEqual(website_matches(url, {"name": name}), own)
 
+    def test_a_us_organization_does_not_get_another_countrys_site(self):
+        # Map 3 of 29 Nov 2026: Agrisense Technologies (California) got agrisensehub.in.
+        cases = [
+            ({"name": "Agrisense Technologies", "country": "USA"}, "https://www.agrisensehub.in/", False),
+            ({"name": "Agrisense Technologies"}, "https://www.agrisensehub.in/", False),
+            ({"name": "Agrisense Technologies", "country": "India"}, "https://www.agrisensehub.in/", True),
+            ({"name": "Ceres Imaging", "country": "USA"}, "https://ceres.ai/", True),
+            ({"name": "AgWaterAI", "country": "USA"}, "https://agwaterai.io/", True),
+        ]
+        for entity, url, own in cases:
+            with self.subTest(entity=entity, url=url):
+                self.assertEqual(website_matches(url, entity), own)
+
     def test_a_wrong_website_is_removed_when_the_card_is_made(self):
         wrong = actor("FarmWise", website="https://www.picsellia.com/post/companies-agriculture-tech")
         normalize_actor_profile(wrong, {})

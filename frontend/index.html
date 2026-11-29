@@ -3066,6 +3066,10 @@ function BuildMap({carried,onCarriedChange,onDiscovery}){
         setMsgs([...thread,{role:"assistant",content:d.summary}]);
         setRequest(thread.filter(m=>m.role==="user").map(m=>m.content).join("\n"));
         setPhase("Searching the web… this takes a few minutes.");
+        // A check made while the planner was thinking can have read the map as
+        // waiting for a reply and stopped the progress line (29 Nov 2026): the
+        // search is running again from here.
+        setBusy(true);
         setRunStatus("running");
         const rr=await post("/api/map",{
           // On a map that already has results, the new message IS the request for
