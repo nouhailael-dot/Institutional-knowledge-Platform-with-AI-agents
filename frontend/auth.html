@@ -42,18 +42,23 @@
   a{color:var(--accent-ink)}
   .note{color:var(--muted);font-size:12px;margin-top:18px;line-height:1.5}
   [hidden]{display:none!important}
-  /* The UM6P Global Hubs logo, top left (29 Nov 2026): the sidebar's light version,
-     on the sidebar's dark grey so its white letters read on the light page. */
-  .site-logo{position:fixed;top:20px;left:20px;background:#27292d;border-radius:10px;padding:10px 14px;line-height:0}
-  .site-logo img{display:block;width:150px;max-width:100%;height:auto}
-  @media (max-width:640px){
-    body{align-content:center;gap:16px}
+  /* The UM6P Global Hubs logo, top left, on the page itself (29 Nov 2026): dark
+     lettering on the light page, the sidebar's white lettering in dark mode. */
+  .site-logo{position:fixed;top:28px;left:32px;line-height:0}
+  .site-logo img{display:block;width:132px;height:auto}
+  /* A phone or a short window: the logo sits above the card, centred, never over it. */
+  @media (max-width:720px), (max-height:640px){
+    body{align-content:center;gap:24px}
     .site-logo{position:static;justify-self:center}
+    .site-logo img{width:116px}
   }
 </style>
 </head>
 <body>
-<div class="site-logo"><img src="/um6p-global-hubs-logo-light.png" alt="UM6P Global Hubs, United States" width="150" height="68"></div>
+<div class="site-logo"><picture>
+  <source srcset="/um6p-global-hubs-logo-light.png" media="(prefers-color-scheme: dark)">
+  <img src="/um6p-global-hubs-logo-dark.png" alt="UM6P Global Hubs, United States" width="132" height="60">
+</picture></div>
 <main>
   <h1 class="brand">COMPASS</h1>
   <p class="caption">GHUS Ecosystem Intelligence</p>

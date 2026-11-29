@@ -50,7 +50,12 @@ test('map cards: titles, Not Found, no agent notes, one date wording', () => {
 
 test('the sign-in pages show the UM6P Global Hubs logo, top left (29 Nov 2026)', () => {
   const auth = fs.readFileSync(new URL('../frontend/auth.html', import.meta.url), 'utf8');
-  assert.match(auth, /<div class="site-logo"><img src="\/um6p-global-hubs-logo-light\.png" alt="UM6P Global Hubs, United States"/);
-  assert.match(auth, /\.site-logo\{position:fixed;top:20px;left:20px;background:#27292d/);
-  assert.ok(fs.existsSync(new URL('../frontend/um6p-global-hubs-logo-light.png', import.meta.url)));
+  // On the page's own background: dark lettering, the white-lettered version in dark mode.
+  assert.match(auth, /<source srcset="\/um6p-global-hubs-logo-light\.png" media="\(prefers-color-scheme: dark\)">/);
+  assert.match(auth, /<img src="\/um6p-global-hubs-logo-dark\.png" alt="UM6P Global Hubs, United States"/);
+  assert.match(auth, /\.site-logo\{position:fixed;top:28px;left:32px;line-height:0\}/);
+  assert.doesNotMatch(auth, /#27292d/);
+  for (const name of ['dark', 'light']) {
+    assert.ok(fs.existsSync(new URL(`../frontend/um6p-global-hubs-logo-${name}.png`, import.meta.url)));
+  }
 });
