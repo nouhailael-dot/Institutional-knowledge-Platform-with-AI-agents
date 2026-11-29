@@ -151,6 +151,24 @@ def _is_us(entity):
     country = str(entity.get('country') or '').lower().replace('.', '').strip()
     return country in ('', 'us', 'usa', 'united states', 'united states of america')
 
+def _spells_the_name(part, name):
+    """An address made of the name's words or their beginnings, in order, at least two
+    of them and one not a common word: floridapoly for Florida Polytechnic University
+    (29 Nov 2026). Each beginning has at least three letters."""
+    tokens = [t.lower() for t in re.findall(r"[A-Za-z]+", re.sub(r'\([^)]*\)', ' ', name or ''))
+              if t.lower() not in _SMALL]
+    def walk(rest, i, used, own):
+        if not rest:
+            return used >= 2 and own
+        for j in range(i, len(tokens)):
+            word = tokens[j]
+            for k in range(len(word), 2, -1):
+                if rest.startswith(word[:k]) and walk(rest[k:], j + 1, used + 1,
+                                                      own or word not in _GENERIC_WORDS):
+                    return True
+        return False
+    return len(part) >= 6 and walk(part, 0, 0, False)
+
 def website_matches(url, entity):
     """True when the web address carries the organization's own name."""
     try:
@@ -165,6 +183,8 @@ def website_matches(url, entity):
         return False
     words, acronyms, initials = _name_keys(entity)
     parts = [p for l in labels for p in [l, *l.split('-')]]
+    if any(_spells_the_name(p, str(entity.get('name') or '')) for p in parts):
+        return True
     # A one-word name must be the address, or nearly (29 Nov 2026): Verdi got
     # verdichorus.org, a choir, through "verdi" inside "verdichorus".
     tokens = [t.lower() for t in re.findall(r"[A-Za-z][A-Za-z'-]*", re.sub(r'\([^)]*\)', ' ', str(entity.get('name') or '')))

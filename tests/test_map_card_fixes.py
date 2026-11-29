@@ -8,7 +8,7 @@ from src.map_agent import planner
 from src.map_agent.actor_profile import normalize_actor_profile, unique_details, website_matches
 from src.map_agent.dedup import _actor_match, _event_match, _merge_pair
 from src.map_agent.relationships import drop_reversed_parents
-from src.map_agent.research import without_source_talk
+from src.map_agent.research import _only_listed, without_source_talk
 from src.map_agent.select import _named
 
 FIPR = "Florida Industrial and Phosphate Research Institute (FIPR Institute)"
@@ -122,6 +122,17 @@ class ReasonAndNameTests(unittest.TestCase):
         fipr = actor(FIPR)
         normalize_actor_profile(fipr, {})
         self.assertEqual(fipr["name"], FIPR)
+
+
+class ListingSiteTests(unittest.TestCase):
+    def test_15_an_event_known_only_from_conferenceindex_is_left_out(self):
+        # Desalination map of 29 Nov 2026: 6 of 9 picks came only from conferenceindex.org.
+        only = {"sources": [{"url": "https://conferenceindex.org/event/international-conference-on-desalination"}]}
+        self.assertTrue(_only_listed(only))
+        with_own_site = {"sources": [{"url": "https://conferenceindex.org/event/x"},
+                                     {"url": "https://www.caldesal.org/events"}]}
+        self.assertFalse(_only_listed(with_own_site))
+        self.assertFalse(_only_listed({"sources": [{"url": "https://watereuse.org/news-events/conferences/"}]}))
 
 
 class WebsiteFollowUpTests(unittest.TestCase):

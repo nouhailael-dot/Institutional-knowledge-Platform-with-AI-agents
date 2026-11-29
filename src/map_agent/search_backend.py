@@ -198,9 +198,13 @@ class ClaudeSearch:
         # overview was a quarter of a $0.044 search and the model's reading half.
         if links_only:
             key = operation_key("claude-links-search-v1", query.casefold())
+            # Searched word for word (29 Nov 2026): Haiku dropped "official website" and
+            # the -site: exclusions and searched the topic, so FIPR, Florida Poly and
+            # Nutrien came back with reports and SEC filings instead of their sites.
             model, max_tokens, system = "claude-haiku-4-5-20251001", 100, (
-                "Run exactly one web search using the user's query. Then stop: do not "
-                "summarize or comment on the results, and do not search again.")
+                "Run exactly one web search whose query is the user's query text, word for "
+                "word: do not rewrite, shorten or add to it, and keep every -site: part. "
+                "Then stop: do not summarize or comment on the results, and do not search again.")
         else:
             key = operation_key("claude-search-v1", query.casefold())
             model, max_tokens, system = "claude-sonnet-5", 1200, (

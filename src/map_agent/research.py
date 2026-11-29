@@ -584,6 +584,18 @@ def _clean_text_fields(entity):
             d["value"] = without_source_talk(d["value"]) or d["value"]
 
 
+# Events known only from a conference-listing site are left out (GHUS, 29 Nov 2026):
+# on the desalination map, 6 of 9 picks came only from conferenceindex.org - one
+# "International Conference on Desalination and Renewable Energy" listed in five US
+# cities a month apart, the pattern of pay-to-present listings.
+_LISTING_SITES = ("conferenceindex.org",)
+
+
+def _only_listed(event):
+    hosts = [_host(s.get("url", "")) for s in event.get("sources") or []]
+    return bool(hosts) and all(any(h == d or h.endswith("." + d) for d in _LISTING_SITES) for h in hosts)
+
+
 def _sources_about_it(entity, available):
     """Leave out the pages that do not name the organization; False when none is left."""
     entity["sources"] = [s for s in entity.get("sources") or []
@@ -653,7 +665,7 @@ def extract(run, request, task, evidence, client=None, target=None):
                 raise ExtractionError("Extraction reached its output limit before completing the person records; raw response saved without retry." if target else
                                       "Extraction reached its output limit before completing the records; raw response saved without retry.") from None
             raise
-        rejected = unnamed = 0
+        rejected = unnamed = listed = 0
         for original in rows[:10 if et == "actor" else 8]:
             if not isinstance(original, dict):
                 rejected += 1
@@ -675,6 +687,9 @@ def extract(run, request, task, evidence, client=None, target=None):
                 if entity.get("profile_url") and not _profile_ok(entity["profile_url"], name):
                     entity.pop("profile_url")
             if et == "event":
+                if _only_listed(entity):
+                    listed += 1
+                    continue
                 _date_status(entity)
                 _event_fields(entity, sectors)
             if et == "person" and target:
@@ -696,6 +711,8 @@ def extract(run, request, task, evidence, client=None, target=None):
             gap += f" {rejected} records lacked a supplied source or an explicit matching affiliation."
         if unnamed:
             gap += f" {unnamed} people were left out because the sources did not give their full name."
+        if listed:
+            gap += f" {listed} events were left out because their only source was a conference-listing site."
         return output, gap.strip()
     raise ExtractionError("No structured extraction returned; raw response saved without retry.")
 
@@ -973,10 +990,14 @@ _DIRECTORIES = ("crunchbase.com", "linkedin.com", "pitchbook.com", "zoominfo.com
 
 
 def website_query(actor):
-    what = re.sub(r"[^\w\s&-]", " ", str(actor.get("primary_technical_focus") or ""))
-    what = " ".join(what.split()[:6])
+    """Name, "official website", then a startup's focus or else its place. The focus
+    words found Arable, Blue River and Phytech, but for a well-known organization
+    they turned the search into a topic search (Florida map, 29 Nov 2026)."""
+    startup = str(actor.get("actor_type") or "").startswith("Startup")
+    what = re.sub(r"[^\w\s&-]", " ", str(actor.get("primary_technical_focus") or "")) if startup else ""
+    what = " ".join(what.split()[:4])
     place = "" if what else ", ".join(p for p in (actor.get("location_city"), actor.get("state")) if p)
-    return " ".join(p for p in (actor["name"], what, place, "official website",
+    return " ".join(p for p in (actor["name"], "official website", what, place,
                                 *(f"-site:{d}" for d in _DIRECTORIES)) if p)
 
 

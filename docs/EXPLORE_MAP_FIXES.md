@@ -68,8 +68,9 @@ The agent is `src/map_agent/`; the page is `frontend/index.html`.
 - [x] 14. Region lost: "Las Vegas, NV (Caesars Palace)", "Honolulu, United States". A venue
       no longer hides the state, well-known conference cities give theirs, and the AI is
       asked for "City, ST - venue".
-- [ ] 15. DECISION: events GHUS cannot attend (regulator-only summit) or doubtful listings
-      (a single conferenceindex.org page): leave them out, or show them with a warning?
+- [x] 15. Doubtful listings: decided 29 Nov — an event whose only source is conferenceindex.org
+      is left out (the desalination re-run had 6 of 9 picks from it alone). Events GHUS
+      cannot attend (a regulator-only summit) are still shown: not decided.
 - [x] 16. The 12-month window shrinks: "through mid-2027", then "in 2027". The planner is
       given the exact window (today to the same day next year).
 
@@ -112,6 +113,24 @@ The agent is `src/map_agent/`; the page is `frontend/index.html`.
       once the plan starts.
 - [ ] GroGuru: groguru.com exists but the website search did not return it.
 - [ ] The first reply still adds a little praise ("That's a strong foundation").
+
+## Found on the events and Florida re-runs (29 Nov 2026)
+
+- [x] The cheaper website search rewrote the query (dropped "official website" and the
+      directory exclusions), so FIPR, Florida Poly and Nutrien got no website. It now searches
+      the query word for word; the focus words are used for startups only; an address spelled
+      from the name's words is accepted (floridapoly.edu for Florida Polytechnic University).
+- [ ] Mosaic "funded by University of Florida": backwards (Mosaic funds UF).
+- [ ] Two Mosaic cards ("The Mosaic Company", "Mosaic Company (Florida Phosphate Operations)"),
+      neither merged nor flagged.
+- [ ] The planner asked "start with the research centers or the companies?" although the
+      request named both.
+- [x] Tested on 29 Nov: conferenceindex.org events left out (4 on the desalination map; the
+      4 picks are real events). The website search now runs word for word.
+- [ ] FIPR got mosaicfloridaphosphate.com (Mosaic's site): the name word "phosphate" sits
+      inside the address. A name word should count only at the start of an address part.
+- [ ] Four UF units got blogs.ifas.ufl.edu: refuse a blog or news sub-site as a website.
+- [ ] Mosaic got no website: the cheaper search returned nothing; then run the regular one.
 
 ## Not tested yet
 

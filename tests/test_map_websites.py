@@ -53,10 +53,13 @@ class WebsiteMatchTests(unittest.TestCase):
             with self.subTest(name=name, url=url):
                 self.assertEqual(website_matches(url, {"name": name}), own)
 
-    def test_another_name_counts(self):
-        self.assertFalse(website_matches("https://floridapoly.edu/", {"name": "Florida Polytechnic University"}))
+    def test_another_name_or_the_names_words_spelled_together_count(self):
         self.assertTrue(website_matches("https://floridapoly.edu/",
                                         {"name": "Florida Polytechnic University", "other_names": "Florida Poly"}))
+        # Florida map of 29 Nov 2026: the card had no other name; the address spells it.
+        self.assertTrue(website_matches("https://floridapoly.edu/", {"name": "Florida Polytechnic University"}))
+        self.assertFalse(website_matches("https://floridatoday.com/", {"name": "Florida Polytechnic University"}))
+        self.assertFalse(website_matches("https://researchcenter.org/", {"name": "Research Center for Water"}))
 
     def test_a_common_word_or_a_state_is_not_a_match(self):
         self.assertFalse(website_matches("https://waterdaily.com/x", {"name": "Water Research Center"}))
@@ -131,12 +134,16 @@ class FindWebsiteTests(unittest.TestCase):
         citris = actor("CITRIS and the Banatao Institute", state="California")
         query_jpl, query_citris = website_query(jpl), website_query(citris)
         skip = " -site:crunchbase.com -site:linkedin.com -site:pitchbook.com -site:zoominfo.com -site:cbinsights.com"
-        self.assertEqual(query_jpl, "Jet Propulsion Laboratory (JPL) Pasadena, California official website" + skip)
-        # With a focus, what it does replaces the place (29 Nov 2026: Arable, Blue River, Phytech).
+        self.assertEqual(query_jpl, "Jet Propulsion Laboratory (JPL) official website Pasadena, California" + skip)
+        # A startup's focus replaces the place (Arable, Blue River, Phytech); for others the
+        # focus turned it into a topic search (Nutrien, Florida map of 29 Nov 2026).
         arable = actor("Arable", location_city="San Francisco", state="California",
+                       actor_type="Startup / Emerging Technology Company",
                        primary_technical_focus="In-field sensing and agronomic data analytics.")
-        self.assertEqual(website_query(arable),
-                         "Arable In-field sensing and agronomic data analytics official website" + skip)
+        self.assertEqual(website_query(arable), "Arable official website In-field sensing and agronomic" + skip)
+        nutrien = actor("Nutrien", state="Florida", actor_type="Company / Corporate Organization",
+                        primary_technical_focus="Phosphate mining and processing")
+        self.assertEqual(website_query(nutrien), "Nutrien official website Florida" + skip)
         sources = FakeSources({
             query_jpl: [{"url": "https://en.wikipedia.org/wiki/Jet_Propulsion_Laboratory"},
                         {"url": "https://www.jpl.nasa.gov/missions/", "kind": "search_snippet"}],
