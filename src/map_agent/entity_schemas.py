@@ -58,7 +58,9 @@ _ACTOR_ITEM = {
     "properties": {
         "name":                    {"type": "string", "description": "Organization name."},
         "actor_type":              {"type": "string", "description": "e.g. startup, lab, accelerator, institute, company, nonprofit."},
-        "description":             {"type": "string", "description": "One-paragraph description of the organization."},
+        "description":             {"type": "string", "description":
+            "One-paragraph description of the organization, only about it: no other places or "
+            "organizations unless they explain this one."},
         "website":                 {"type": "string", "description":
             "The organization's own homepage on its own domain, as shown in the sources. Never a "
             "news article, blog post, directory or database page (Crunchbase, CB Insights, LinkedIn, "
@@ -70,6 +72,8 @@ _ACTOR_ITEM = {
         "technical_approach":      {"type": "string", "description": "How they approach the problem."},
         "current_activities":      {"type": "string", "description": "What they are currently doing."},
         "funding_summary":         {"type": "string", "description":
+            "Money this organization received or holds (grants, investment, budget), not money "
+            "it gave to others: an award it made to another organization is not its funding. "
             "Concise funding summary using only supplied evidence. Include disclosed amounts "
             "and currency, plus funder, purpose and year when available. Preserve qualifiers "
             "such as approximate or up to. Distinguish a total consortium award from this "

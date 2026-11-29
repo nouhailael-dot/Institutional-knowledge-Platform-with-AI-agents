@@ -65,6 +65,10 @@ does not establish water-treatment expertise. Recent publication criteria need
 an actual dated publication record. For every supported people criterion return
 a verbatim evidence_quote and source_url from the supplied evidence; otherwise
 mark it not established. Keep leadership distinct from participation.
+Write every field as plain facts about the entity. Never write about the sources,
+the evidence or what they do not say ("not provided in supplied sources", "per the
+organizer's page", "as reported"); leave an unsupported field out instead. Keep
+"amount not disclosed" for funding, as asked above.
 Use the submit_entities tool exactly once. There are no other tools.""" + (
     f"\nThe current year is {date.today().year}.")
 
@@ -529,6 +533,57 @@ def names_the_organization(text, entity):
     return bool(words) and 2 * sum(f" {w} " in body for w in words) > len(words)
 
 
+# The AI's notes about its sources, left inside facts (29 Nov 2026): "specific
+# current-year disclosed amounts not provided in supplied sources", "(amount and
+# timeline as reported; exact award year not specified in source)". A clause or
+# sentence that talks about the sources goes; "amount not disclosed" stays.
+_SOURCE_TALK = re.compile(
+    r"\b(?:supplied|provided|available|given|cited|collected) (?:sources?|text|content|evidence|excerpts?|pages?|materials?)\b"
+    r"|\b(?:not|never) (?:specified|stated|provided|given|mentioned|confirmed|available) (?:in|by) (?:the )?(?:supplied |provided )?sources?\b"
+    r"|\bas reported\b|\bper (?:the )?(?:source|organizer'?s? (?:page|site|website)|supplied)\b"
+    r"|\b(?:the )?sources? (?:do|does|did) not\b", re.I)
+_TEXT_FIELDS = ("description", "primary_technical_focus", "technical_approach", "current_activities",
+                "funding_summary", "match_explanation", "international_connections", "location",
+                "thematic_focus", "sponsoring_orgs", "expected_attendance", "audience", "organizer")
+
+
+_CITE = (r"\b(?:per|according to|as stated (?:on|in|by)) (?:the |a |an )?[\w'&.\- ]{0,40}?"
+         r"\b(?:listing|page|site|website|text|report|announcement|post|context)\b[^.;,)]*")
+_CITING = re.compile(r",\s*" + _CITE, re.I)        # in running text, only after a comma
+_CITING_IN = re.compile(_CITE, re.I)               # a whole bracket
+
+
+def without_source_talk(text):
+    if not isinstance(text, str):
+        return text
+    # A bracket or a trailing "per the organizer's page" goes on its own; then any
+    # clause or sentence still talking about the sources.
+    text = re.sub(r"\s*\(([^)]*)\)", lambda m: "" if _SOURCE_TALK.search(m.group(1)) or _CITING_IN.search(m.group(1)) else m.group(0), text)
+    text = _CITING.sub("", text)
+    if not _SOURCE_TALK.search(text):
+        return text.strip()
+    sentences = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+        clauses = [c for c in re.split(r";\s+", sentence) if not _SOURCE_TALK.search(c)]
+        if clauses:
+            joined = "; ".join(clauses).strip()
+            sentences.append(joined if joined.endswith((".", "!", "?")) else joined + ".")
+    return " ".join(sentences).strip()
+
+
+def _clean_text_fields(entity):
+    for field in _TEXT_FIELDS:
+        if isinstance(entity.get(field), str):
+            cleaned = without_source_talk(entity[field])
+            if cleaned:
+                entity[field] = cleaned
+            else:
+                entity.pop(field)
+    for d in entity.get("category_details") or []:
+        if isinstance(d, dict) and isinstance(d.get("value"), str):
+            d["value"] = without_source_talk(d["value"]) or d["value"]
+
+
 def _sources_about_it(entity, available):
     """Leave out the pages that do not name the organization; False when none is left."""
     entity["sources"] = [s for s in entity.get("sources") or []
@@ -609,6 +664,7 @@ def extract(run, request, task, evidence, client=None, target=None):
                 rejected += 1
                 continue
             entity["_entity_type"] = et
+            _clean_text_fields(entity)
             if people_map and not _full_name_ok(name):
                 unnamed += 1
                 continue
