@@ -2323,8 +2323,13 @@ function orgFacts(actor){
    "Why COMPASS Identified This ..." folded at the bottom with its sources. */
 const hostOf=u=>{try{return new URL(u).hostname.replace(/^www\./,"");}catch{return u;}};
 const extLink=(u,label,bad)=>html`<a class=${bad?"bad":""} href=${u} target="_blank" rel="noopener noreferrer">${label||hostOf(u)} ↗</a>`;
+// One spelling on every card (GHUS, 11 Nov 2026): an agent's "not found" reads Not Found.
+const notFoundAs=v=>typeof v==="string"&&/^\s*not[ _]found\s*\.?\s*$/i.test(v)?"Not Found":v;
+// A published tie "=228" reads "#228 (tied, Global)"; a band "201–250" stays as published.
+const rankLabel=r=>{const t=String(r.rank||"").trim(), tied=t.startsWith("="), n=tied?t.slice(1):t;
+  return `${/^\d/.test(n)?"#"+n:n} (${tied?"tied, ":""}${r.scope==="subject"?r.subject:"Global"})`;};
 function Facts({items}){
-  const shown=items.filter(([,v])=>v!=null&&v!==""&&!(Array.isArray(v)&&!v.length));
+  const shown=items.filter(([,v])=>v!=null&&v!==""&&!(Array.isArray(v)&&!v.length)).map(([k,v,w])=>[k,notFoundAs(v),w]);
   if(!shown.length) return null;
   return html`<div class="mfg">${shown.map(([k,v,wide])=>html`<div class=${"f"+(wide?" wide":"")} key=${k}>
     <div class="k">${k}</div><div class="v">${v}</div></div>`)}</div>`;
@@ -2354,7 +2359,7 @@ function CardTags({e}){
 }
 // The grey strip of short facts under the header; long facts go below the description.
 function CardStrip({items}){
-  const shown=items.filter(([,v])=>v!=null&&v!=="");
+  const shown=items.filter(([,v])=>v!=null&&v!=="").map(([k,v])=>[k,notFoundAs(v)]);
   if(!shown.length) return null;
   return html`<div class="mstrip">${shown.map(([k,v])=>html`<div class="sf" key=${k}>
     <div class="sk">${k}</div><div class="sv">${v}</div></div>`)}</div>`;
@@ -2392,7 +2397,7 @@ function OrgCardBody({e,deadWeb}){
       ["Focus",e.primary_technical_focus],
       ["Funding",e.funding_summary],
       ...long.map(d=>[d.label,d.value]),
-      ["Rankings",ranked.length?html`${ranked.map((r,i)=>html`<a key=${i} class="mpill" href=${r.source_url} target="_blank" rel="noopener noreferrer">${r.system} #${r.rank} (${r.scope==="subject"?r.subject:"Global"})</a>`)}`:null],
+      ["Rankings",ranked.length?html`${ranked.map((r,i)=>html`<a key=${i} class="mpill" href=${r.source_url} target="_blank" rel="noopener noreferrer">${r.system} ${rankLabel(r)}</a>`)}`:null],
       ["Other names",e.other_names],
       ["Africa / Morocco connections",e.international_connections],
       ["Official website",e.website?extLink(e.website,null,deadWeb):null],
@@ -2404,10 +2409,12 @@ function OrgCardBody({e,deadWeb}){
 }
 function EventCardBody({e}){
   // A year alone already says "(Exact Date Not Found)": "(Date Unconfirmed)" after it repeated it.
+  // After a bracket the status follows a dot, not a second bracket: "2027 (Exact Date Not
+  // Found) · Upcoming" (28 Nov 2026).
   const dates=e.next_date?eventDates(e.next_date,e.end_date):"";
   const status=e.date_status&&!(/Exact Date Not Found/.test(dates)&&/unconfirmed/i.test(e.date_status))
-    ?` (${titleWords(e.date_status)})`:"";
-  const when=e.next_date?dates+status:"Not Found";
+    ?titleWords(e.date_status):"";
+  const when=!dates?"Not Found":!status?dates:dates.includes("(")?`${dates} · ${status}`:`${dates} (${status})`;
   return html`
     <${CardStrip} items=${[
       ["Date",when],["Location",withoutAgentNotes(e.location)||"Not Found"],
@@ -3079,6 +3086,7 @@ function BuildMap({carried,onCarriedChange,onDiscovery}){
     clearTimeout(pollRef.current);
     setMsgs([]); setDesc(""); setRes(null); setErr(null); setSaving(false); setSaveSummary(null);
     setFile(null); setDocId(null); setBusy(false); setPhase("");
+    setRequest("");   // the header showed the previous map's title (28 Nov 2026)
     if(fileRef.current) fileRef.current.value="";
   }
 
@@ -3335,8 +3343,13 @@ function BuildMap({carried,onCarriedChange,onDiscovery}){
     ${err&&html`<div class="mprog" style=${{color:"var(--violet)"}}>${err}</div>`}
 
     ${res&&html`<div>
+      ${/* While the map runs, cards are candidates: at the end the ones that do not match
+           move under "Show … results that don't match" (28 Nov 2026: 19 shown, then 8). */ ""}
+      ${busy&&total>0&&res.partial&&html`<div class="hint" role="status" style=${{margin:"0 0 10px"}}>
+        Found so far: candidates. When the search finishes, COMPASS keeps the ones that match your
+        request; the others move under “results that don't match”.</div>`}
       ${total===0
-        ? html`<div class="mprog">${(res.failures||[]).length>0
+        ? busy ? null : html`<div class="mprog">${(res.failures||[]).length>0
             ? "The searches failed. Try again, or start a new map."
             : "No entities found for that description. Try being more specific, or naming the technology and geography."}</div>`
         : html`
