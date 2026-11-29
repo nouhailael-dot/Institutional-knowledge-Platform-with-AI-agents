@@ -78,7 +78,9 @@ ROUTE_POLICY: list[Rule] = [
     *_rules(PUBLIC, "GET /api/health", "GET /login", "POST /api/auth/login",
             # invitation and password emails: the person is not signed in yet
             "GET /forgot", "GET /accept", "GET /reset",
-            "POST /api/auth/recover", "POST /api/auth/accept", "POST /api/auth/reset"),
+            "POST /api/auth/recover", "POST /api/auth/accept", "POST /api/auth/reset",
+            # the logo on the sign-in pages (29 Nov 2026): shown before anyone signs in
+            "GET /um6p-global-hubs-logo-light.png", "GET /um6p-global-hubs-logo-dark.png"),
     *_rules(SIGNED_IN, "GET /", "GET /api/auth/me", "GET /api/me", "POST /api/auth/logout",
             "GET /api/account/profile", "PATCH /api/account/profile", "POST /api/account/password"),
     # My work (one's own records, requests, maps, imports and decisions)

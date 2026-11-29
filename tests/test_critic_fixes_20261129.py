@@ -37,3 +37,13 @@ def test_the_directory_reads_actor_sector():
     assert "to_regclass('public.actor_sector')" in browse
     app = (ROOT / "backend" / "app.py").read_text(encoding="utf-8")
     assert "actor_sector is empty" not in app
+
+
+def test_the_sign_in_logo_loads_before_signing_in():
+    from src.accounts.permissions import PUBLIC, SIGNED_IN, permission_for
+
+    for name in ("light", "dark"):
+        assert permission_for("GET", f"/um6p-global-hubs-logo-{name}.png") == PUBLIC
+    # Every other page file still needs an account.
+    assert permission_for("GET", "/review.js") == SIGNED_IN
+    assert permission_for("GET", "/other.png") == SIGNED_IN
