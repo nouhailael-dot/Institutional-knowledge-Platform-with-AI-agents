@@ -206,9 +206,9 @@ def _check_outcome(row) -> tuple[str, str]:
         from src.datafeed.service import pending_deletion_note
         return NOT_SAVED, pending_deletion_note(row.get("match") or {})
     if row["status"] == "existing":
-        return DIRECTORY, "Matches a record already in the directory, which it updates."
+        return DIRECTORY, "Matches a record already in the Directory, which it updates."
     if row["status"] == "possible":
-        return DIRECTORY, ("May match a record already in the directory; if it is not clearly "
+        return DIRECTORY, ("May match a record already in the Directory; if it is not clearly "
                            "the same, it is not added twice and this card says so.")
     return DIRECTORY, ""
 

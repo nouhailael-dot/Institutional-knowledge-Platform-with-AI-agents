@@ -34,7 +34,7 @@ def render(item: dict, *, site_url: str) -> dict:
     return {"to": item["to"], "subject": f"GHUS Compass: {item['title']}",
             "text": f"Hello {item['name']},\n\n{item['title']}\n{item.get('body') or ''}\n\n"
                     f"Open Compass: {link}\n\nYou receive this because email notifications are on "
-                    "in your Compass preferences (My profile).\n"}
+                    "in your Compass preferences (My Profile).\n"}
 
 
 def deliver(*_args, **_kwargs) -> None:

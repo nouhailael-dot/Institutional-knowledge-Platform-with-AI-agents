@@ -883,12 +883,12 @@ import React,{useState,useEffect,useRef} from "react";
 import {createRoot} from "react-dom/client";
 import htm from "htm";
 import {marked} from "marked";
-import {createReviewPage} from "./review.js?v=20261129b";
-import {createDiscoveryPage} from "./discovery.js?v=20261129b";
+import {createReviewPage} from "./review.js?v=20261129c";
+import {createDiscoveryPage} from "./discovery.js?v=20261129c";
 import {createDateInput, usDate} from "./dates.js?v=20261110b";
-import {createDataFeedPage} from "./datafeed.js?v=20261129b";
-import {createAccountPages} from "./accounts.js?v=20261129a";
-import {createDashboardPage, DASHBOARD_UNSEEN, NAVIGATE} from "./dashboard.js?v=20261129b";
+import {createDataFeedPage} from "./datafeed.js?v=20261129c";
+import {createAccountPages} from "./accounts.js?v=20261129c";
+import {createDashboardPage, DASHBOARD_UNSEEN, NAVIGATE} from "./dashboard.js?v=20261129c";
 import {askConfirm, showMessage} from "./dialog.js?v=20261123a";
 const html = htm.bind(React.createElement);
 const md = (t)=>({dangerouslySetInnerHTML:{__html:marked.parse(t||"")}});
@@ -1139,7 +1139,7 @@ function SessionFoot({account,onProfile}){
     location.assign("/login");
   }
   return html`<div class="sidebar-foot">
-    <button class="session-name" type="button" title="My profile" onClick=${onProfile}>
+    <button class="session-name" type="button" title="My Profile" onClick=${onProfile}>
       ${/* The name, never the email (24 Nov 2026): an email saved as the name asks for the name. */
         String(account.full_name||"").includes("@")||!String(account.full_name||"").trim()
         ?html`<strong>Add your name</strong>`:html`<strong>${account.full_name}</strong>`}</button>
@@ -1226,7 +1226,7 @@ function DeletePanel({kind,r,onDone,onClose}){
       if(!res.ok) throw new Error((d.detail&&d.detail.message)||d.detail||"Could not delete that.");
       onDone(retained
         ? `${r.name} was deleted. It can be restored from Pending Deletion on the Dashboard until ${until}; after that it is removed permanently.`
-        : `${r.name} was deleted from the directory.`);
+        : `${r.name} was deleted from the Directory.`);
     }catch(e){ setErr(String(e.message||e)); setBusy(false); }
   }
   return html`<div class="card pad fade delete-panel" role="alertdialog" aria-label=${`Delete ${r.name}`}>
@@ -1546,7 +1546,7 @@ const RELATION_LABELS={unit_of:["Unit of","Has unit"],operated_by:["Operated by"
 
 function SourcesHistory({kind,r,profile}){
   const lines=[];
-  const origin=r.origin==="AI-Mapped"?"Found by Explore and Map or monitoring":r.origin==="Imported"?"Imported from the Phase 1 map":null;
+  const origin=r.origin==="AI-Mapped"?"Found by Explore and Map or Monitor and Update":r.origin==="Imported"?"Imported from the Phase 1 map":null;
   if(origin) lines.push(origin);
   // What it was mapped for (2 Nov 2026): the sector and hub it sits in, and the
   // spreadsheet it came from when that is recorded.
@@ -1830,7 +1830,7 @@ function Actors({focus,visit}){
         ["Focus",richOf(sel.primary_technical_focus,320)],
         ["Funding",richOf(sel.funding_summary,320)],
         ["Other names",keep(sel.alt_names)],
-        ["Official website",shown(sel.website)?extLink(sel.website):null],
+        ["Website",shown(sel.website)?extLink(sel.website):null],
         ...((profile&&profile.relationships)||[]).map(x=>[(RELATION_LABELS[x.type]||[x.type,x.type])[x.outgoing?0:1],keep(x.name)]),
         ["Events it organizes",profile&&profile.events.length?profile.events.map(e=>e.name+(e.start_date?` (${usDate(e.start_date)})`:"")).join(" · "):null,true],
       ]}/>`,
@@ -1905,7 +1905,7 @@ function Hubs({visit}){
           ["Core strengths",richOf(sel.core_topic_strengths,300)],
           ["Funding",richOf(sel.funding_summary,300)],
           ["Constraints",richOf(sel.constraints_summary,300)],
-          [sites.length>1?"Official websites":"Official website",sites.length?html`${sites.map(u=>html`<div key=${u}>${extLink(u)}</div>`)}`:null],
+          [sites.length>1?"Websites":"Website",sites.length?html`${sites.map(u=>html`<div key=${u}>${extLink(u)}</div>`)}`:null],
         ]}/>`,
         narratives.length>0&&html`<${CardSection} key="narr" title="In depth">
           ${narratives.map(([k,label])=>html`<details class="pf-narr" key=${k}>
@@ -2006,7 +2006,7 @@ function Events({focus,visit}){
       html`<${Facts} key="facts" items=${[
         ["Topic",keep(sel.thematic_focus)],["Organizer",keep(sel.organizer)],
         ["Scale",keep(sel.expected_attendance)],["Sponsors",keep(sel.sponsoring_orgs)],["Access",keep(sel.access_type)],
-        ["Official website",shown(sel.website)?extLink(sel.website):null],
+        ["Website",shown(sel.website)?extLink(sel.website):null],
       ]}/>`,
       shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`]}/>`;
   return html`${notice&&html`<div class="selnote" role="status">${notice}</div>`}<${Directory} kind="event" onChanged=${changed} noun="event" plural="events" nameLabel="Event" rows=${events} exportName="events"
@@ -2063,7 +2063,7 @@ function People({focus,visit}){
       shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`]}/>`;
   return html`${notice&&html`<div class="selnote" role="status">${notice}</div>`}<${Directory} kind="person" onChanged=${changed} noun="person" plural="people" nameLabel="Person" rows=${people} exportName="people"
     onOpen=${setSel}
-    empty="No people in the database yet. People found in Build the Map appear here once they are verified into the database."
+    empty="No people in the database yet. People found in Explore and Map appear here once they are verified into the database."
     search=${{placeholder:"Search name, title, employer, expertise…",
       text:p=>[p.name,p.title,...p.organizations,...p.topics,...p.research_areas].join(" ")}}
     filters=${[
@@ -2395,7 +2395,7 @@ function OrgCardBody({e,deadWeb}){
       ["Rankings",ranked.length?html`${ranked.map((r,i)=>html`<a key=${i} class="mpill" href=${r.source_url} target="_blank" rel="noopener noreferrer">${r.system} #${r.rank} (${r.scope==="subject"?r.subject:"Global"})</a>`)}`:null],
       ["Other names",e.other_names],
       ["Africa / Morocco connections",e.international_connections],
-      ["Official website",e.website?extLink(e.website,null,deadWeb):null],
+      ["Website",e.website?extLink(e.website,null,deadWeb):null],
     ]}/>
     ${more.length>0&&html`<div class="madd">
       <div class="mhead">Additional information</div>
@@ -2420,7 +2420,7 @@ function EventCardBody({e}){
       ["Previous edition",e.previous_edition?eventDates(e.previous_edition):null],
       ["Scale",e.expected_attendance],["Audience",e.audience],
       ["UM6P/OCP",um6pOcp(e)],["Sponsors",e.sponsoring_orgs],["Access",e.access_type],
-      ["Official website",e.website?extLink(e.website):null],
+      ["Website",e.website?extLink(e.website):null],
     ]}/>`;
 }
 function PersonCardBody({e}){
@@ -2628,7 +2628,7 @@ function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onRevi
       <div class="mhmain">
         <div class="mn">${ename(e)}</div>
         <div class="mstatus">
-          ${savedDone?html`<span class=${"chip "+(saved.outcome==="directory"?"green":"amber dot")}>${saved.outcome==="directory"?"✓ In the directory":"In Review Results"}</span>`
+          ${savedDone?html`<span class=${"chip "+(saved.outcome==="directory"?"green":"amber dot")}>${saved.outcome==="directory"?"✓ In the Directory":"In Review Results"}</span>`
             :ready?html`<span class="chip amber dot">Verified, not saved yet</span>`
             :parked?html`<span class="chip orange dot">Parked</span>`:html`<span class="chip amber dot">Pending Review</span>`}
           ${e._rank&&html`<span class="rank" title="Rank on this map">${e._rank}</span>`}
@@ -2735,7 +2735,7 @@ function CarriedRows({rows,onChange,onDismiss}){
 const KIND_LABEL={actor:"Organization",event:"Event",person:"Person"};
 // " by Name" once accounts record who acted; nothing while it reads "Not recorded".
 const byWhom=by=>by&&!String(by).startsWith("Not recorded")?` by ${by}`:"";
-const OUTCOME_TEXT={directory:"Will be added to the directory",review:"Will go to Review Results",
+const OUTCOME_TEXT={directory:"Will be added to the Directory",review:"Will go to Review Results",
   not_saved:"Can't be saved yet"};
 function SavePanel({jobId,items,onSaved,onClose}){
   const [sectors,setSectors]=useState([]);
@@ -3065,7 +3065,7 @@ function BuildMap({carried,onCarriedChange,onDiscovery}){
     try{
       const r=await post("/api/map/"+jobId+"/discovery-brief",{});
       const d=await r.json();
-      if(!r.ok) throw new Error(d.detail||"Could not propose a monitoring request.");
+      if(!r.ok) throw new Error(d.detail||"Could not propose a Find New Records request.");
       if(d.cost) setCost(d.cost);
       // Straight to Discovery: the request is edited there, not under the map.
       if(onDiscovery) onDiscovery({...d,edited:false});
@@ -3354,7 +3354,7 @@ function BuildMap({carried,onCarriedChange,onDiscovery}){
       ${saving&&html`<${SavePanel} jobId=${jobId} items=${readyItems} onClose=${()=>setSaving(false)}
         onSaved=${d=>{setRes(d.result);setCost(d.cost);setSaving(false);
           const n=k=>d.saved.filter(x=>x.outcome===k).length;
-          setSaveSummary([n("directory")&&`${n("directory")} added to the directory`,
+          setSaveSummary([n("directory")&&`${n("directory")} added to the Directory`,
             n("review")&&`${n("review")} sent to Review Results`,n("not_saved")&&`${n("not_saved")} not saved`]
             .filter(Boolean).join(" · "));}}/>`}
       ${saveSummary&&html`<div class="selnote" role="status" style=${{marginTop:"14px"}}>${saveSummary}</div>`}

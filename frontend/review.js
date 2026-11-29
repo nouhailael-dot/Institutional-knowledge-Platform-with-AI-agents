@@ -23,7 +23,7 @@ import {
 import {
   BADGES, BUTTONS, CADENCES, FACTS, FIELDS, QUEUE, SECTIONS, SENTENCES,
   TRIGGERS,
-} from "./labels.js?v=20261129a";
+} from "./labels.js?v=20261129c";
 import {isoFromUs, usDate, usDateTime} from "./dates.js?v=20261110b";
 import {askConfirm} from "./dialog.js?v=20261123a";
 
@@ -130,18 +130,18 @@ export const REVIEW_REASON_HINTS = {
   low_priority: "Relevant, but its engagement priority is below what accepting it unseen needs.",
   new_person: "People are never added without a person's decision.",
   new_record: "A new record found by discovery, waiting for a decision.",
-  possible_duplicate: "It may already be in the directory; confirm it is new, or the same one.",
+  possible_duplicate: "It may already be in the Directory; confirm it is new, or the same one.",
   location_unplaced: "Its address could not be placed on the map; give the city and state.",
   relationship_check: "A link between two organizations needs confirming before it is shown.",
   map_agent: "Found by an Explore and Map search, waiting for a decision.",
-  verify_actor: "In the directory but not yet verified for this topic; Deep Pull needs this.",
+  verify_actor: "In the Directory but not yet verified for this topic; Deep Pull needs this.",
   category_doubt: "Compass was unsure which organization type fits; choose one.",
   hub_assignment: "The hub this organization was placed in needs confirming.",
   same_topic_overlap: "It sits in two hubs on the same topic; keep the right one.",
   classification: "Its category or type needs a person to confirm.",
   geocode: "Its location was placed, but needs confirming.",
   fact_conflict: "An update found a different value from weaker or older evidence; the map keeps its value until you choose.",
-  actor_update: "What an organization update wrote, with its sources. Already in the directory; say it looks right or flag it.",
+  actor_update: "What an organization update wrote, with its sources. Already in the Directory; say it looks right or flag it.",
   pending_update: "An update found a different value for one GHUS set; GHUS values change only by your decision.",
 };
 
@@ -284,9 +284,9 @@ export function filterReviewCandidates(candidates, filters = {}) {
 /** The Request Type dropdown: where results come from (GHUS, 2026-11-01). */
 export const RUN_TYPE_OPTIONS = [
   {value: "all", label: "All Requests"},
-  {value: "new_requests", label: "New Requests"},
-  {value: "actor_updates", label: "Organization Updates"},
-  {value: "data_feed", label: "Import Updates"},
+  {value: "new_requests", label: "Find New Records"},
+  {value: "actor_updates", label: "Update Existing Records"},
+  {value: "data_feed", label: "Imports"},
 ];
 
 // A run's own type stays specific; the dropdown groups the three kinds of New Request.
@@ -298,9 +298,9 @@ export function runTypeFilter(type) {
 }
 
 const RUN_TYPE_NAMES = {
-  discovery_actors: "New Request · Organizations", discovery_events: "New Request · Events",
-  discovery_people: "New Request · People", actor_updates: "Organization Updates", map_checks: "Map Checks",
-  data_feed: "Import Updates",
+  discovery_actors: "Find New Records · Organizations", discovery_events: "Find New Records · Events",
+  discovery_people: "Find New Records · People", actor_updates: "Update Existing Records", map_checks: "Map Checks",
+  data_feed: "Imports",
 };
 
 export function runTypeName(type) {
@@ -507,10 +507,10 @@ export function twoWayKind(candidate) {
 }
 
 const TWO_WAY_ANSWERS = {
-  fact: ["Use the new value", "Keep the current value"],
-  relationship: ["Confirm the link", "Not a link"],
-  hub: ["Add to the hub", "Keep it out"],
-  update: ["Looks right", "Flag it (the map is not changed)"],
+  fact: ["Use New Value", "Keep Current Value"],
+  relationship: ["Confirm the Link", "Not a Link"],
+  hub: ["Add to the Hub", "Keep It Out"],
+  update: ["Looks Right", "Flag It (Nothing Changes)"],
 };
 
 const LINK_WORDS = {
@@ -525,7 +525,7 @@ export function twoWaySummary(candidate) {
   const pipeline = meta.pipeline || {};
   const name = candidate?.display_name || candidate?.reviewed_payload?.name || "This organization";
   if (twoWayKind(candidate) === "relationship") {
-    const other = meta.candidate_name || "another organization in the directory";
+    const other = meta.candidate_name || "another organization in the Directory";
     const words = LINK_WORDS[pipeline.proposed_relationship_type] || "is linked to";
     // The stored direction: subject -> object. The item's actor is the subject
     // unless the proposal says otherwise.
@@ -753,26 +753,26 @@ export function updateNote(update, value) {
 const CHANGE_CHOICES = {
   fact: [
     {value: "keep_current", label: "Keep Current Value", done: "the current value stays.",
-      consequence: "The value in the directory stays current. The new reading is kept in the history, marked not used."},
+      consequence: "The value in the Directory stays current. The new reading is kept in the history, marked not used."},
     {value: "use_new", label: "Use New Value", primary: true, done: "the new value is now current.",
       consequence: "The new value becomes current through the GHUS fact writer. The previous value stays in the history."},
   ],
-  keepBoth: {value: "keep_both", label: "Keep Both", done: "both locations are kept.",
+  keepBoth: {value: "keep_both", label: "Keep Both Locations", done: "both locations are kept.",
     consequence: "The current location stays primary; the new one is added as an additional location, with its source."},
   relationship: [
-    {value: "refuse", label: "Not a link", done: "no link is recorded.", consequence: "No link is recorded."},
-    {value: "confirm", label: "Confirm the link", primary: true, done: "the link is recorded.",
+    {value: "refuse", label: "Not a Link", done: "no link is recorded.", consequence: "No link is recorded."},
+    {value: "confirm", label: "Confirm the Link", primary: true, done: "the link is recorded.",
       consequence: "The link is recorded with its source page."},
   ],
   hub: [
-    {value: "refuse", label: "Keep it out", done: "it stays out of the hub.", consequence: "No membership is added."},
-    {value: "confirm", label: "Add to the hub", primary: true, done: "it is added to the hub.",
+    {value: "refuse", label: "Keep It Out", done: "it stays out of the hub.", consequence: "No membership is added."},
+    {value: "confirm", label: "Add to the Hub", primary: true, done: "it is added to the hub.",
       consequence: "The hub membership is added. Nothing is ever removed from a hub here."},
   ],
   category_type: [
-    {value: "refuse", label: "Not this type", done: "the type stays Pending Classification.",
+    {value: "refuse", label: "Not This Type", done: "the type stays Pending Classification.",
       consequence: "Nothing changes; the type stays Pending Classification."},
-    {value: "confirm", label: "Use this type", primary: true, done: "the Category Type is set.",
+    {value: "confirm", label: "Use This Type", primary: true, done: "the Category Type is set.",
       consequence: "The Category Type is set. The category itself does not change."},
   ],
 };
@@ -809,7 +809,7 @@ export function changeRows(candidate) {
         choices: [...CHANGE_CHOICES.fact, ...(change.can_keep_both ? [CHANGE_CHOICES.keepBoth] : [])]};
     }
     if (change.kind === "relationship") {
-      const other = change.candidate_name || "another organization in the directory";
+      const other = change.candidate_name || "another organization in the Directory";
       const words = LINK_WORDS[change.relationship_type] || "is linked to";
       const subjectIsThis = !change.subject_actor_id || change.subject_actor_id === meta.entity_id;
       return {...base, label: "Proposed link",
@@ -895,7 +895,7 @@ export function updateRunRows(candidate) {
     }, meta.corroborated ? {confirmed: meta.corroborated} : {}))),
   }] : []);
   return runs.map(run => ({
-    id: run.run_id, date: shortDate(run.date), title: run.title || "Organization update",
+    id: run.run_id, date: shortDate(run.date), title: run.title || "Untitled request",
     status: RUN_STATUS_WORDS[run.status] || run.status || "",
     summary: countsLine(run.counts), sector: run.topic_name || null,
     pages: (run.pages_read || []).filter(Boolean),
@@ -982,7 +982,7 @@ export function factChangeRows(candidate) {
   } : null;
   return {
     field: change.field_key || "",
-    rows: [side(change.current, "In the directory now"), side(change.proposed, "Found by the update")]
+    rows: [side(change.current, "In the Directory now"), side(change.proposed, "Found by the update")]
       .filter(Boolean),
   };
 }
@@ -1015,13 +1015,13 @@ export function decisionOptions(entityType, candidate = null) {
     return [
       {value: "new", label: yes},
       {value: "reject", label: no},
-      ...(canKeepBothLocations(candidate) ? [{value: "keep_both", label: "Keep both locations"}] : []),
+      ...(canKeepBothLocations(candidate) ? [{value: "keep_both", label: "Keep Both Locations"}] : []),
       {value: "defer", label: BUTTONS.park},
     ];
   }
   const noun = {actor: "organization", event: "event", person: "person"}[entityType] || "record";
   return [
-    {value: "same_existing", label: `Same as existing ${noun}`},
+    {value: "same_existing", label: "Same record"},
     {value: "new", label: `New ${noun}`},
     {value: "reject", label: BUTTONS.reject},
     {value: "defer", label: BUTTONS.park},
@@ -1815,7 +1815,7 @@ function lightLine(html, row) {
   return html`<div class="review-line read" key=${row.key}><b>${row.label}</b>
     <span class="review-value">
       ${row.state ? html`<span class="review-missing">${missingWithPages(row)}</span>`
-        : row.kept ? html`<span class="review-missing">The value in the directory was kept (see Fact History)</span>`
+        : row.kept ? html`<span class="review-missing">The value in the Directory was kept (see Fact History)</span>`
         : formatFactValue(row.value)}
       ${row.fromSector && html`<small>From its ${row.fromSector} facts.</small>`}
       ${row.fromRecord && html`<small>From the ${row.fromRecord} (not re-read from its pages).</small>`}
@@ -1823,7 +1823,7 @@ function lightLine(html, row) {
       ${row.carriedOver?.length > 0 && html`<small>Kept from an earlier reading:
         ${row.carriedOver.map(fieldLabel).join(", ")}.</small>`}
       ${row.pending && html`<div class="review-proposed">
-        <span>Proposed — Not Yet Approved</span>
+        <span>Proposed — Not Yet Decided</span>
         <p>${formatFactValue(row.pending.proposed?.value)}</p>
         <small>Decide under Changes to Review.</small>
       </div>`}
@@ -2715,7 +2715,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
       if (!(await askConfirm([`Run Deep Pull for ${deepTarget.name} in ${plan.topic?.name || deepTarget.topic}?`,
         "", `It reads up to three of its own pages for ${plan.fields.length} selected items: ${items}.`,
         deepCostLine(plan.cost), "",
-        "What the pages state is written to the directory with its source. Values set by GHUS and "
+        "What the pages state is written to the Directory with its source. Values set by GHUS and "
           + "conflicting readings are not written over; they wait in Review Results."].join("\n"),
         {ok: "Run Deep Pull"}))) return;
       setDeep({...deep, state: "running"});
@@ -2834,7 +2834,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
       <h1 class="hero-h" id="review-title">${SENTENCES.pageTitle}</h1>
       <p class="lead">${SENTENCES.pageLead}</p>
 
-      <div class="review-counts" aria-label="Review queue counts">
+      <div class="review-counts" aria-label="Review Results counts">
         ${REVIEW_COUNT_STATUSES.map(status => html`
           <button key=${status} class=${"review-count " + status + (filters.status === status ? " active" : "")}
             aria-pressed=${filters.status === status} onClick=${() => setFilter("status", status)}>
@@ -3065,7 +3065,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
                   ${sectorState.canCreate && pending && html`
                     <option value=${NEW_SECTOR}>${BUTTONS.addSector}</option>`}
                 </select>
-                ${mapSector && html`<small>From Build the Map: ${mapSector}</small>`}</span></label>
+                ${mapSector && html`<small>From Explore and Map: ${mapSector}</small>`}</span></label>
               ${!(selected.agent_metadata?.sector_codes || []).length
                 && selected.agent_metadata?.unmatched_sector_suggestion && html`
                 <p class="review-notice">${SENTENCES.noSectorMatched(
@@ -3217,7 +3217,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
               <summary>${SECTIONS.facts}</summary>
             ${twoWayKind(selected) === "update" && html`<p class="review-hint">${[
               selected.agent_metadata?.topic_name && `Sector: ${selected.agent_metadata.topic_name}.`,
-              "Each value below is in the directory; earlier readings are in Fact History.",
+              "Each value below is in the Directory; earlier readings are in Fact History.",
               (selected.agent_metadata?.changes || []).some(change => change.kind === "fact")
                 && "A value marked Proposed has a change waiting below."].filter(Boolean).join(" ")}</p>`}
             <p class="review-group-title">${FIELDS.commonLightPull}</p>
@@ -3356,7 +3356,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
           </details>
 
         ${reviewItemKind(selected)==="location"&&html`<section class="review-section review-decision"><h3>Location review</h3><p class="muted">The location could not be resolved${selected.agent_metadata?.pipeline?.reason?` (${String(selected.agent_metadata.pipeline.reason).replaceAll("_"," ")})`:""}. Enter the organization's US city and state; it is looked up in the Census gazetteer, nothing is guessed. If the organization is outside the US or has no single location, keep it unlocated and say why in the notes.</p><div class="review-field-grid"><label class="review-field"><span>City</span><input value=${itemCity} disabled=${!pending||busy||keepUnlocated} onInput=${e=>setItemCity(e.target.value)}/></label><label class="review-field"><span>State</span><input value=${itemState} disabled=${!pending||busy||keepUnlocated} onInput=${e=>setItemState(e.target.value)} placeholder="Texas or TX"/></label></div><label><input type="checkbox" checked=${keepUnlocated} disabled=${!pending||busy} onChange=${e=>setKeepUnlocated(e.target.checked)}/> Keep unlocated (reason required in notes)</label><label class="review-field"><span>Notes</span><textarea value=${notes} disabled=${!pending||busy} onInput=${e=>setNotes(e.target.value)}></textarea></label><button class="btn" disabled=${!canSubmitReviewItem({candidate:selected,kind:"location",reviewer,city:itemCity,state:itemState,keepUnlocated,notes,busy,admissionConfigured:data.admission_configured})} onClick=${()=>decideReviewItem(true)}>${busy?"Committing…":keepUnlocated?"Keep unlocated":"Locate organization"}</button></section>`}
-        ${reviewItemKind(selected)==="relationship"&&html`<section class="review-section review-decision"><h3>Legacy relationship</h3><p><strong>${selected.display_name}</strong> → ${String(selected.agent_metadata?.pipeline?.legacy_relationship_type||"").replaceAll("_"," ")} → <strong>${selected.agent_metadata?.related_actor_name||selected.agent_metadata?.pipeline?.object_actor_id}</strong></p><p class="muted">This parent/child link came from the old database without a source. Approve only with the URL of a page that shows it; it then becomes a sourced "unit of" relationship. Reject if it is wrong.</p><label class="review-field"><span>Source URL</span><input type="url" value=${sourceUrl} disabled=${!pending||busy} onInput=${e=>setSourceUrl(e.target.value)} placeholder="https://"/></label><label class="review-field"><span>Notes</span><textarea value=${notes} disabled=${!pending||busy} onInput=${e=>setNotes(e.target.value)}></textarea></label><div class="review-actions"><button class="btn" disabled=${!canSubmitReviewItem({candidate:selected,kind:"relationship",reviewer,approve:true,sourceUrl,busy,admissionConfigured:data.admission_configured})} onClick=${()=>decideReviewItem(true)}>Approve with source</button> <button class="btn danger" disabled=${!canSubmitReviewItem({candidate:selected,kind:"relationship",reviewer,approve:false,busy,admissionConfigured:data.admission_configured})} onClick=${()=>decideReviewItem(false)}>Reject</button></div></section>`}
+        ${reviewItemKind(selected)==="relationship"&&html`<section class="review-section review-decision"><h3>Legacy relationship</h3><p><strong>${selected.display_name}</strong> → ${String(selected.agent_metadata?.pipeline?.legacy_relationship_type||"").replaceAll("_"," ")} → <strong>${selected.agent_metadata?.related_actor_name||selected.agent_metadata?.pipeline?.object_actor_id}</strong></p><p class="muted">This parent/child link came from the old database without a source. Verify only with the URL of a page that shows it; it then becomes a sourced "unit of" relationship. Reject if it is wrong.</p><label class="review-field"><span>Source URL</span><input type="url" value=${sourceUrl} disabled=${!pending||busy} onInput=${e=>setSourceUrl(e.target.value)} placeholder="https://"/></label><label class="review-field"><span>Notes</span><textarea value=${notes} disabled=${!pending||busy} onInput=${e=>setNotes(e.target.value)}></textarea></label><div class="review-actions"><button class="btn" disabled=${!canSubmitReviewItem({candidate:selected,kind:"relationship",reviewer,approve:true,sourceUrl,busy,admissionConfigured:data.admission_configured})} onClick=${()=>decideReviewItem(true)}>Verify with Source</button> <button class="btn danger" disabled=${!canSubmitReviewItem({candidate:selected,kind:"relationship",reviewer,approve:false,busy,admissionConfigured:data.admission_configured})} onClick=${()=>decideReviewItem(false)}>Reject</button></div></section>`}
           <!-- DECISION + STICKY FOOTER -->
           ${!reviewItemKind(selected) && html`
           ${(writerDown || canKeepBothLocations(selected)
@@ -3369,7 +3369,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
             ${canKeepBothLocations(selected) && html`<label class="review-check">
               <input type="checkbox" checked=${decisionKind === "keep_both"} disabled=${!pending || busy}
                 onChange=${e => setDecisionKind(e.target.checked ? "keep_both" : "new")}/>
-              Keep both locations (the current one and the proposed one)</label>`}
+              Keep Both Locations (the current one and the proposed one)</label>`}
           </section>`}
 
           <footer class="review-footer">

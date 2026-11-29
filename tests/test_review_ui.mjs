@@ -57,6 +57,7 @@ import {
   MISSING,
   NOT_APPLICABLE,
   PARENT_LINK_TYPES,
+  LINK_TYPES,
   RETIRED_CATCH_ALL,
   isParentLink,
   isValidPair,
@@ -337,9 +338,9 @@ test('the queue groups the pre-redesign backlog first, then one group per run', 
 
 test('Run Type names where results come from, and the reason filter is gone', () => {
   assert.deepEqual(RUN_TYPE_OPTIONS.map(o => o.label),
-    ['All Requests', 'New Requests', 'Organization Updates', 'Import Updates']);
+    ['All Requests', 'Find New Records', 'Update Existing Records', 'Imports']);
   assert.equal(runTypeName('map_checks'), 'Map Checks');
-  assert.equal(runTypeName('data_feed'), 'Import Updates');
+  assert.equal(runTypeName('data_feed'), 'Imports');
   assert.doesNotMatch(component, /review_reason:\s*"all"/);
   assert.doesNotMatch(component, /FIELDS\.reviewReason/);
   assert.doesNotMatch(component, /FIELDS\.sourceRun/);
@@ -682,11 +683,8 @@ test('the ledger state not_yet_collected reads Not Yet Collected', () => {
   assert.equal(byKey.description.value, 'A company.');
 });
 
-test('the stored UM6P/OCP link code resolves to its Guide label', () => {
-  // entity_edge_relationship_type_check allows connected_to_um6p_ocp, without
-  // the trailing _entity that Appendix B writes. Both must display properly.
-  assert.equal(linkTypeLabel('connected_to_um6p_ocp'), 'Connected to UM6P/OCP Entity');
-  assert.equal(linkTypeLabel('connected_to_um6p_ocp_entity'), 'Connected to UM6P/OCP Entity');
+test('the UM6P/OCP link type is gone with migration 830; the connection is its own box', () => {
+  assert.ok(!LINK_TYPES.some(([code]) => code.startsWith('connected_to_um6p_ocp')));
   assert.equal(isParentLink('connected_to_um6p_ocp'), false);
 });
 
@@ -1014,14 +1012,14 @@ test('a fact conflict is a choice between the value on the map and the one found
   assert.equal(isFactReview({agent_metadata: {source_table: 'review_item', review_kind: 'verify_actor'}}), false);
   assert.deepEqual(options('actor', candidate).map(x => x.value), ['new', 'reject', 'defer']);
   assert.deepEqual(options('actor', candidate).slice(0, 2).map(x => x.label),
-    ['Use the new value', 'Keep the current value']);
+    ['Use New Value', 'Keep Current Value']);
   // Keeping the current value needs no rejection reason.
   assert.equal(canSubmit({candidate, reviewer: 'R', decisionKind: 'reject', admissionConfigured: true}), true);
   assert.equal(canSubmit({candidate, reviewer: 'R', decisionKind: 'same_existing', targetId: 'x', admissionConfigured: true}), false);
   const {field, rows} = factChangeRows(candidate);
   assert.equal(field, 'funding_signal');
   assert.deepEqual(rows.map(r => [r.label, r.value, r.date_read, r.set_by]), [
-    ['In the directory now', '$1M grant.', '01/02/2026', 'GHUS'],
+    ['In the Directory now', '$1M grant.', '01/02/2026', 'GHUS'],
     ['Found by the update', '$2M grant.', '10/18/2026', 'Agent']]);
   assert.ok(labels.fact_conflict && labels.pending_update);
 });
@@ -1041,8 +1039,8 @@ test('a proposed link and a hub proposal are each a choice between two answers',
     pipeline: {issue: 'needs_review_sector'}}};
   assert.deepEqual([twoWayKind(link), twoWayKind(hub), twoWayKind(legacyHub)],
     ['relationship', 'hub', null]);
-  assert.deepEqual(options('actor', link).slice(0, 2).map(o => o.label), ['Confirm the link', 'Not a link']);
-  assert.deepEqual(options('actor', hub).slice(0, 2).map(o => o.label), ['Add to the hub', 'Keep it out']);
+  assert.deepEqual(options('actor', link).slice(0, 2).map(o => o.label), ['Confirm the Link', 'Not a Link']);
+  assert.deepEqual(options('actor', hub).slice(0, 2).map(o => o.label), ['Add to the Hub', 'Keep It Out']);
   assert.equal(twoWaySummary(link).question, 'CPower is a unit of NRG Energy?');
   assert.equal(twoWaySummary(link).source_url, 'https://cpower.example/about');
   // The other side is the subject when the proposal says so.
@@ -1068,7 +1066,7 @@ test('an actor update card shows what it wrote in its boxes and is a two-answer 
         previous_value: '$1M', lifecycle_state: 'conflict_flagged', source_url: null}]}};
   assert.equal(twoWayKind(card), 'update');
   assert.deepEqual(options('actor', card).slice(0, 2).map(o => o.label),
-    ['Looks right', 'Flag it (the map is not changed)']);
+    ['Looks Right', 'Flag It (Nothing Changes)']);
   // No table: each box holds what the update wrote, marked with what it did.
   const rows = Object.fromEntries(lightFactRows({...card, reviewed_payload: {}})
     .map(row => [row.key, row]));
@@ -1201,7 +1199,7 @@ test('older update results render in the boxes, from what they wrote, with their
 test('the update table is gone: values live in the boxes', () => {
   assert.doesNotMatch(component, /What this update wrote/);
   assert.match(component, /Changes to Review/);
-  assert.match(component, /Proposed — Not Yet Approved/);
+  assert.match(component, /Proposed — Not Yet Decided/);
 });
 
 test('other items for the same actor are listed on its card, never merged', async () => {

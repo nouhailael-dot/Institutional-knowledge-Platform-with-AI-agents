@@ -291,7 +291,7 @@ test('nothing is sent before the source is confirmed; the uploader is the accoun
 test('a Verified import says what was added and what waits in Review', () => {
   assert.equal(doneLine({admission: 'verified', verified: 2, uploaded_by: 'Ana Ruiz',
     held_for_review: [{row_number: 4, reason: 'x'}], left_out: 1}),
-  "2 organizations were added to the directory as Verified, on Ana Ruiz's attestation. "
+  "2 organizations were added to the Directory as Verified, on Ana Ruiz's attestation. "
   + '1 record waits in Review Results. 1 needed correction and was left out.');
 });
 

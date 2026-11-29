@@ -130,7 +130,7 @@ export const STATUS_LABELS = {
 };
 
 export const RESULT_LABELS = {
-  auto_high: "Added to the directory · verified by Compass",
+  auto_high: "Added to the Directory · verified by Compass",
   met_criteria: "Sent to Review Results · met every criterion",
   review: "Sent to Review Results",
 };
@@ -357,7 +357,7 @@ export function updateRunList(listing = {}, sectors = []) {
     const running = isRunning(r);
     rows.push({
       key: r.subscription_id, kind: "request", request: r,
-      name: r.title || "Update request",
+      name: r.title || "Untitled request",
       actors: names.length
         ? (names.length <= 3 ? names.join(", ") : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`)
         : [(r.sector_codes || [])[0] && `Group: ${sectorName(r.sector_codes[0])}`, r.state_code]
@@ -939,9 +939,9 @@ export function typeProposalLine(proposal) {
 }
 
 const RELATED_STATUS = {
-  on_map: "In the directory — the link goes to Review Results when written",
+  on_map: "In the Directory — the link goes to Review Results when written",
   ambiguous: "Several records match — nothing is written; a person decides",
-  not_on_map: "Not in the directory",
+  not_on_map: "Not in the Directory",
 };
 
 /** One organisation the pages name: "Acme Water · funder · On the map — ...". */
@@ -1363,7 +1363,7 @@ export function requestRows(requests = [], updates = []) {
   const noun = {actor: "Organizations", event: "Events", person: "People"};
   const row = (r, type) => ({
     key: `${type}:${r.subscription_id}`, type, request: r,
-    title: r.title || (type === "update" ? "Update request" : "Untitled request"),
+    title: r.title || "Untitled request",
     recordType: type === "update" ? "Organizations" : noun[r.discovery_entity || "actor"],
     status: requestStatus(r),
   });
@@ -1765,7 +1765,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
         </div>
         <button type="button" class="btn org-add" disabled=${!items.length} onClick=${add}>Add</button>
       </div>
-      ${searching && html`<p class="muted org-none" role="status">Searching the directory…</p>`}
+      ${searching && html`<p class="muted org-none" role="status">Searching the Directory…</p>`}
       ${!searching && searched && items.length === 0 && html`
         <p class="muted org-none">No organization in the Ecosystem Directory matches this search.</p>`}
       ${items.length > 0 && html`<div class="org-results">
@@ -1820,7 +1820,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
       <div class="org-footer">
         <div class="org-notes">
           <p><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 11v6M12 7.5v.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            Existing directory information remains unchanged until you verify the proposed updates.</p>
+            Existing Directory information remains unchanged until you verify the proposed updates.</p>
           <${EmailNote} requester=${requester} setRequester=${setRequester}/>
         </div>
         <button type="button" class="btn org-create" disabled=${!ready || busy || tooMany} onClick=${create}>
@@ -1997,7 +1997,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
         <div><dt>Next run</dt><dd>${current ? "Running now" : live ? nextRunLabel(request) : "None"}</dd></div>
         <div><dt>Runs so far</dt><dd>${runs.length}</dd></div>
         ${entity === "actor" ? html`
-        <div><dt>Added to the directory</dt><dd>${results.filter((r) => resultOutcome(r) === "auto_high").length}</dd></div>
+        <div><dt>Added to the Directory</dt><dd>${results.filter((r) => resultOutcome(r) === "auto_high").length}</dd></div>
         <div><dt>Sent to Review Results</dt><dd>${results.filter((r) => resultOutcome(r) !== "auto_high").length}</dd></div>` : html`
         <div><dt>Sent to Review Results</dt><dd>${results.length}</dd></div>
         <div><dt>Excluded</dt><dd>${excluded.length}</dd></div>`}
@@ -2169,7 +2169,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
           return limited && html`<p class="muted">Limits on the ${formatDay(limited.started_at)} run: ${orgWords(limited.status_reason)}</p>`;
         })()}
         <p class="requests-note"><span aria-hidden="true">ⓘ</span> ${find
-          ? "Show Results opens the selected run in Review Results." : "What an update changed is listed in Organization Updates."}</p>`}
+          ? "Show Results opens the selected run in Review Results." : "What an update changed is listed under Update Existing Records."}</p>`}
       </section>
       ${find && (results.length > 0 || excluded.length > 0) && html`<details class="discovery-results requests-found">
         <summary>What was found (${results.length})</summary>
@@ -2269,7 +2269,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
       setView("new"); setTouched(false);
       if (status.configured) setMessage({kind: "running", text: handoff.note || ("Proposed from your map. Check the "
         + "description, sector and area before creating the request. "
-        + "Monitoring doesn't know this map's results, so its first run may send some of the same "
+        + "Monitor and Update doesn't know this map's results, so its first run may send some of the same "
         + "organizations to Review Results again.")});
       onHandoffUsed();
     }, [handoff]);
@@ -2365,7 +2365,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
       ${message && html`<p class=${"discovery-message " + message.kind}>${message.text}</p>`}
       ${loadFailed && html`<div class="discovery-actions"><button class="btn ghost"
         onClick=${() => { setMessage(null); load(); }}>Try again</button></div>`}
-      ${status.loaded && !status.configured && html`<p class="discovery-message error">Discovery requests are not available on this instance.</p>`}
+      ${status.loaded && !status.configured && html`<p class="discovery-message error">Requests are not available on this instance.</p>`}
       ${status.loaded && !status.configured && form.brief && html`<section class="discovery-card">
         <p class="muted">The request proposed from your map, kept here until Discovery is set up:</p>
         <pre class="discovery-brief">${form.brief}</pre>
@@ -2375,7 +2375,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
       <div class="subnav">
         <button class=${view === "new" ? "active" : ""} onClick=${() => setView("new")}>New Request</button>
         <button class=${view === "requests" ? "active" : ""} onClick=${() => setView("requests")}>Requests</button>
-        <button class=${view === "actors" ? "active" : ""} onClick=${() => setView("actors")}>Organization Updates</button>
+        <button class=${view === "actors" ? "active" : ""} onClick=${() => setView("actors")}>Update Existing Records</button>
       </div>
 
       ${view === "new" && html`<div class="discovery-segment discovery-kinds" role="group" aria-label="What to discover">

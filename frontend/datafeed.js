@@ -6,7 +6,7 @@
 // and confirming hands the records to the GHUS backend, which stages them for
 // Review. Nothing is added to the map, or verified, without a GHUS decision.
 
-import {lightPullBoxes, formatFactValue} from "./review.js?v=20261129b";
+import {lightPullBoxes, formatFactValue} from "./review.js?v=20261129c";
 import {createDateInput, usDate, usDateTime} from "./dates.js?v=20261110b";
 
 export const RECORD_TYPES = [
@@ -345,7 +345,7 @@ export function missingOrganizationsLine(names = []) {
 export function withdrawLine(item = {}) {
   const n = item.counts?.pending || 0;
   return `Withdraw “${item.import_name}”? Its ${n === 1 ? "record" : `${n} records`} waiting in Review `
-    + `Results ${n === 1 ? "is" : "are"} taken off the Review page and this import leaves Import History. `
+    + `Results ${n === 1 ? "is" : "are"} taken off Review Results and this import leaves Import History. `
     + "Nothing was stored in the Directory from it, and the same file can then be uploaded again. "
     + "The withdrawal is kept in the history of decisions.";
 }
@@ -375,7 +375,7 @@ export function doneLine(done = {}) {
   if (done.admission === "verified") {
     const verified = done.verified || 0;
     const held = (done.held_for_review || []).length;
-    const parts = [`${plural(verified, "organization was", "organizations were")} added to the directory `
+    const parts = [`${plural(verified, "organization was", "organizations were")} added to the Directory `
       + `as Verified, on ${done.uploaded_by || "the uploader"}'s attestation.`];
     if (held) parts.push(`${plural(held, "record waits", "records wait")} in Review Results.`);
     const left = done.left_out || 0;
@@ -775,8 +775,8 @@ export function createDataFeedPage({html, useState, useEffect, Fragment = global
           onChange=${e => setAttestSource(e.target.checked)}/> ${ATTEST_SOURCE}</label>
         <div class="df-verified">
           <p>The records are stored in the <strong>Ecosystem Directory</strong> through the same checks as
-            every directory record, and labelled as an import made on your attestation (the file and the row).
-            A record that matches one already in the directory updates it instead of adding a copy.
+            every Directory record, and labelled as an import made on your attestation (the file and the row).
+            A record that matches one already in the Directory updates it instead of adding a copy.
           </p>
           <label class="df-check"><input type="checkbox" checked=${attestAuthorized}
             onChange=${e => setAttestAuthorized(e.target.checked)}/> ${ATTEST_AUTHORIZED}</label>

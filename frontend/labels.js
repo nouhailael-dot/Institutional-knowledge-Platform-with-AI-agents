@@ -230,13 +230,13 @@ export const SENTENCES = {
   pageTitle: "Review Results",
   pageLead: "Review and make a decision on COMPASS findings — new records and updates for your review.",
   failClosed:
-    "Decisions are turned off on this computer: saving decisions to the directory isn't " +
+    "Decisions are turned off on this computer: saving decisions to the Directory isn't " +
     "set up yet.",
   writerUnavailable:
     "Decisions can't be saved right now, so Verify, Park and Reject are turned off " +
-    "until the directory can be reached again.",
+    "until the Directory can be reached again.",
   schemaMismatch:
-    "Decisions are turned off: the directory doesn't match what Review Results expects.",
+    "Decisions are turned off: the Directory doesn't match what Review Results expects.",
   noParent: "No parent organization recorded. A standalone organization is a complete record.",
   parentPickerRule:
     "Only Unit of and Operated by record parenthood, and each one needs a source. " +
@@ -310,7 +310,7 @@ export const SENTENCES = {
   backlogGroup:
     "Everything found before the redesign cutoff, shown together. The original run is " +
     "unchanged and still visible under Audit & Details.",
-  noRunRecorded: "Not Recorded",
+  noRunRecorded: "Not recorded",
 };
 
 /** Every label the Title Case rule applies to, for the test to walk. */

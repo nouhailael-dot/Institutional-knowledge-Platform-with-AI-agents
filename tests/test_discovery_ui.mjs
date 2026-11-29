@@ -407,9 +407,9 @@ test('hub fit and named organisations read back in plain words', async () => {
     note: 'In no hub, and no hub of its sector contains it today. It stays eligible.'}),
   'In no hub, and no hub of its sector contains it today. It stays eligible.');
   assert.equal(relatedLine({name: 'NSF', relation: 'funder', status: 'on_map'}),
-    'NSF · funder · In the directory — the link goes to Review Results when written');
+    'NSF · funder · In the Directory — the link goes to Review Results when written');
   assert.equal(relatedLine({name: 'Acme', relation: 'member', status: 'not_on_map'}),
-    'Acme · member · Not in the directory');
+    'Acme · member · Not in the Directory');
 });
 
 test('update runs are one list: name, actors, when, status and what each found', async () => {
@@ -627,16 +627,16 @@ test('requests stay with whoever made them once accounts exist; until then all a
   assert.deepEqual(visibleRequests(rows, '').map((r) => r.id), [1, 2, 3, 4]);
 });
 
-test('the Monitor page leads with New Request, Requests, Organization Updates and keeps no run list', async () => {
+test('the Monitor page leads with New Request, Requests, Update Existing Records and keeps no run list', async () => {
   const page = fs.readFileSync(new URL('../frontend/discovery.js', import.meta.url), 'utf8');
   const order = ['setView("new")}>New Request<', 'setView("requests")}>Requests<',
-    'setView("actors")}>Organization Updates<'].map((s) => page.indexOf(s));
+    'setView("actors")}>Update Existing Records<'].map((s) => page.indexOf(s));
   assert.ok(order.every((i) => i > 0) && order[0] < order[1] && order[1] < order[2]);
   const code = page.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   for (const gone of ['One actor', 'Several actors', 'Save schedule', 'Update runs', 'org-kinds']) {
     assert.ok(!code.includes(gone), gone);
   }
-  assert.ok(page.includes('Existing directory information remains unchanged until you verify the proposed updates.'));
+  assert.ok(page.includes('Existing Directory information remains unchanged until you verify the proposed updates.'));
   // The results email is the account's: a notice, never an address to type.
   const {EMAIL_NOTE} = await import('../frontend/discovery.js');
   assert.equal(EMAIL_NOTE, 'You’ll receive an email notification when your results are ready to review in Review Results.');

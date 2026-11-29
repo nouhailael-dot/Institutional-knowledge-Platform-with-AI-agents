@@ -1273,7 +1273,7 @@ def map_discovery_brief(job_id: str):
                                      run=RunContext(map_store(), job_id))
     except Exception as exc:
         map_store().finish(job_id, status, error)
-        raise HTTPException(status_code=502, detail=f"Could not propose a Discovery request: {exc}")
+        raise HTTPException(status_code=502, detail=f"Could not propose a Find New Records request: {exc}")
     map_store().finish(job_id, status, error)
     return {**proposal, "cost": map_record(job_id)["cost"]}
 
@@ -2104,7 +2104,7 @@ class DiscoveryDraft(BaseModel):
 def _discovery_call(fn, *args):
     if not discovery_bridge().configured:
         raise HTTPException(status_code=503, detail=(
-            "Discovery requests are not configured on this instance."))
+            "Requests are not configured on this instance."))
     try:
         return fn(*args)
     except DiscoveryBridgeError as exc:

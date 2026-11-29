@@ -14,7 +14,7 @@
 // left out; Notifications are added, and Admins and Editors/Reviewers also see
 // Pending Deletion. My profile chooses which parts show.
 
-import {NAVIGATE, formatUsd, isRunning, requestStatus, visibleRequests} from "./discovery.js?v=20261129b";
+import {NAVIGATE, formatUsd, isRunning, requestStatus, visibleRequests} from "./discovery.js?v=20261129c";
 import {usDate} from "./dates.js?v=20261110b";
 import {PAGE_TAB as DELETIONS_TAB, PERMISSION as DELETE_PERMISSION, daysLeftLabel, isUrgent, kindLabel,
   readDeleted, widgetSummary} from "./deletions.js?v=20261120a";
@@ -184,7 +184,7 @@ export function requestRows({requests = [], updates = []} = {}, seen = {}, seenA
     ...requests.map(r => ({r, kind: "monitor"})),
     ...updates.map(r => ({r, kind: "update"})),
   ].map(({r, kind}) => ({
-    id: r.subscription_id, name: r.title || (kind === "update" ? "Organization update" : "Monitoring request"),
+    id: r.subscription_id, name: r.title || "Untitled request",
     // The same words as Monitor and Update's request types (27 Nov 2026).
     type: kind === "update" ? "Update Existing Records" : "Find New Records",
     date: lastActivity(r), state: requestState(r, kind, since(r.subscription_id)),
@@ -456,7 +456,7 @@ export function createDashboardPage({html, useState, useEffect}) {
       </div>
 
       <div class="dash-panels">
-        ${show("maps") && html`<${Panel} symbol=${ICONS.map} title="Recent Maps" lead="My latest mapping requests (Explore and Map)"
+        ${show("maps") && html`<${Panel} symbol=${ICONS.map} title="Recent Maps" lead="My latest maps (Explore and Map)"
           empty=${!mapsReady ? "Loading…" : `No maps in the last ${days} days on this computer.`}
           rows=${maps.map(m => html`<${Entry} key=${m.id} symbol=${MAP_ICONS[m.category]} name=${m.name}
             meta=${`${m.category} · ${shortDate(m.date)}`} state=${m.state}
@@ -464,7 +464,7 @@ export function createDashboardPage({html, useState, useEffect}) {
           footer="View all maps" onFooter=${() => navigate({tab: "map"})}/>`}
 
         ${seesRequests && show("requests") && html`<${Panel} symbol=${ICONS.refresh} title="Recent Requests"
-          lead="My latest update and monitoring requests (Monitor and Update)"
+          lead="My latest Find New Records and Update Existing Records requests (Monitor and Update)"
           empty=${requestsReady ? `No requests in the last ${days} days.` : "Loading requests…"}
           rows=${requests.map(r => html`<${Entry} key=${r.id} symbol=${ICONS.refresh} name=${r.name}
             meta=${`${shortDate(r.date)} · ${r.type}`} state=${r.state} onOpen=${() => openRequest(r.id)}/>`)}

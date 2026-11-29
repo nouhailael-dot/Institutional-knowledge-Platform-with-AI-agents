@@ -98,7 +98,8 @@ test('a run whose records are all events from a map says so once, in its header'
 test('the events City filter is a list that starts on All (GHUS, 11 Nov 2026)', () => {
   const page = fs.readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
   assert.doesNotMatch(page, /placeholder:"Houston, New York…"/);
-  assert.match(page, /\{key:"location",label:"City",options:vals=>distinct\(/);
+  // Cities from our own US list for the chosen state (23 Nov 2026).
+  assert.match(page, /\{key:"location",label:"City",options:vals=>vals\.state\?usCities\(vals\.state\):\[\],/);
   // Agent "not found" values read Not Found on map cards.
   assert.match(page, /\/\^not\[ _\]found\$\/i\.test\(v\.trim\(\)\)\?"Not Found"/);
 });
@@ -117,6 +118,6 @@ test('a map run reads NEW REQUEST · EVENTS · PROPOSED BY EXPLORE AND MAP, and 
   const saved = {entity_type: 'event', review_reason: 'map_agent',
     agent_metadata: {source_table: 'event_review_queue', data_feed: {method: 'map'}}};
   const records = [{candidate_id: 'a', ...saved}, {candidate_id: 'b', ...saved}];
-  assert.equal(runHeader('discovery_events', records), 'New Request · Events · Proposed by Explore and Map');
+  assert.equal(runHeader('discovery_events', records), 'Find New Records · Events · Proposed by Explore and Map');
   assert.deepEqual(sharedRecordNotes(records).own, {a: '', b: ''});
 });

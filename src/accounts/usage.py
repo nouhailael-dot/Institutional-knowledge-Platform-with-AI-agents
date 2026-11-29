@@ -31,8 +31,8 @@ from datetime import datetime, timezone
 
 NOT_RECORDED = "Not recorded"
 FEATURES = {
-    "discovery_request": "Discovery requests",
-    "actor_update_request": "Organization Updates",
+    "discovery_request": "Find New Records",
+    "actor_update_request": "Update Existing Records",
     "actor_update": "Organization checks and Deep Pull",
     "datafeed": "Data Feed AI completion",
     "map": "Explore and Map",
