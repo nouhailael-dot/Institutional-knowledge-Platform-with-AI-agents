@@ -188,7 +188,7 @@ test('unfinished research continues only after the explicit button action',async
 
 // 23 Nov 2026 (GHUS): "Verify is verify". One click saves the card to Compass, with
 // nothing asked: no box, no sector, no tick. The server fills the sector and records
-// who verified. A card left ready the old way offers "Save to Compass", also one click.
+// who verified. A card left ready the old way shows Verify like the others (29 Nov 2026).
 test('Verify on a map card saves it to Compass in one click', () => {
   const card = script.slice(script.indexOf('function MapCard('), script.indexOf('function requestFromRows('));
   assert.match(card, /onClick=\$\{verify\}>/);
@@ -196,7 +196,7 @@ test('Verify on a map card saves it to Compass in one click', () => {
   assert.match(card, /sector:""\}\],attest:true/);
   assert.doesNotMatch(card, /VerifyBox|setConfirmVerify/);
   assert.doesNotMatch(script, /function VerifyBox\(/);
-  assert.match(card, /Verified, not saved yet/);
+  assert.doesNotMatch(card, /Verified, not saved yet|Save to Compass/);
 });
 
 // 25 Nov 2026: Nouhaila's map card (7adad4a) is kept as she wrote it - a card saved to
