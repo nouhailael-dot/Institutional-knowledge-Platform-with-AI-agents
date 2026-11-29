@@ -265,7 +265,7 @@ test('in Review, the empty boxes of an imported record were never looked for', (
     agent_metadata: {facts, data_feed: {import_name: 'K'}, light_pull_read: {}}};
   const row = key => lightFactRows(imported).find(r => r.key === key);
   assert.equal(row('funding_signal').value, 'USDA grant');
-  assert.equal(row('recent_activity').state, 'Not Yet Collected');
+  assert.equal(row('recent_activity').state, 'Not Found');
   // Once the Light Pull has read its pages, an empty box is Not Found.
   imported.agent_metadata.light_pull_read = {read_at: '2026-10-26T12:00:00Z'};
   assert.equal(row('recent_activity').state, 'Not Found');

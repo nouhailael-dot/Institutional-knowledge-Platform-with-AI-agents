@@ -19,7 +19,7 @@ import {
   categoryLabel, categoryOptions, countryOptions, isParentLink, isValidPair,
   linkTypeLabel, normalizeCountry, regionForState, sectorLabel, sectorOptions, setSectors,
   showsRankings, showsTrl, stateCode, stateOptions, typeLabel, typeOptions,
-} from "./taxonomy.js?v=20261127a";
+} from "./taxonomy.js?v=20261129a";
 import {
   BADGES, BUTTONS, CADENCES, FACTS, FIELDS, QUEUE, SECTIONS, SENTENCES,
   TRIGGERS,
@@ -3065,7 +3065,6 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
                   ${sectorState.canCreate && pending && html`
                     <option value=${NEW_SECTOR}>${BUTTONS.addSector}</option>`}
                 </select>
-                <span class="review-chip">${BADGES.hubDimension}</span>
                 ${mapSector && html`<small>From Build the Map: ${mapSector}</small>`}</span></label>
               ${!(selected.agent_metadata?.sector_codes || []).length
                 && selected.agent_metadata?.unmatched_sector_suggestion && html`

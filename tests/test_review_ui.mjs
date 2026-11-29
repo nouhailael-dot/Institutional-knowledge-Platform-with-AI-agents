@@ -601,14 +601,12 @@ test('every dictionary label is Title Case with the function words lower case', 
   }
 });
 
-test('the six missingness words are distinct and never substituted for each other', () => {
+test('the missingness words: not yet collected reads Not Found (GHUS, 29 Nov 2026)', () => {
   const values = Object.values(MISSING);
-  assert.equal(new Set(values).size, values.length);
-  // "Not Yet Collected" is the database's own word (actor_fact.collection_state
-  // allows found / not_found / not_yet_collected), so the screen uses it rather
-  // than a synonym.
+  assert.deepEqual(Object.keys(MISSING), ['notFound', 'notYetChecked', 'notProvided', 'pending',
+    'notAvailable', 'notApplicable']);
   assert.deepEqual(values, [
-    'Not Found', 'Not Yet Collected', 'Not Provided', 'Pending Classification',
+    'Not Found', 'Not Found', 'Not Provided', 'Pending Classification',
     'Not Available', 'Not Applicable',
   ]);
 });
@@ -733,9 +731,9 @@ test('the screen says which dimension decides hub membership', () => {
   // of explanation: the screen is for reviewing a record, not for teaching the
   // rule. The sector field is marked "Decides Hub". The topic "Secondary"
   // row was removed at GHUS request (2026-10-15).
-  assert.match(component, /BADGES\.hubDimension/);
+  // 29 Nov 2026 (GHUS): the "Decides Hub" chip is removed too.
+  assert.doesNotMatch(component, /BADGES\.hubDimension/);
   assert.doesNotMatch(component, /BADGES\.secondary/);
-  assert.equal(BADGES.hubDimension, 'Decides Hub');
   // And the explanatory prose is gone from the page.
   assert.doesNotMatch(component, /SENTENCES\.sectorDecidesHub/);
   assert.doesNotMatch(component, /SENTENCES\.topicIsSecondary/);
@@ -1117,7 +1115,7 @@ test('an update profile fills its boxes, marks what the update found, and shows 
   assert.match(updateNote(rows.ownership_and_size.update), /^Updated · .* · was: Private Company$/);
   assert.equal(rows.international_connection.state, 'Not Found');
   // A box no update read is Not Yet Collected, not Not Found.
-  assert.equal(rows.topic_business_segment_product.state, 'Not Yet Collected');
+  assert.equal(rows.topic_business_segment_product.state, MISSING.notYetChecked);
   // The saved value stays; the proposal is attached as pending, never merged in.
   assert.equal(rows.funding_signal.value, '$1M.');
   assert.equal(rows.funding_signal.pending.proposed.value, '$3M.');
@@ -1193,7 +1191,7 @@ test('older update results render in the boxes, from what they wrote, with their
   assert.equal(rows.funding_signal.value, 'DOE EERE award');
   assert.equal(rows.funding_signal.update.outcome, 'changed');
   assert.equal(rows.um6p_ocp_connection.state, 'Not Found');
-  assert.equal(rows.mission_sector_focus.state, 'Not Yet Collected');
+  assert.equal(rows.mission_sector_focus.state, MISSING.notYetChecked);
   const [run] = updateRunRows(legacy);
   assert.equal(run.title, 'Clean Energy Group');
   assert.equal(run.summary, '1 updated · 3 confirmed · 1 Not Found');

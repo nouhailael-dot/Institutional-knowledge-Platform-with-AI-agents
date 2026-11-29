@@ -396,10 +396,11 @@ def test_the_ten_guide_link_types_are_present():
     assert "connected_to_um6p_ocp" not in LINK_TYPE_LABELS
 
 
-def test_the_six_missingness_words_are_distinct():
-    values = list(MISSING.values())
-    assert len(set(values)) == len(values) == 6
-    assert values == [
-        "Not Found", "Not Yet Collected", "Not Provided", "Pending Classification",
+def test_the_missingness_words():
+    # Not yet collected reads Not Found on screen (GHUS, 29 Nov 2026); its key stays.
+    assert list(MISSING) == ["not_found", "not_yet_checked", "not_provided", "pending",
+                             "not_available", "not_applicable"]
+    assert list(MISSING.values()) == [
+        "Not Found", "Not Found", "Not Provided", "Pending Classification",
         "Not Available", "Not Applicable",
     ]

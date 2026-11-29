@@ -95,7 +95,7 @@ def _check_category_type(entity):
     if allowed is None or chosen in allowed:
         return
     entity['category_type'] = NOT_APPLICABLE
-    doubt = f'Category type "{chosen}" is not a type of {entity.get("actor_type")}.'
+    doubt = f'Category Type "{chosen}" is not a type of {entity.get("actor_type")}.'
     entity['category_note'] = '; '.join(n for n in (entity.get('category_note'), doubt) if n)
 
 

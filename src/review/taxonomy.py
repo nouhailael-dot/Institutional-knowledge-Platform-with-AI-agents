@@ -215,7 +215,7 @@ US_COUNTRY_NAMES = frozenset({"US", "USA", "UNITED STATES", "UNITED STATES OF AM
 # Appendix D. Never interchangeable.
 MISSING = {
     "not_found": "Not Found",
-    "not_yet_checked": "Not Yet Collected",
+    "not_yet_checked": "Not Found",  # shown as Not Found (GHUS, 29 Nov 2026); the state stays
     "not_provided": "Not Provided",
     "pending": "Pending Classification",
     "not_available": "Not Available",

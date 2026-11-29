@@ -973,7 +973,7 @@ export const OUTCOME_LABELS = {
   protected: "GHUS value kept",
   unchanged: "No change",
   not_found: "Not Found",
-  not_yet_collected: "Not yet collected",
+  not_yet_collected: "Not Found",           // one word for missing (GHUS, 29 Nov 2026)
 };
 
 /** The result groups, most consequential first. */

@@ -39,7 +39,7 @@ FIELDS = {
     "actor": [
         ("name", "Name"), ("_review", "Review"), ("_found_by", "Found by"),
         ("description", "Description"), ("_relationships", "Organization relationships"),
-        ("actor_type", "Category"), ("category_type", "Category type"), ("sector", "Sector"),
+        ("actor_type", "Category"), ("category_type", "Category Type"), ("sector", "Sector"),
         ("_public_private", "Public/Private"),
         ("location_city", "City"), ("state", "State"), ("region", "Region"), ("country", "Country"),
         ("primary_technical_focus", "Focus"), ("current_activities", "Activity"),

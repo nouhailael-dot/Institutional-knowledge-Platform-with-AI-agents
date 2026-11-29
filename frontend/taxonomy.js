@@ -252,11 +252,12 @@ export function isParentLink(code) {
 }
 
 // ------------------------------------------------------- missingness vocabulary
-// Appendix D. These six are never interchangeable. Mixing them is the fastest
-// way to turn "we have not looked yet" into "there is nothing there".
+// Appendix D. The states stay apart in the code (a row knows whether its layer ran),
+// but the screen says one word for both (GHUS, 29 Nov 2026): "Not Yet Collected"
+// beside "Not Found" read as two answers to one question.
 export const MISSING = {
   notFound: "Not Found",            // searched, and no evidence exists
-  notYetChecked: "Not Yet Collected", // this layer has not run
+  notYetChecked: "Not Found",       // this layer has not run (shown as Not Found)
   notProvided: "Not Provided",      // an optional input is absent (location)
   pending: "Pending Classification", // a legacy NULL category type
   notAvailable: "Not Available",    // there is no parent, and that is complete

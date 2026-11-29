@@ -99,7 +99,7 @@ class ActorProfileTests(unittest.TestCase):
                'category_type':'Main Institution','_selected':True}
         workbook=load_workbook(io.BytesIO(to_xlsx({'entities':{'actor':[actor]}})))
         cells=[str(c.value) for sheet in workbook for row in sheet for c in row]
-        self.assertIn('Category type',cells)
+        self.assertIn('Category Type',cells)
         self.assertIn('Main Institution',cells)
 
     def test_seven_regions_cover_every_state_once(self):

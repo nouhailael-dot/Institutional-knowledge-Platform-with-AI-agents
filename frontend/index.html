@@ -796,7 +796,7 @@
   @media(max-width:760px){.nav-item{font-size:12px}}
   .load-error{display:grid;gap:8px;justify-items:center;text-align:center}
   .load-error span{color:var(--muted);font-size:13px;max-width:560px}
-  /* Filter labels: first letter capital ("Sector", "Category type"); table
+  /* Filter labels: first letter capital ("Sector", "Category Type"); table
      headers: all capitals. Asked for on 2 Nov 2026. */
   .filters label{text-transform:none;letter-spacing:0;font-size:13px}
   table.grid th{text-transform:uppercase}
@@ -883,12 +883,12 @@ import React,{useState,useEffect,useRef} from "react";
 import {createRoot} from "react-dom/client";
 import htm from "htm";
 import {marked} from "marked";
-import {createReviewPage} from "./review.js?v=20261129a";
-import {createDiscoveryPage} from "./discovery.js?v=20261129a";
+import {createReviewPage} from "./review.js?v=20261129b";
+import {createDiscoveryPage} from "./discovery.js?v=20261129b";
 import {createDateInput, usDate} from "./dates.js?v=20261110b";
-import {createDataFeedPage} from "./datafeed.js?v=20261129a";
+import {createDataFeedPage} from "./datafeed.js?v=20261129b";
 import {createAccountPages} from "./accounts.js?v=20261129a";
-import {createDashboardPage, DASHBOARD_UNSEEN, NAVIGATE} from "./dashboard.js?v=20261129a";
+import {createDashboardPage, DASHBOARD_UNSEEN, NAVIGATE} from "./dashboard.js?v=20261129b";
 import {askConfirm, showMessage} from "./dialog.js?v=20261123a";
 const html = htm.bind(React.createElement);
 const md = (t)=>({dangerouslySetInnerHTML:{__html:marked.parse(t||"")}});
@@ -1672,7 +1672,7 @@ const EDIT_PATHS={actor:"actors",event:"events",person:"people",hub:"hubs"};
 const EDIT_GROUPS={
   actor:[
     ["Identity",[["name","Name"],["alt_names","Other names"],["actor_type","Category","select","types"],
-      ["category_type","Category type"],["website","Website"]]],
+      ["category_type","Category Type"],["website","Website"]]],
     ["Location",[["city","City"],["state","State","select","states"],["country_raw","Country"],
       ["region","Region","select","regions"]]],
     ["What it does",[["description","Description","long"],["primary_technical_focus","Primary technical focus","long"],
@@ -1820,7 +1820,7 @@ function Actors({focus,visit}){
     strip=${[
       ["Location",[sel.city,us&&sel.state].filter(shown).join(" · ")],
       ["Region",[us&&sel.region,sel.country].filter(shown).join(" · ")],
-      ["Category type",sel.category_type],
+      ["Category Type",sel.category_type],
       [us&&sel.hubs.length>1?"Hubs":"Hub",us&&sel.hubs.length?html`${sel.hubs.map(h=>html`<div key=${h}>${h}</div>`)}`:null],
     ]}
     sections=${profile=>[
@@ -2108,7 +2108,7 @@ const MGROUPS=[["actor","Organizations","accent"],["person","People","teal"],
 // disconnected top-level section.
 const MDISPLAY_GROUPS=MGROUPS.filter(([k])=>k!=="person");
 const MFIELDS={
-  actor:[["actor_type","Category"],["category_type","Category type"],["country","Country"],["location_city","City"],["state","State"],
+  actor:[["actor_type","Category"],["category_type","Category Type"],["country","Country"],["location_city","City"],["state","State"],
          ["region","Region"],["primary_technical_focus","Focus"],
          ["funding_summary","Funding"],["current_activities","Activity"]],
   // People: LinkedIn only, no biography or affiliation note (30 Oct and 2 Nov 2026).
@@ -2382,7 +2382,7 @@ function OrgCardBody({e,deadWeb}){
     <${CardStrip} items=${[
       ["Location",[withoutAgentNotes(e.location_city),e.state].filter(Boolean).join(" · ")||"Not Found"],
       ["Region",[actorRegion(e),e.country].filter(Boolean).join(" · ")||"Not Found"],
-      ["Category type",e.category_type&&e.category_type!=="Not classified"?e.category_type:null],
+      ["Category Type",e.category_type&&e.category_type!=="Not classified"?e.category_type:null],
       ...short.filter(d=>STRIP_FACT.test(d.label)).map(d=>[d.label,d.value]),
       ...unitOf.map(r=>[relLabel(r),relValue(r)]),
     ]}/>
