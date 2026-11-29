@@ -2444,6 +2444,10 @@ function PersonCardBody({e}){
     ]}/>`;
 }
 const STRENGTH={strong:"Strong match",moderate:"Moderate match"};
+// A source's year when its address carries one (…/articles/1999/08/…), so an old
+// article shows as old (29 Nov 2026: UF Range Cattle REC rested on a 1999 article).
+const sourceYear=url=>{const m=String(url||"").match(/\/((?:19|20)\d{2})[\/-](?:0?[1-9]|1[0-2])(?:[\/-]|$)/);
+  const y=m&&+m[1];return y&&y>=1990&&y<=new Date().getFullYear()?y:null;};
 function MatchBox({e,lc}){
   const j=e._judge||null, sources=e.sources||[];
   const noun={actor:"Organization",person:"Person",event:"Event"}[e._entity_type||"actor"];
@@ -2462,7 +2466,8 @@ function MatchBox({e,lc}){
       <summary><span>🔗 Supporting Sources (${sources.length})</span><span class="mchev" aria-hidden="true">▾</span></summary>
       <ul>${sources.map((src,i)=>{
         const res=lc&&(lc.sources||[]).find(r=>r.url===src.url);
-        return html`<li key=${i}>${extLink(src.url,hostOf(src.url),res&&!res.ok)}
+        const year=sourceYear(src.url);
+        return html`<li key=${i}>${extLink(src.url,hostOf(src.url)+(year?` (${year})`:""),res&&!res.ok)}
           ${src.supports&&html`<span class="msupp">${src.supports}</span>`}</li>`;
       })}</ul>
     </details>`}

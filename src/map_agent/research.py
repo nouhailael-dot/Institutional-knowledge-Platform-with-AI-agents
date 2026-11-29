@@ -11,7 +11,7 @@ import json
 import re
 import unicodedata
 
-from src.map_agent.dedup import deduplicate
+from src.map_agent.dedup import deduplicate, unique_sources
 from src.map_agent.event_dates import date_status, event_span
 from src.map_agent.client import get_client
 from src.map_agent.entity_schemas import EVENT_FORMATS, FREQUENCIES, submit_entities_tool
@@ -23,7 +23,7 @@ from src.map_agent.search_backend import ResearchSources, canonical_url, excerpt
 from src.map_agent.select import APPLIED, FAILED, NO_REQUIREMENTS, NONE_MATCHED, apply_request
 from src.map_agent.rankings import (filter_rankings, institution_name, is_ranked_institution,
                                     is_university, same_institution, PUBLISHERS, RANKING_DOMAINS)
-from src.map_agent.actor_profile import LIGHT_GUIDANCE, homepage, normalize_actor_profile, website_matches
+from src.map_agent.actor_profile import _GENERIC_WORDS, LIGHT_GUIDANCE, homepage, normalize_actor_profile, website_matches
 from src.map_agent.people_validation import entity_rows, ExtractionError, affiliation_matches, check_people_evidence
 
 EXTRACTION_MODEL = "claude-sonnet-5"
@@ -496,8 +496,45 @@ def _source_filter(entity, available):
         if url in available:
             sources.append({"url": url, "supports": str(source.get("supports", ""))[:800],
                             "evidence_type": available[url].get("kind", "search_snippet")})
-    entity["sources"] = sources
+    entity["sources"] = unique_sources(sources)
     return bool(sources)
+
+
+# A page cited for an organization must be about it (29 Nov 2026): a Wikipedia page
+# about a fertilizer executive (Phil L. Rinaldi) was FIPR's and Florida Poly's source,
+# because its reference list cites fipr.floridapoly.edu. On the four test maps this
+# drops those two of 51 page sources and keeps the rest. Snippets are too short to
+# judge and stay as they are.
+_REFERENCE_LIST = re.compile(r"\n\s*References\b| References \[ edit \]|\u2191")
+
+
+def _words_of(value):
+    return " ".join(re.findall(r"\w+", str(value).casefold()))
+
+
+def names_the_organization(text, entity):
+    """True when the page's own text (not its reference list) names the organization:
+    its name, another name or an acronym it spells out, or most of its name's words."""
+    cut = _REFERENCE_LIST.search(text or "")
+    body = " " + _words_of((text or "")[:cut.start()] if cut else text) + " "
+    names = [str(entity.get("name") or "")] + [n for n in re.split(r"[;,]", str(entity.get("other_names") or "")) if n.strip()]
+    names += [re.sub(r"\s*\([^)]*\)", "", n) for n in names]
+    if any(f" {_words_of(n)} " in body for n in names if len(_words_of(n)) >= 3):
+        return True
+    acronyms = set(re.findall(r"\(([A-Z][A-Za-z&]{2,7})\)", " ".join(names)))
+    acronyms |= {t for n in names for t in re.findall(r"\b[A-Z][A-Z&]{2,7}\b", n)}
+    if any(f" {a.casefold()} " in body for a in acronyms):
+        return True
+    words = {w for w in _words_of(entity.get("name")).split() if len(w) >= 3 and w not in _GENERIC_WORDS}
+    return bool(words) and 2 * sum(f" {w} " in body for w in words) > len(words)
+
+
+def _sources_about_it(entity, available):
+    """Leave out the pages that do not name the organization; False when none is left."""
+    entity["sources"] = [s for s in entity.get("sources") or []
+                         if available.get(s["url"], {}).get("kind") != "page"
+                         or names_the_organization(available[s["url"]].get("text", ""), entity)]
+    return bool(entity["sources"])
 
 
 def _unreadable(response):
@@ -590,6 +627,9 @@ def extract(run, request, task, evidence, client=None, target=None):
                     continue
                 check_people_evidence(entity, available)
             if et == "actor":
+                if not _sources_about_it(entity, available):
+                    rejected += 1
+                    continue
                 normalize_actor_profile(entity, available)
                 filter_rankings(entity, available)
                 # People are a separate search (29 Nov 2026): an organization map

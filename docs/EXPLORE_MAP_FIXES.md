@@ -28,8 +28,14 @@ The agent is `src/map_agent/`; the page is `frontend/index.html`.
       expertise", map 3, 29 Nov).
 - [ ] Slash-joined cards ("UC Davis Department of Plant Sciences / Cooperative…"); the
       rules say one record per unit.
-- [ ] 5. Wrong or weak sources: FIPR cites a Wikipedia page about Phil L. Rinaldi;
+- [x] 5. Wrong or weak sources: FIPR cites a Wikipedia page about Phil L. Rinaldi;
       yahoo.com, autos.yahoo.com, marketresearchreports.com; a 1999 article as the only source.
+      A page source must now name the organization in its own text (not its reference
+      list): on the 4 test maps this drops the 2 Rinaldi sources of 51 and keeps the rest.
+      One line per article (the same page twice, one article on three yahoo.com sites).
+      A source's year shows when its address carries one ("archive.news.ufl.edu (1999)").
+      Weak sites are kept: a list of bad sites would be guesswork. New maps only for the
+      first two; the year shows on saved maps too.
 - [ ] 6. Backwards relationship: Florida Poly "Operated by FIPR" (FIPR is a unit of Florida Poly).
 - [ ] 7. Same line repeated: "Unit of Florida Polytechnic University" ×3.
 - [ ] 8. Repeated facts: Mosaic "Ownership", "Ownership & Size", "Ownership and scale";

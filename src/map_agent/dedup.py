@@ -20,7 +20,7 @@ Pure Python — no LLM calls, no cost.
 """
 
 import re
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from rapidfuzz import fuzz, utils
 
@@ -38,6 +38,39 @@ MERGE, FLAG = "merge", "flag"
 def _name_key(entity: dict) -> str:
     """Extract the name field regardless of entity type."""
     return (entity.get("name") or entity.get("full_name") or "").strip().lower()
+
+
+def _article_key(url: str) -> str:
+    """The same article under one address: the page, or one long article slug on
+    any subdomain of the same site (yahoo.com, news.yahoo.com, autos.yahoo.com)."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    host = (parts.hostname or "").removeprefix("www.")
+    site = ".".join(host.split(".")[-2:])
+    slug = parts.path.rstrip("/").rsplit("/", 1)[-1]
+    return f"{site}|{slug}" if len(slug) >= 20 else f"{host}{parts.path.rstrip('/')}"
+
+
+def unique_sources(sources: list) -> list:
+    """One source line per article (29 Nov 2026): FIPR listed its own page twice and
+    Mosaic one article three times. What each copy supported is kept, joined."""
+    out, seen = [], {}
+    for source in sources or []:
+        if not isinstance(source, dict) or not source.get("url"):
+            continue
+        key = _article_key(source["url"])
+        if key not in seen:
+            seen[key] = dict(source)
+            out.append(seen[key])
+            continue
+        kept, more = seen[key], str(source.get("supports") or "").strip()
+        if more and more.casefold() not in str(kept.get("supports") or "").casefold():
+            kept["supports"] = "; ".join(x for x in (kept.get("supports"), more) if x)
+        if source.get("evidence_type") == "page":   # a page read beats a snippet
+            kept["evidence_type"] = "page"
+    return out
 
 
 def _website_key(entity: dict) -> str:
@@ -188,7 +221,7 @@ def _merge_pair(existing: dict, new: dict) -> dict:
         elif k in ("sources", "people", "rankings", "actor_relationships", "category_details") and isinstance(old, list) and isinstance(v, list):
             # Preserve evidence and people found by every search task. A later
             # normalization pass de-duplicates people and records affiliations.
-            merged[k] = old + v
+            merged[k] = unique_sources(old + v) if k == "sources" else old + v
         elif isinstance(v, str) and isinstance(old, str) and len(v) > len(old):
             merged[k] = v
     # A category type only means something next to the category it was chosen
