@@ -78,7 +78,10 @@ _SUBMIT_PLAN = {
                     "preferences": {
                         "type": "array",
                         "description": "What 'best' or 'most relevant' means here — "
-                                       "soft ranking criteria, not exclusions. Empty if none.",
+                                       "soft ranking criteria, not exclusions, taken only "
+                                       "from the user's own words. Never rank one kind of "
+                                       "organization above another (universities over "
+                                       "companies...) unless the user said so. Empty if none.",
                         "items": {"type": "string"},
                     },
                     "result_limit": {
@@ -164,6 +167,8 @@ THE REQUEST IS A SPECIFICATION, NOT JUST A TOPIC. Separate the two:
 - Set result_limit only if the user named a number; otherwise 0.
 - If the user stated no requirements, return empty arrays and 0. Do not invent
   constraints they did not ask for.
+- The ACTOR FOCUS below decides which kinds of organization the searches look
+  for. It is not the user's wish: never turn it into a preference.
 
 ACTOR FOCUS (organization maps only) — {focus_rule}
 
@@ -340,6 +345,59 @@ def honest_summary(summary, map_type, messages, searched=()):
     return " ".join(k for k in kept if k)
 
 
+# Which kinds of organization the searches look for (29 Nov 2026). Every map used
+# the 80/20 academia rule, even when the user asked for "startups, university labs
+# and research institutes": three of four map 3 runs left every startup out. The
+# kinds the user names are searched, in their order; the default only applies
+# when they name none.
+_KINDS = [  # (label, pattern); the longer phrase first, so "university labs" is one kind
+    ("national laboratories", r"national lab(?:oratorie)?s?|national laboratory"),
+    ("university labs", r"university (?:labs?|laborator(?:y|ies))"),
+    ("research centers and institutes", r"research (?:cent(?:er|re)s?|institutes?|organi[sz]ations?)|institutes?"),
+    ("startups", r"start-?ups?"),
+    ("companies", r"compan(?:y|ies)|corporat(?:e|ions?)|firms?|businesses|manufacturers?"),
+    ("universities", r"universit(?:y|ies)|colleges?|academi(?:a|c institutions?)"),
+    ("labs", r"labs?|laborator(?:y|ies)"),
+    # Not "government" alone ("startups with government funding") nor "networks" alone
+    # ("sensor networks"): each names a kind only with the word for an organization.
+    ("government agencies", r"government (?:agenc(?:y|ies)|bodies|departments|offices)|agenc(?:y|ies)|public authorit(?:y|ies)"),
+    ("foundations and nonprofits", r"foundations?|non-?profits?|ngos?"),
+    ("associations, consortia and networks", r"associations?|consortia|consortiums?|alliances?|industry networks?|professional networks?"),
+    ("investors", r"investors?|venture capital|vcs?"),
+    ("accelerators and incubators", r"accelerators?|incubators?|venture studios?"),
+    ("hospitals and medical centers", r"hospitals?|medical cent(?:er|re)s?|health systems?"),
+]
+_KINDS_RE = re.compile("|".join(f"(?P<k{i}>\\b(?:{p})\\b)" for i, (_, p) in enumerate(_KINDS)), re.I)
+
+_DEFAULT_FOCUS = _FOCUS_RULES["research"]
+
+
+def named_kinds(messages):
+    """The kinds of organization the user's latest message names, in its order,
+    else those of their earlier messages."""
+    for m in reversed([m for m in messages if m.get("role") == "user"]):
+        kinds = []
+        for match in _KINDS_RE.finditer(str(m.get("content", ""))):
+            label = _KINDS[int(match.lastgroup[1:])][0]
+            if label not in kinds:
+                kinds.append(label)
+        if kinds:
+            return kinds
+    return []
+
+
+def focus_rule(messages):
+    kinds = named_kinds(messages)
+    if not kinds:
+        return ("No kind of organization was named. " + _DEFAULT_FOCUS)
+    if len(kinds) == 1:
+        return (f"The user named one kind of organization: {kinds[0]}. Every task searches "
+                f"for {kinds[0]} only; do not add tasks for other kinds.")
+    return ("The user named these kinds of organization, in this order: " + "; ".join(kinds) +
+            ". Search for these kinds only. Give each at least one task, in the user's order, "
+            "and do not let one kind crowd out another.")
+
+
 def map_chat(messages: list[dict], doc_text: str | None = None,
              actor_focus: str = "research", run=None,
              ask_context: str | None = None, result: dict | None = None) -> dict:
@@ -358,8 +416,8 @@ def map_chat(messages: list[dict], doc_text: str | None = None,
     a tool call, so questions were silently swallowed and the map came back empty.)
     """
     today = date.today()
-    system = _SYSTEM.format(
-        focus_rule=_FOCUS_RULES.get(actor_focus, _FOCUS_RULES["research"])) + _CHAT_RULE + (
+    # actor_focus is kept for older callers; the request's own words decide (focus_rule).
+    system = _SYSTEM.format(focus_rule=focus_rule(messages or [])) + _CHAT_RULE + (
         f"\n\nTODAY'S DATE is {today.isoformat()}. Queries that name years must use "
         f"{today.year} or {today.year + 1}, never earlier years, unless the user asked "
         "about the past. For events, search for upcoming editions. When the user names a "
