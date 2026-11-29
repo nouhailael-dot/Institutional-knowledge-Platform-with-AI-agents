@@ -19,7 +19,7 @@ import {
   categoryLabel, categoryOptions, countryOptions, isParentLink, isValidPair,
   linkTypeLabel, normalizeCountry, regionForState, sectorLabel, sectorOptions, setSectors,
   showsRankings, showsTrl, stateCode, stateOptions, typeLabel, typeOptions,
-} from "./taxonomy.js?v=20261129a";
+} from "./taxonomy.js?v=20261129b";
 import {
   BADGES, BUTTONS, CADENCES, FACTS, FIELDS, QUEUE, SECTIONS, SENTENCES,
   TRIGGERS,
@@ -1989,19 +1989,19 @@ export function normalizeMapDraft(payload = {}, original = {}) {
  * record's own, else Build the Map's, else what the agent read from its page.
  */
 const CARD_FIELDS = {
-  event: [["event_type", "Type"], ["next_date", "Start Date"], ["end_date", "End Date"],
+  event: [["event_type", "Event Type"], ["next_date", "Start Date"], ["end_date", "End Date"],
     ["date_status", "Status", ["event_status"]],
     ["event_format", "Format", ["format"]], ["location", "Location"], ["organizer", "Organizer", ["organizer"]],
     ["recurring_pattern", "Frequency"], ["previous_edition", "Previous Edition"],
     ["expected_attendance", "Scale"], ["audience", "Audience"], ["sector", "Sector"],
     ["thematic_focus", "Topic"], ["match_explanation", "Why It Matched"],
-    ["_um6p_ocp", "UM6P/OCP", ["um6p_ocp_involvement"]], ["sponsoring_orgs", "Sponsors"],
+    ["_um6p_ocp", "UM6P/OCP Connection", ["um6p_ocp_involvement"]], ["sponsoring_orgs", "Sponsors"],
     ["access_type", "Access"]],
   person: [["role", "Title"], ["affiliation", "Organization"],
     ["organization_location", "Location", ["work_location"]],
     ["affiliation_note", "Affiliation", ["department", "other_affiliations"]],
     ["research_area", "Expertise", ["expertise"]], ["work_evidence", "Relevant Work", ["relevant_work"]],
-    ["_um6p_ocp", "UM6P/OCP", ["um6p_ocp_connection"]], ["orcid", "ORCID"]],
+    ["_um6p_ocp", "UM6P/OCP Connection", ["um6p_ocp_connection"]]],
 };
 /**
  * The field a card row is edited as (12 Nov 2026: "all boxes here should be
@@ -2810,9 +2810,9 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
       || selected?.agent_metadata?.alt_names || mapProfile.other_names || []).filter(Boolean) : [];
     const lightConnections = lightBoxes.common.filter(row =>
       ["international_connection", "um6p_ocp_connection"].includes(row.key));
-    // Build the Map's names for the two connection boxes.
-    const CONNECTION_LABELS = {international_connection: "Africa / Morocco Connections",
-      um6p_ocp_connection: "UM6P/OCP"};
+    // Explore and Map's names for the two connection boxes.
+    const CONNECTION_LABELS = {international_connection: "International / Africa / Morocco Connection",
+      um6p_ocp_connection: "UM6P/OCP Connection"};
     const connections = fromMap && lightConnections.every(row => row.state)
       ? [{key: "map-connections", label: CONNECTION_LABELS.international_connection,
         value: mapProfile.international_connections}]
@@ -3167,7 +3167,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
                 && lightLine(html, {...row, label: "Location read from its pages"});
             })()}
             ${cardField(html, cardView, "primary_technical_focus", draft.primary_technical_focus, edit,
-              !pending || busy, draftErrors.primary_technical_focus, "Focus")}
+              !pending || busy, draftErrors.primary_technical_focus, "Technical Focus")}
             ${(() => {
               // Funding the Light Pull found shows in the Funding box itself when the
               // record has none of its own (4 Nov 2026: the box said Not Found while
@@ -3181,7 +3181,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
                 ${read && own && lightLine(html, {...read, label: "Funding found on its pages"})}`;
             })()}
             ${cardField(html, cardView, "current_activities", draft.current_activities, edit,
-              !pending || busy, draftErrors.current_activities, "Current Programs")}
+              !pending || busy, draftErrors.current_activities, "Current Activities")}
 
             <div class="review-hubs">
               ${cardLine(html, FIELDS.currentHubs, memberships.map(hub => `${hub.name || hub.hub_id}${

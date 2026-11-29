@@ -54,19 +54,19 @@ def enrichment_cap(count: int) -> float:
 # Every name starts with "Example", so the file is refused if it is uploaded.
 EXAMPLE_IMPORT_NAME = "Kansas water organizations"
 EXAMPLE_IMPORT_ROWS = [
-    {"Official name": "Example Water Lab", "Organization Category": "Research Center / Institute / Laboratory",
+    {"Name": "Example Water Lab", "Category": "Research Center / Institute / Laboratory",
      "Description": "An example research lab on water quality.", "Sector": "Water", "State": "Kansas",
      "Website": "https://example.org/water-lab"},
-    {"Official name": "Example Irrigation Co.", "Organization Category": "Company / Corporate Organization",
+    {"Name": "Example Irrigation Co.", "Category": "Company / Corporate Organization",
      "Description": "An example company selling irrigation equipment.", "Sector": "Agriculture",
      "State": "Kansas", "Website": "https://example.org/irrigation"},
-    {"Official name": "Example Aquifer Center", "Organization Category": "Research Center / Institute / Laboratory",
+    {"Name": "Example Aquifer Center", "Category": "Research Center / Institute / Laboratory",
      "Description": "An example centre studying the High Plains aquifer.", "Sector": "Water",
      "State": "Kansas", "Source URL": "https://example.org/aquifer"},
-    {"Official name": "Example Rural Water District", "Organization Category": "Government Agency / Public Authority",
+    {"Name": "Example Rural Water District", "Category": "Government Agency / Public Authority",
      "Description": "An example public water district.", "Sector": "Water", "State": "Kansas",
      "Website": "https://example.org/rural-water"},
-    {"Official name": "Example Water Coalition", "Organization Category": "Association / Consortium / Network",
+    {"Name": "Example Water Coalition", "Category": "Association / Consortium / Network",
      "Description": "An example row left out: it has no Sector.", "State": "Kansas",
      "Website": "https://example.org/coalition"},
 ]

@@ -883,10 +883,10 @@ import React,{useState,useEffect,useRef} from "react";
 import {createRoot} from "react-dom/client";
 import htm from "htm";
 import {marked} from "marked";
-import {createReviewPage} from "./review.js?v=20261129c";
+import {createReviewPage} from "./review.js?v=20261129d";
 import {createDiscoveryPage} from "./discovery.js?v=20261129c";
 import {createDateInput, usDate} from "./dates.js?v=20261110b";
-import {createDataFeedPage} from "./datafeed.js?v=20261129c";
+import {createDataFeedPage} from "./datafeed.js?v=20261129d";
 import {createAccountPages} from "./accounts.js?v=20261129c";
 import {createDashboardPage, DASHBOARD_UNSEEN, NAVIGATE} from "./dashboard.js?v=20261129c";
 import {askConfirm, showMessage} from "./dialog.js?v=20261123a";
@@ -1671,37 +1671,37 @@ const EDIT_PATHS={actor:"actors",event:"events",person:"people",hub:"hubs"};
 // [field, label, type, options-key]. Types: text, long, date, select, readonly.
 const EDIT_GROUPS={
   actor:[
-    ["Identity",[["name","Name"],["alt_names","Other names"],["actor_type","Category","select","types"],
+    ["Identity",[["name","Name"],["alt_names","Other Names"],["actor_type","Category","select","types"],
       ["category_type","Category Type"],["website","Website"]]],
     ["Location",[["city","City"],["state","State","select","states"],["country_raw","Country"],
       ["region","Region","select","regions"]]],
-    ["What it does",[["description","Description","long"],["primary_technical_focus","Primary technical focus","long"],
-      ["technical_approach","Technical approach","long"],["current_activities","Current activities","long"],
+    ["What it does",[["description","Description","long"],["primary_technical_focus","Technical Focus","long"],
+      ["technical_approach","Technical Approach","long"],["current_activities","Current Activities","long"],
       ["funding_summary","Funding","long"]]],
     ["Hubs and sector",[["hubs","Hubs","readonly"],["sectors","Sector","readonly"]]],
   ],
   hub:[
     ["Identity",[["name","Name"],["sector","Sector","readonly"],["official_websites","Websites"]]],
-    ["Location",[["primary_city","Primary city"],["state","State"],["country","Country"]]],
-    ["What it is",[["description","Description","long"],["strategic_value_summary","Strategic value","long"],
-      ["core_topic_strengths","Core strengths","long"],
-      ["programs_and_labs_narrative","Programs and labs","long"],["talent_narrative","Talent","long"],
-      ["research_infrastructure_narrative","Research infrastructure","long"],
-      ["industry_integration_narrative","Industry integration","long"],
-      ["international_engagement_narrative","International engagement","long"],
+    ["Location",[["primary_city","City"],["state","State"],["country","Country"]]],
+    ["What it is",[["description","Description","long"],["strategic_value_summary","Strategic Value","long"],
+      ["core_topic_strengths","Core Strengths","long"],
+      ["programs_and_labs_narrative","Programs and Labs","long"],["talent_narrative","Talent","long"],
+      ["research_infrastructure_narrative","Research Infrastructure","long"],
+      ["industry_integration_narrative","Industry Integration","long"],
+      ["international_engagement_narrative","International Engagement","long"],
       ["funding_summary","Funding","long"],["constraints_summary","Constraints","long"]]],
   ],
   event:[
     ["Identity",[["name","Name"],["organizer","Organizer","readonly"],["website","Website"]]],
-    ["When and where",[["start_date","Start date","date"],["end_date","End date","date"],
+    ["When and where",[["start_date","Start Date","date"],["end_date","End Date","date"],
       ["recurring_pattern","Frequency","select","frequencies"],["location","Location"],["access_type","Access"]]],
     ["What it covers",[["description","Description","long"],["thematic_focus","Topic","long"],
       ["expected_attendance","Scale"],["sponsoring_orgs","Sponsors","long"]]],
   ],
   person:[
     ["Identity",[["name","Name"],["title","Title"],["organizations","Organization","readonly"],
-      ["profile_url","Public profile","readonly"],["orcid","ORCID"]]],
-    ["Expertise",[["topics","Sector","readonly"],["research_areas","Research areas","readonly"]]],
+      ["profile_url","Public Profile","readonly"]]],
+    ["Expertise",[["topics","Sector","readonly"],["research_areas","Expertise","readonly"]]],
   ],
 };
 // GHUS Notes: organizations and events (migration 530), people (migration 625).
@@ -1826,13 +1826,13 @@ function Actors({focus,visit}){
     sections=${profile=>[
       shown(sel.description)&&html`<div class="mdesc" key="about"><${RichText} text=${sel.description}/></div>`,
       html`<${Facts} key="facts" items=${[
-        ["Activity",richOf(sel.current_activities,320)],
-        ["Focus",richOf(sel.primary_technical_focus,320)],
+        ["Current Activities",richOf(sel.current_activities,320)],
+        ["Technical Focus",richOf(sel.primary_technical_focus,320)],
         ["Funding",richOf(sel.funding_summary,320)],
-        ["Other names",keep(sel.alt_names)],
+        ["Other Names",keep(sel.alt_names)],
         ["Website",shown(sel.website)?extLink(sel.website):null],
         ...((profile&&profile.relationships)||[]).map(x=>[(RELATION_LABELS[x.type]||[x.type,x.type])[x.outgoing?0:1],keep(x.name)]),
-        ["Events it organizes",profile&&profile.events.length?profile.events.map(e=>e.name+(e.start_date?` (${usDate(e.start_date)})`:"")).join(" · "):null,true],
+        ["Events It Organizes",profile&&profile.events.length?profile.events.map(e=>e.name+(e.start_date?` (${usDate(e.start_date)})`:"")).join(" · "):null,true],
       ]}/>`,
       people&&people.length>0&&html`<${CardSection} key="people" title=${`People (${people.length})`}>
         <${Facts} items=${people.map(x=>[x.name,keep(x.title)||" "])}/></${CardSection}>`,
@@ -1894,15 +1894,15 @@ function Hubs({visit}){
     return html`<${RecordPage} kind="hub" r=${{...sel,id:sel.id||sel.hub_id}} onBack=${()=>setSel(null)} onChanged=${changed} onSaved=${v=>{setSel(x=>({...x,...v}));setVersion(n=>n+1);}}
       tags=${shown(sectorOf(sel))&&html`<div class="mtags"><span class="mtag">${sectorOf(sel)}</span></div>`}
       strip=${[
-        ["Center",[sel.primary_city,hubState(sel)||sel.state].filter(shown).join(" · ")],
+        ["Location",[sel.primary_city,hubState(sel)||sel.state].filter(shown).join(" · ")],
         ["Region",[hubRegion(sel),sel.country].filter(shown).join(" · ")],
         ["Organizations",count?String(count):null],
       ]}
       sections=${[
         shown(sel.description)&&html`<div class="mdesc" key="about"><${RichText} text=${sel.description}/></div>`,
         html`<${Facts} key="facts" items=${[
-          ["Strategic value",richOf(sel.strategic_value_summary,300)],
-          ["Core strengths",richOf(sel.core_topic_strengths,300)],
+          ["Strategic Value",richOf(sel.strategic_value_summary,300)],
+          ["Core Strengths",richOf(sel.core_topic_strengths,300)],
           ["Funding",richOf(sel.funding_summary,300)],
           ["Constraints",richOf(sel.constraints_summary,300)],
           [sites.length>1?"Websites":"Website",sites.length?html`${sites.map(u=>html`<div key=${u}>${extLink(u)}</div>`)}`:null],
@@ -2058,7 +2058,7 @@ function People({focus,visit}){
     ]}
     sections=${[
       html`<${Facts} key="facts" items=${[
-        ["Research areas",keep(sel.research_areas.filter(shown).join(", "))],["ORCID",keep(sel.orcid)],
+        ["Expertise",keep(sel.research_areas.filter(shown).join(", "))],
       ]}/>`,
       shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`]}/>`;
   return html`${notice&&html`<div class="selnote" role="status">${notice}</div>`}<${Directory} kind="person" onChanged=${changed} noun="person" plural="people" nameLabel="Person" rows=${people} exportName="people"
@@ -2109,15 +2109,15 @@ const MGROUPS=[["actor","Organizations","accent"],["person","People","teal"],
 const MDISPLAY_GROUPS=MGROUPS.filter(([k])=>k!=="person");
 const MFIELDS={
   actor:[["actor_type","Category"],["category_type","Category Type"],["country","Country"],["location_city","City"],["state","State"],
-         ["region","Region"],["primary_technical_focus","Focus"],
-         ["funding_summary","Funding"],["current_activities","Activity"]],
+         ["region","Region"],["primary_technical_focus","Technical Focus"],
+         ["funding_summary","Funding"],["current_activities","Current Activities"]],
   // People: LinkedIn only, no biography or affiliation note (30 Oct and 2 Nov 2026).
   person:[["title","Title"],["organization_name","Organization"],["organization_location","Location"],
-          ["expertise","Expertise"],["work_evidence","Relevant work"],["_um6p_ocp","UM6P/OCP"],["email","Email"]],
-  event:[["event_type","Type"],["next_date","Date"],["date_status","Status"],["event_format","Format"],
-         ["location","Location"],["organizer","Organizer"],["recurring_pattern","Frequency"],["previous_edition","Previous edition"],
+          ["expertise","Expertise"],["work_evidence","Relevant Work"],["_um6p_ocp","UM6P/OCP Connection"],["email","Email"]],
+  event:[["event_type","Event Type"],["next_date","Date"],["date_status","Status"],["event_format","Format"],
+         ["location","Location"],["organizer","Organizer"],["recurring_pattern","Frequency"],["previous_edition","Previous Edition"],
          ["expected_attendance","Scale"],["audience","Audience"],["sector","Sector"],["thematic_focus","Topic"],
-         ["_um6p_ocp","UM6P/OCP"],
+         ["_um6p_ocp","UM6P/OCP Connection"],
          // Older maps recorded these before the Architecture V2 event fields.
          ["sponsoring_orgs","Sponsors"],["access_type","Access"]],
 };
@@ -2388,13 +2388,13 @@ function OrgCardBody({e,deadWeb}){
     ]}/>
     ${e.description&&html`<div class="mdesc">${withoutAgentNotes(e.description)}</div>`}
     <${Facts} items=${[
-      ["Activity",e.current_activities],
-      ["Focus",e.primary_technical_focus],
+      ["Current Activities",e.current_activities],
+      ["Technical Focus",e.primary_technical_focus],
       ["Funding",e.funding_summary],
       ...long.map(d=>[d.label,d.value]),
       ["Rankings",ranked.length?html`${ranked.map((r,i)=>html`<a key=${i} class="mpill" href=${r.source_url} target="_blank" rel="noopener noreferrer">${r.system} #${r.rank} (${r.scope==="subject"?r.subject:"Global"})</a>`)}`:null],
-      ["Other names",e.other_names],
-      ["Africa / Morocco connections",e.international_connections],
+      ["Other Names",e.other_names],
+      ["International / Africa / Morocco Connection",e.international_connections],
       ["Website",e.website?extLink(e.website,null,deadWeb):null],
     ]}/>
     ${more.length>0&&html`<div class="madd">
@@ -2417,9 +2417,9 @@ function EventCardBody({e}){
     ${e.description&&html`<div class="mdesc">${withoutAgentNotes(e.description)}</div>`}
     <${Facts} items=${[
       ["Topic",e.thematic_focus],["Organizer",e.organizer],
-      ["Previous edition",e.previous_edition?eventDates(e.previous_edition):null],
+      ["Previous Edition",e.previous_edition?eventDates(e.previous_edition):null],
       ["Scale",e.expected_attendance],["Audience",e.audience],
-      ["UM6P/OCP",um6pOcp(e)],["Sponsors",e.sponsoring_orgs],["Access",e.access_type],
+      ["UM6P/OCP Connection",um6pOcp(e)],["Sponsors",e.sponsoring_orgs],["Access",e.access_type],
       ["Website",e.website?extLink(e.website):null],
     ]}/>`;
 }
@@ -2427,13 +2427,13 @@ function PersonCardBody({e}){
   const link=personLink(e);
   return html`
     <${CardStrip} items=${[
-      ["Role",e.title],["Organization",e.organization_name],["Location",e.organization_location],
+      ["Title",e.title],["Organization",e.organization_name],["Location",e.organization_location],
       [link&&link.label==="Profile page"?"Profile":"LinkedIn",link?extLink(link.url,link.label):null],
     ]}/>
     ${e.description&&html`<div class="mdesc">${e.description}</div>`}
     <${Facts} items=${[
-      ["Expertise",e.expertise],["Relevant work",e.work_evidence],
-      ["UM6P/OCP",um6pOcp(e)],["Email",e.email],
+      ["Expertise",e.expertise],["Relevant Work",e.work_evidence],
+      ["UM6P/OCP Connection",um6pOcp(e)],["Email",e.email],
     ]}/>`;
 }
 const STRENGTH={strong:"Strong match",moderate:"Moderate match"};

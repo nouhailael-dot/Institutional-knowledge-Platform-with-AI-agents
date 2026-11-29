@@ -78,7 +78,7 @@ def test_templates_follow_the_contract_and_carry_their_identity():
 
 def test_required_columns_are_marked_and_internal_columns_never_offered():
     actor = [f.template_header for f in contract.fields("actor")]
-    assert "Official name *" in actor and "Organization Category *" in actor and "Sector *" in actor
+    assert "Name *" in actor and "Category *" in actor and "Sector *" in actor
     every = " ".join(f.key for t in contract.RECORD_TYPES for f in contract.fields(t))
     for internal in ("actor_id", "created_at", "updated_at", "verification", "run_id",
                      "status", "actor_type", "pointer", "rankings", "published_stage_or_trl"):
@@ -164,10 +164,10 @@ def test_headers_must_match_the_selected_template_version():
     parsed = parse.parse_upload("e.xlsx", filled_xlsx("event", []), "actor")
     problems = parse.check_headers(parsed, "actor")
     assert any("Events template" in p for p in problems)
-    renamed = csv_bytes("actor", [ACTOR]).replace(b"Official name *", b"Org name")
+    renamed = csv_bytes("actor", [ACTOR]).replace(b"Name *,", b"Org name,", 1)
     problems = parse.check_headers(parse.parse_upload("a.csv", renamed, "actor"), "actor")
     assert "Unknown column 'Org name'. Headers must not be renamed." in problems
-    assert any(p.startswith("Missing columns: Official name *") for p in problems)
+    assert any(p.startswith("Missing columns: Name *") for p in problems)
     old = parse.parse_upload("a.xlsx", filled_xlsx("actor", [ACTOR]), "actor")
     old.template["template_version"] = "2026-01-01.1"
     assert any("Download the current template" in p for p in parse.check_headers(old, "actor"))
@@ -198,10 +198,10 @@ def test_a_valid_actor_becomes_the_staged_payload():
 
 def test_category_and_type_must_belong_together():
     result = check("actor", {**ACTOR, "Organization Category": "University / Academic Institution"}, 12)
-    assert ("Row 12: Organization Category is University / Academic Institution, but Category Type "
+    assert ("Row 12: Category is University / Academic Institution, but Category Type "
             "'SME' belongs to Company / Corporate Organization.") in result["errors"]
     result = check("actor", {**ACTOR, "Category Type": "Not Applicable"})
-    assert any("needs a one-line Category note" in e for e in result["errors"])
+    assert any("needs a one-line Classification Note" in e for e in result["errors"])
     result = check("actor", {**ACTOR, "Category Type": ""})
     assert result["errors"] == [] and "category_type" not in result["payload"]
     assert any("Pending Classification" in w for w in result["warnings"])
@@ -211,9 +211,9 @@ def test_required_fields_types_and_lists():
     result = check("actor", {"Website": "not a web page", "Organization Category": "Bakery",
                              "Sector": "Space"})
     errors = " ".join(result["errors"])
-    assert "Official name is required" in errors
+    assert "Name is required" in errors
     assert "Website is not a web address" in errors
-    assert "Organization Category 'Bakery' is not an allowed value" in errors
+    assert "Category 'Bakery' is not an allowed value" in errors
     assert "Sector 'Space' is not an allowed value" in errors
 
 
@@ -255,7 +255,7 @@ def test_classification_evidence_columns_are_required_where_the_rules_need_them(
 
 def test_parent_needs_its_relationship_and_example_rows_are_refused():
     result = check("actor", {**ACTOR, "Parent organization": "University of Arizona"})
-    assert any("Relationship to parent is required" in e for e in result["errors"])
+    assert any("Link Type is required" in e for e in result["errors"])
     result = check("actor", {**ACTOR, "Official name": "EXAMPLE - Prairie Water Lab"})
     assert any("example row" in e for e in result["errors"])
 
@@ -359,7 +359,7 @@ def test_preview_then_explicit_confirmation_stages_only_valid_rows(service):
     assert batch["uploaded_by"] == "Test Uploader" and batch["file_name"] == "kansas.xlsx"
     assert batch["admission"] == "review" and batch["attestation"]["source"] is True
     assert "Compass import" in batch["attestation"]["text"]
-    assert batch["rows"][0]["original"]["Official name *"] == "Prairie Water Lab Inc."
+    assert batch["rows"][0]["original"]["Name *"] == "Prairie Water Lab Inc."
     with pytest.raises(DataFeedError, match="expired"):
         service.preview(preview["preview_id"])                         # deleted once staged
 
@@ -441,7 +441,7 @@ def test_routes(monkeypatch, tmp_path):
     assert xlsx.status_code == 200 and "GHUS_Organizations_Template.xlsx" in xlsx.headers[
         "content-disposition"]
     assert client.get("/api/datafeed/templates/event.csv").content.decode("utf-8-sig").startswith(
-        "Event name *")
+        "Name *")
     assert client.get("/api/datafeed/templates/hub.xlsx").status_code == 400
     response = client.post("/api/datafeed/validate", data={"record_type": "actor"},
                            files={"file": ("a.csv", csv_bytes("actor", [ACTOR]), "text/csv")})
@@ -819,10 +819,11 @@ def test_the_templates_carry_the_directory_columns_and_ghus_notes():
     for record_type in contract.RECORD_TYPES:
         assert "ghus_notes" in keys[record_type]
     assert {"primary_technical_focus", "technical_approach", "current_activities",
-            "technology_ip_notes", "key_constraints", "funding_summary",
-            "primary_lifecycle_role"} <= keys["actor"]
+            "funding_summary"} <= keys["actor"]
     assert {"access_type", "sponsoring_orgs"} <= keys["event"]
-    assert "orcid" in keys["person"]
+    # 29 Nov 2026: no column without a place in the database and on the platform.
+    assert not {"technology_ip_notes", "key_constraints", "primary_lifecycle_role"} & keys["actor"]
+    assert not {"orcid", "department"} & keys["person"]
     # A file from the 2 Nov template still reads.
     assert "2026-11-02.1" in contract.ACCEPTED_TEMPLATE_VERSIONS
 
@@ -880,19 +881,19 @@ def test_a_hyperlink_formula_is_read_never_run():
 def test_the_directory_columns_and_ghus_notes_reach_the_record():
     """13 Nov 2026: the columns added on 12 Nov were in the sheets but never saved."""
     actor = check("actor", {**ACTOR, "GHUS Notes": "Met at the summit", "Funding": "NSF grant",
-                            "Primary technical focus": "Soil sensors", "Lifecycle role": "Validation"})
+                            "Technical Focus": "Soil sensors"})
     assert {k: actor["payload"].get(k) for k in
-            ("ghus_notes", "funding_summary", "primary_technical_focus", "primary_lifecycle_role")} == \
+            ("ghus_notes", "funding_summary", "primary_technical_focus")} == \
         {"ghus_notes": "Met at the summit", "funding_summary": "NSF grant",
-         "primary_technical_focus": "Soil sensors", "primary_lifecycle_role": "Validation"}
+         "primary_technical_focus": "Soil sensors"}
     event = check("event", {"Event name": "X Summit", "Official event URL": "https://x-summit.org",
                             "Organizer": "X Org", "Access": "Free", "Sponsors": "A; B", "GHUS Notes": "n"})
     assert (event["payload"]["access_type"], event["payload"]["sponsoring_orgs"],
             event["payload"]["organizer"], event["payload"]["ghus_notes"]) == ("Free", "A; B", "X Org", "n")
     person = check("person", {"First name": "Ana", "Last name": "Ruiz", "Professional title": "Professor",
-                              "Organization": "University of Arizona", "ORCID": "0000-0002-1825-0097",
+                              "Organization": "University of Arizona",
                               "Public LinkedIn URL": "https://www.linkedin.com/in/ana", "GHUS Notes": "n"})
-    assert (person["payload"]["orcid"], person["payload"]["ghus_notes"]) == ("0000-0002-1825-0097", "n")
+    assert ("orcid" not in person["payload"], person["payload"]["ghus_notes"]) == (True, "n")
 
 
 # ------------------------- organizations not in the Directory yet (13 Nov 2026)
@@ -1020,3 +1021,41 @@ def test_an_uploaded_file_is_kept_even_when_sending_it_fails(tmp_path):
     service._keep_upload(preview)                       # kept once
     assert len(list(service.originals_dir.glob(f"sha-{sha}__*"))) == 1
     assert service.original_file(run, "not-a-fingerprint") is None
+
+
+
+# ------------------------- the sheets use the platform's names (29 Nov 2026)
+
+def test_the_sheets_use_the_platforms_names_and_older_files_still_read():
+    actor = [f.header for f in contract.fields("actor")]
+    for name in ("Name", "Other Names", "Category", "Category Type", "Classification Note",
+                 "Other Sectors", "Parent Organization", "Link Type", "Technical Focus",
+                 "Current Activities", "International / Africa / Morocco Connection",
+                 "Association: Member Types"):
+        assert name in actor, name
+    assert [f.header for f in contract.fields("person")][:7] == [
+        "First Name", "Last Name", "Title", "Organization", "Public Profile", "LinkedIn", "Bio"]
+    event = [f.header for f in contract.fields("event")]
+    assert {"Name", "Event Type", "Start Date", "Topic", "Website", "Scale"} <= set(event)
+    assert not any("," in f.header for t in contract.RECORD_TYPES for f in contract.fields(t))
+    # A file from the 12 Nov template: old headers read as today's, retired columns ignored.
+    for record_type, old, new in (("actor", "Official name", "Name"), ("actor", "Organization Category", "Category"),
+                                  ("person", "Public LinkedIn URL", "LinkedIn"),
+                                  ("event", "Official event URL", "Website"), ("event", "Themes", "Topic")):
+        assert contract.header_key(old, record_type) == contract.header_key(new)
+    assert contract.is_retired("ORCID", "person") and contract.is_retired("Key constraints", "actor")
+    assert "2026-11-12.1" in contract.ACCEPTED_TEMPLATE_VERSIONS
+
+
+def test_an_old_template_with_retired_columns_is_accepted_with_a_note():
+    headers = ["First name *", "Last name *", "Professional title", "Organization *", "Department",
+               "Official biography URL", "Public LinkedIn URL", "Short professional bio", "ORCID",
+               "GHUS Notes", "Expertise", "City", "State", "Country", "Sector", "Source URL"]
+    row = ["Ana", "Ruiz", "Professor", "University of Arizona", "Hydrology", "", 
+           "https://www.linkedin.com/in/ana-test", "", "0000-0002-1825-0097", "", "", "", "", "USA", "Water", ""]
+    data = ("\ufeff" + ",".join(headers) + "\r\n" + ",".join(row) + "\r\n").encode("utf-8")
+    parsed = parse.parse_upload("old.csv", data, "person")
+    assert parse.check_headers(parsed, "person") == []
+    assert any("ORCID" in n and "ignored" in n for n in parsed.notes)
+    result = validate.RowChecker("person", VOCAB).check(2, parsed.rows[0]["values"])
+    assert result["errors"] == [] and "orcid" not in result["payload"]

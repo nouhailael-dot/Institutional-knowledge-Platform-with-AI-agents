@@ -292,7 +292,7 @@ export const COMMON_LIGHT_ROWS = [
 // categoryCode -> [[factKey, rowLabel], …]
 export const CATEGORY_LIGHT_ROWS = {
   university_academic: [
-    ["topic_unit_and_work", "Relevant School, Department or Lab on the Topic"],
+    ["topic_unit_and_work", "Relevant School / Department / Lab on the Topic"],
     ["institution_control", "Public or Private"],
     ["land_grant_designation", "Land-Grant or Other Designation"],
     ["rankings", "Rankings"],
@@ -321,7 +321,7 @@ export const CATEGORY_LIGHT_ROWS = {
     ["current_initiative", "A Current Initiative"],
   ],
   company: [
-    ["ownership_and_size", "Public or Private, and Size"],
+    ["ownership_and_size", "Public or Private and Size"],
     ["topic_business_segment_product", "Relevant Business Segment or Product"],
     ["mapped_geography_operations", "Where It Operates in the Mapped Geography"],
   ],

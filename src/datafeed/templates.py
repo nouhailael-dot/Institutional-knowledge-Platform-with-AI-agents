@@ -60,7 +60,6 @@ EXAMPLES: dict[str, list[dict[str, str]]] = {
     "person": [
         {"first_name": "Ana", "last_name": "Ruiz", "role": "Professor of Hydrology",
          "affiliation": "University of Arizona",
-         "department": "Department of Hydrology and Atmospheric Sciences",
          "bio_url": "https://www.arizona.example.edu/people/ana-ruiz",
          "linkedin_url": "https://www.linkedin.com/in/example-ana-ruiz",
          "bio": "Hydrologist working on groundwater recharge in arid regions.",
@@ -100,7 +99,7 @@ def _labels(vocab: dict[str, Any], name: str) -> list[str]:
 
 def _allowed(field: Field, vocab: dict[str, Any]) -> str:
     if field.vocab == "category_types":
-        return "Depends on the Organization Category (see the dropdown)"
+        return "Depends on the Category (see the dropdown)"
     if not field.vocab:
         return ""
     labels = _labels(vocab, field.vocab)
@@ -143,7 +142,7 @@ def build_filled_xlsx(record_type: str, vocab: dict[str, Any],
     by_header = {contract.header_key(f.header): i for i, f in enumerate(contract.fields(record_type), 1)}
     for number, row in enumerate(rows, 2):
         for header, value in row.items():
-            column = by_header.get(contract.header_key(header))
+            column = by_header.get(contract.header_key(header, record_type))
             if column and value not in (None, ""):
                 data.cell(row=number, column=column, value=str(value))
     out = io.BytesIO()

@@ -273,9 +273,15 @@ def check_headers(parsed: ParsedFile, record_type: str) -> list[str]:
     known = contract.by_header(record_type)
     seen: dict[str, str] = {}
     for header in parsed.headers:
-        key = contract.header_key(header)
+        key = contract.header_key(header, record_type)
         if not key:
             problems.append("A column has no header. Remove it or restore its header.")
+            continue
+        if contract.is_retired(header, record_type):
+            # An older template's column with no place in the database (29 Nov 2026): ignored.
+            note = f"The column '{header}' is no longer used; it was ignored."
+            if note not in parsed.notes:
+                parsed.notes.append(note)
             continue
         if key not in known:
             problems.append(f"Unknown column '{header}'. Headers must not be renamed.")

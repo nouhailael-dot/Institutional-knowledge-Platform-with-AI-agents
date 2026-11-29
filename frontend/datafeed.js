@@ -6,7 +6,7 @@
 // and confirming hands the records to the GHUS backend, which stages them for
 // Review. Nothing is added to the map, or verified, without a GHUS decision.
 
-import {lightPullBoxes, formatFactValue} from "./review.js?v=20261129c";
+import {lightPullBoxes, formatFactValue} from "./review.js?v=20261129d";
 import {createDateInput, usDate, usDateTime} from "./dates.js?v=20261110b";
 
 export const RECORD_TYPES = [
@@ -102,8 +102,10 @@ export function vocabLabel(vocab, name, code, category) {
 
 export function rowTitle(row) {
   const v = row?.values || {};
-  const person = [v["First name *"], v["Last name *"]].filter(Boolean).join(" ");
-  return row?.payload?.name || v["Official name *"] || person
+  // Today's headers, then an older template's (29 Nov 2026).
+  const person = [v["First Name *"] || v["First name *"], v["Last Name *"] || v["Last name *"]]
+    .filter(Boolean).join(" ");
+  return row?.payload?.name || v["Name *"] || v["Official name *"] || person
     || v["Event name *"] || `Row ${row?.row_number ?? ""}`;
 }
 
@@ -197,7 +199,7 @@ export function infoBoxes(row, recordType, vocab, fields = []) {
   if (recordType === "person") {
     return [
       {title: "Identity", items: [item("name", p.name), item("role", p.role),
-        item("affiliation", p.affiliation), item("department", p.department)]},
+        item("affiliation", p.affiliation)]},
       {title: "Profile", items: [item("bio", p.bio), item("bio_url", p.bio_url),
         item("linkedin_url", p.linkedin_url), item("expertise", (p.expertise || []).join(", "))]},
       {title: "Location and sector", items: [item("city", p.work_location),
