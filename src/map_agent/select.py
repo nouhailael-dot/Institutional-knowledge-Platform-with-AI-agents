@@ -19,6 +19,7 @@ Two deliberate choices:
 
 import json
 import os
+import re
 from datetime import date
 
 import anthropic
@@ -116,7 +117,9 @@ its fields mention mining. Exclude it with that reason.
 
 Be decisive. Every candidate goes in exactly one list: `selected` or \
 `excluded`. Give each excluded one a short reason naming the requirement it \
-fails — the user sees it next to the organization. If a result limit is the \
+fails — the user sees it next to the organization. The numbers are only for \
+your answer: in a reason, name another candidate ("same as UC Merced"), never \
+its number ("duplicate of entry 4"). If a result limit is the \
 only reason a candidate was left out, still list it in `excluded` with \
 fits: true. Call submit_selection exactly once."""
 
@@ -186,6 +189,19 @@ def _selection_lists(tool_input) -> tuple[list, list]:
         return None, None
     rows = lambda v: [x for x in (v if isinstance(v, list) else []) if isinstance(x, dict)]
     return rows(picked), rows(excluded)
+
+
+# "duplicate of entry 4" reads "duplicate of UC Merced" (29 Nov 2026): the numbers
+# are the list sent to the model; the user never sees them.
+_NUMBERED = re.compile(r"\b(?:entry|entries|candidate|item|number|no\.|#)\s*#?(\d+)\b", re.I)
+
+
+def _named(reason: str, entities: list[dict]) -> str:
+    def name(m):
+        i = int(m.group(1)) - 1
+        e = entities[i] if 0 <= i < len(entities) else None
+        return (e.get("full_name") or e.get("name")) if e else m.group(0)
+    return _NUMBERED.sub(name, reason)
 
 
 def apply_request(entities: list[dict], request: str, requirements: dict,
@@ -264,7 +280,7 @@ def apply_request(entities: list[dict], request: str, requirements: dict,
         # written the reason under "why", the key it uses for selected items.
         reason = item.get("reason") or item.get("why")
         if reason:
-            reasons[i] = str(reason).strip()
+            reasons[i] = _named(str(reason).strip(), entities)
         if item.get("fits") is True:
             fits.add(i)
 

@@ -113,6 +113,26 @@ def _homepage(entity: dict) -> str:
     return parsed.netloc.removeprefix("www.")
 
 
+# Words that do not tell two names apart: "Mosaic Company" and "The Mosaic Company".
+_SAME_WORDS = {"the", "of", "and", "for", "at", "in", "on", "a", "an", "inc", "llc", "co", "corp",
+               "company", "corporation", "ltd", "annual", "edition", "inaugural"}
+
+
+def _name_words(name) -> set[str]:
+    text = re.sub(r"\b(19|20)\d{2}\b|\b\d+(st|nd|rd|th)\b", " ", str(name or "").casefold())
+    return {w for w in re.findall(r"[a-z0-9]+", text) if w not in _SAME_WORDS and not w.isdigit()}
+
+
+def _both_have_own_words(a, b) -> bool:
+    """Two names that each carry a word the other lacks name two places (29 Nov
+    2026): UF's "Range Cattle" and "Tropical" research centers were flagged as
+    possible duplicates. A shortened word ("Ag", "Lab") is not a different word."""
+    wa, wb = _name_words(a), _name_words(b)
+    def own(words, other):
+        return {w for w in words - other if not any(o.startswith(w) or w.startswith(o) for o in other)}
+    return bool(own(wa, wb)) and bool(own(wb, wa))
+
+
 def _actor_match(a: dict, b: dict):
     """MERGE, FLAG or None for two organization records."""
     name_a, name_b = _norm(a.get("name")), _norm(b.get("name"))
@@ -145,7 +165,7 @@ def _actor_match(a: dict, b: dict):
         return MERGE
     same_home = bool(_homepage(a)) and _homepage(a) == _homepage(b)
     if fuzz.ratio(name_a, name_b) >= NAME_THRESHOLD:
-        return MERGE if same_home else FLAG
+        return MERGE if same_home else (None if _both_have_own_words(a.get("name"), b.get("name")) else FLAG)
     # One record lists the other's full name as its own alternate name. The
     # model sometimes puts a parent there (a department naming its school).
     if name_b in alts_a or name_a in alts_b:
@@ -174,12 +194,16 @@ def _event_match(a: dict, b: dict):
         return MERGE
     same_home = bool(_homepage(a)) and _homepage(a) == _homepage(b)
     if fuzz.ratio(core_a, core_b) >= NAME_THRESHOLD:
-        return MERGE if same_home else FLAG
+        return MERGE if same_home else (None if _both_have_own_words(a.get("name"), b.get("name")) else FLAG)
     bare_a = event_core(re.sub(r"\([^)]*\)", " ", str(a.get("name") or "")))
     bare_b = event_core(re.sub(r"\([^)]*\)", " ", str(b.get("name") or "")))
     words_a, words_b = set(core_a.split()), set(core_b.split())
     same_site = bool(_website_key(a)) and _website_key(a) == _website_key(b)
-    if (bare_a and bare_a == bare_b) or words_a <= words_b or words_b <= words_a or same_site:
+    if (bare_a and bare_a == bare_b) or words_a <= words_b or words_b <= words_a:
+        return FLAG
+    # A shared website is often the organizer's list of all its events (29 Nov 2026:
+    # the WateReuse Symposium and the Florida WateReuse Conference).
+    if same_site and not _both_have_own_words(a.get("name"), b.get("name")):
         return FLAG
     return None
 
