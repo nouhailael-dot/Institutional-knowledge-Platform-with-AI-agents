@@ -24,7 +24,7 @@ from urllib.parse import urlparse, urlsplit
 
 from rapidfuzz import fuzz, utils
 
-from src.map_agent.actor_profile import NOT_CLASSIFIED
+from src.map_agent.actor_profile import NOT_CLASSIFIED, unique_details, unique_relationships
 from src.map_agent.event_dates import PAST, date_status, event_span, same_edition
 
 NAME_THRESHOLD = 85
@@ -221,7 +221,10 @@ def _merge_pair(existing: dict, new: dict) -> dict:
         elif k in ("sources", "people", "rankings", "actor_relationships", "category_details") and isinstance(old, list) and isinstance(v, list):
             # Preserve evidence and people found by every search task. A later
             # normalization pass de-duplicates people and records affiliations.
-            merged[k] = unique_sources(old + v) if k == "sources" else old + v
+            merged[k] = (unique_sources(old + v) if k == "sources" else
+                         unique_relationships(old + v) if k == "actor_relationships" else
+                         unique_details(old + v, merged.get("actor_type")) if k == "category_details" else
+                         old + v)
         elif isinstance(v, str) and isinstance(old, str) and len(v) > len(old):
             merged[k] = v
     # A category type only means something next to the category it was chosen

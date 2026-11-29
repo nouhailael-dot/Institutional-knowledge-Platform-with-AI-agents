@@ -17,7 +17,7 @@ from src.map_agent.client import get_client
 from src.map_agent.entity_schemas import EVENT_FORMATS, FREQUENCIES, submit_entities_tool
 from src.map_agent.costs import paid_message
 from src.map_agent.planner import _bounded_tasks, _EMPTY_REQS, MAP_TYPES
-from src.map_agent.relationships import link_people_to_actors
+from src.map_agent.relationships import drop_reversed_parents, link_people_to_actors
 from src.map_agent.review import entity_key
 from src.map_agent.search_backend import ResearchSources, canonical_url, excerpt, operation_key
 from src.map_agent.select import APPLIED, FAILED, NO_REQUIREMENTS, NONE_MATCHED, apply_request
@@ -824,7 +824,7 @@ def build_controlled_map(description, plan, run, sources=None, client=None):
         for r in rows:
             r["_round"] = len(state.get("rounds") or [None])
             r["_seen_in"] = [r["_round"]]
-        state["found"] = deduplicate(state["found"] + rows)
+        state["found"] = drop_reversed_parents(deduplicate(state["found"] + rows))
         if gap:
             state["gaps"].append(task["query"] + ": " + gap)
         if not rows:

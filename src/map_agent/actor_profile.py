@@ -179,6 +179,53 @@ def homepage(url):
     parts = urlsplit(canonical_url(url))
     return f'{parts.scheme}://{parts.hostname}/'
 
+def unique_details(details, category=None):
+    """One fact per template column, under the template's own name (29 Nov 2026):
+    Mosaic showed "Ownership", "Ownership & Size" and "Ownership and scale", the
+    same column found by three searches. The most detailed value is kept. A fact
+    in 'other' is one per label."""
+    names = CATEGORY_FACTS.get(category, {})
+    out, seen = [], {}
+    for d in details or []:
+        if not isinstance(d, dict) or not str(d.get('value') or '').strip():
+            continue
+        key = d.get('key') or OTHER_FACT
+        slot = (key, ' '.join(re.findall(r'\w+', str(d.get('label', '')).casefold()))) if key == OTHER_FACT else key
+        name = names.get(key)
+        row = {**d, 'label': name[:1].upper() + name[1:]} if name else dict(d)
+        if slot not in seen:
+            seen[slot] = row
+            out.append(row)
+        elif len(str(row['value'])) > len(str(seen[slot]['value'])):
+            seen[slot].update(value=row['value'])
+    return out
+
+def unique_relationships(rows):
+    """One line per relationship and organization: FIPR showed "Unit of Florida
+    Polytechnic University" three times, once per search that found it."""
+    out, seen = [], set()
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        org = ' '.join(re.findall(r'\w+', re.sub(r'\([^)]*\)', ' ', str(row.get('organization_name', ''))).casefold()))
+        key = (str(row.get('relationship', '')).casefold(), org)
+        if org and key not in seen:
+            seen.add(key)
+            out.append(row)
+    return out
+
+def _move_bracketed_names(entity):
+    """"Mosaic Company (The Mosaic Company / Mosaic Fertilizantes)" is Mosaic Company,
+    with two other names (29 Nov 2026). Only a bracket listing names with " / "."""
+    name = str(entity.get('name') or '')
+    m = re.fullmatch(r'\s*(.+?)\s*\(([^()]+\s/\s[^()]+)\)\s*', name)
+    if not m:
+        return
+    others = [n.strip() for n in m.group(2).split(' / ') if n.strip()]
+    known = [n.strip() for n in re.split(r';', str(entity.get('other_names') or '')) if n.strip()]
+    entity['name'] = m.group(1)
+    entity['other_names'] = '; '.join(dict.fromkeys(known + [n for n in others if n.casefold() != m.group(1).casefold()]))
+
 def _check_category_type(entity):
     """Keep a category type only when it belongs to the record's category."""
     chosen = entity.get('category_type')
@@ -200,6 +247,7 @@ def normalize_actor_profile(entity, available):
     for field in ('record_status', 'ghus_notes', 'verification_history', 'field_evidence',
                   'unsupported_fields', 'hub_status', 'um6p_ocp_status'):
         entity.pop(field, None)
+    _move_bracketed_names(entity)
     entity['region'] = region_for(entity.get('country'), entity.get('state'))
     if entity.get('website') and not website_matches(entity['website'], entity):
         entity.pop('website')
@@ -207,10 +255,11 @@ def normalize_actor_profile(entity, available):
         entity['actor_type'] = LEGACY_CATEGORIES[entity['actor_type']]
     # A fact keyed for another category is kept, as 'other': never moved to a wrong column.
     own = CATEGORY_FACTS.get(entity.get('actor_type'), {})
-    entity['category_details'] = [
+    entity['category_details'] = unique_details([
         {**d, 'key': d.get('key') if d.get('key') in own else OTHER_FACT}
         for d in entity.get('category_details', [])
-        if isinstance(d, dict) and isinstance(d.get('label'), str) and isinstance(d.get('value'), str)]
+        if isinstance(d, dict) and isinstance(d.get('label'), str) and isinstance(d.get('value'), str)],
+        entity.get('actor_type'))
     if entity.get('actor_type') not in CATEGORIES:
         entity['category_note'] = 'Category needs review: ' + str(entity.get('actor_type', 'Not found'))
     _check_category_type(entity)
@@ -225,4 +274,4 @@ def normalize_actor_profile(entity, available):
         if url in available and row.get('organization_name') and row.get('relationship') in (
             'unit of','operated by','member of','portfolio of','spinout of','funded by','collaborates with'):
             relationships.append({**row, 'source_url': url})
-    entity['actor_relationships'] = relationships
+    entity['actor_relationships'] = unique_relationships(relationships)

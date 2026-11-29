@@ -114,3 +114,35 @@ def link_people_to_actors(entities: list[dict]) -> list[dict]:
 
     return actors + list(people.values()) + others
 
+
+_BELONGS = ("unit of", "operated by")
+
+
+def drop_reversed_parents(actors: list[dict]) -> list[dict]:
+    """When two cards each say they belong to the other, keep one (29 Nov 2026):
+    FIPR said "unit of Florida Polytechnic University" and Florida Poly said
+    "operated by FIPR". A "unit of" is kept over the reverse "operated by"; two
+    claims of the same kind cannot be told apart and both stay."""
+    def bare(name):
+        return _key(re.sub(r"\([^)]*\)", " ", name or ""))
+    def names(actor):
+        return {bare(actor.get("name"))} | {bare(n) for n in re.split(r"[;,]", str(actor.get("other_names") or "")) if n.strip()}
+    by_name = {}
+    for actor in actors:
+        if actor.get("_entity_type", "actor") == "actor":
+            for n in names(actor):
+                by_name.setdefault(n, actor)
+    for actor in actors:
+        rows = actor.get("actor_relationships") or []
+        kept = []
+        for row in rows:
+            other = by_name.get(bare(row.get("organization_name"))) if row.get("relationship") == "operated by" else None
+            if other is not None and other is not actor and any(
+                    r.get("relationship") == "unit of" and bare(r.get("organization_name")) in names(actor)
+                    for r in other.get("actor_relationships") or []):
+                continue
+            kept.append(row)
+        if len(kept) != len(rows):
+            actor["actor_relationships"] = kept
+    return actors
+
