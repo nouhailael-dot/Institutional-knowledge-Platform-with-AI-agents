@@ -23,7 +23,7 @@ from src.map_agent.search_backend import ResearchSources, canonical_url, excerpt
 from src.map_agent.select import APPLIED, FAILED, NO_REQUIREMENTS, NONE_MATCHED, apply_request
 from src.map_agent.rankings import (filter_rankings, institution_name, is_ranked_institution,
                                     is_university, same_institution, PUBLISHERS, RANKING_DOMAINS)
-from src.map_agent.actor_profile import LIGHT_GUIDANCE, normalize_actor_profile
+from src.map_agent.actor_profile import LIGHT_GUIDANCE, homepage, normalize_actor_profile, website_matches
 from src.map_agent.people_validation import entity_rows, ExtractionError, affiliation_matches, check_people_evidence
 
 EXTRACTION_MODEL = "claude-sonnet-5"
@@ -688,6 +688,8 @@ def _visible(state):
         pending.append("Checking past events for a newer edition.")
     if state["phase"] in ("organizations", "editions", "selection"):
         pending.append("Candidate selection is unfinished.")
+    elif state["phase"] == "websites":
+        pending.append("Looking up each organization's official website.")
     elif state["phase"] == "profiles":
         pending.append("Looking for each person's profile page and LinkedIn.")
     elif state["phase"] == "people":
@@ -831,8 +833,15 @@ def build_controlled_map(description, plan, run, sources=None, client=None):
                 "as left out." if too_old else "")).strip()
             state["selection_outcome"] = selection["outcome"]
         state["found"] = sort_events(state["found"])
-        state["phase"] = "profiles" if _current_type(state) == "people" else "rankings"
+        state["phase"] = "websites"
         state["profile_queue"] = None
+        save()
+    if state["phase"] == "websites":
+        if _current_type(state) == "organizations":
+            for _ in find_websites(state, sources):
+                run.check()
+                save()
+        state["phase"] = "profiles" if _current_type(state) == "people" else "rankings"
         save()
     if state["phase"] == "profiles":
         for _ in find_people_profiles(state, sources):
@@ -854,6 +863,38 @@ def build_controlled_map(description, plan, run, sources=None, client=None):
     run.check()
     state["phase"] = "done"
     return save()
+
+
+# A selected organization without its own website gets one search for it (29 Nov
+# 2026): the topic searches rarely read an organization's homepage, so JPL, CITRIS
+# and USDA ARS came back with none. Only an address carrying the organization's own
+# name is kept (actor_profile.website_matches); otherwise the box stays empty.
+WEBSITE_CHECKS = 10       # website searches per pass, at most
+
+def website_query(actor):
+    place = ", ".join(p for p in (actor.get("location_city"), actor.get("state")) if p)
+    return " ".join(p for p in (actor["name"], place, "official website") if p)
+
+
+def find_websites(state, sources):
+    """Yield after each organization searched, so the caller can save."""
+    checked = set(state.get("website_checked") or [])
+    targets = [a for a in state["found"] if a.get("_entity_type") == "actor"
+               and a.get("_selected", True) and not a.get("website") and entity_key(a) not in checked]
+    for actor in targets[:WEBSITE_CHECKS]:
+        hit = next((h for h in sources.search(website_query(actor))
+                    if website_matches(h.get("url", ""), actor)), None)
+        if hit:
+            actor["website"] = homepage(hit["url"])
+            url = canonical_url(hit["url"])
+            if url not in {s.get("url") for s in actor.get("sources") or []}:
+                actor.setdefault("sources", []).append(
+                    {"url": url, "supports": "official website", "evidence_type": hit.get("kind", "search_snippet")})
+        else:
+            state["gaps"].append(f'{actor["name"]}: no official website found.')
+        checked.add(entity_key(actor))
+        state["website_checked"] = sorted(checked)
+        yield actor
 
 
 def lookup_university_ranking(run, actor, publisher, domain, sources, gaps, client=None):

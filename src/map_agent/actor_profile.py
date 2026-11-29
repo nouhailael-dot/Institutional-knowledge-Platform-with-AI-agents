@@ -1,4 +1,7 @@
 """Architecture V2 actor light-pull contract, independent of production DB schema."""
+import re
+from urllib.parse import urlsplit
+
 from src.datafeed import contract
 from src.map_agent.search_backend import canonical_url
 from src.review import taxonomy
@@ -84,6 +87,66 @@ LIGHT_GUIDANCE = '''For actors use the Architecture V2 light pull only. Assign e
 Collect category-specific light facts only: academic—public/private, land-grant if relevant, relevant centers/program names and topic focus; research center—operator/type, focus, 1–2 recent projects and main funders; national lab—sponsor, formal designation and program area; applied facility—operator, facility type, what it tests and current project; hospital—clinical/research focus, academic link, type/scale and initiative; company—public/private, size, relevant product/segment, mapped operating location and current activity; startup—technology/problem, founding year, published stage/TRL, funding stage and visible pilot/customer evidence; E&I platform—operator/type, sector, offerings and scale; investor—type, headquarters, sector/stage/geography, published fund size and thesis; government—jurisdiction, parent, mandate/program and visible funding programs; nonprofit—mission, geography, program and grant themes; association/consortium/network—type, sector/geography, member types, visible initiative and documented members. Category details are concise labeled facts, not full catalogs. Put each category fact in category_details under the key from the chosen category's own list. Give a startup's development stage only as the startup publishes it, and a national laboratory's formal designation only from an official source. A fact that fits no key uses key 'other'.
 One dated recent topic activity, one visible funding signal and documented Africa/Morocco connections may be captured from supplied sources. No exhaustive grants, programs, publications or people directories. Never estimate TRL. Cite collected sources for factual claims. Unsupported information is omitted, never guessed. Use only supplied evidence.'''
 
+# An organization's website must be its own (29 Nov 2026): maps saved a blog post
+# (FarmWise -> picsellia.com), a database page (Blue River -> cbinsights.com) or
+# another organization's site (Florikan -> spinoff.nasa.gov) as "Official website".
+# The address must carry the organization's name: a distinctive word of its name or
+# other names, or its acronym. Words this common tie an address to no one.
+_GENERIC_WORDS = set('''university universities college school institute institution center centre
+laboratory laboratories lab labs research department program programs project initiative office
+company corporation corp inc llc ltd group holdings national international american united states
+global association society foundation network council consortium alliance partnership technology
+technologies tech systems solutions services science sciences engineering agricultural agriculture
+water energy food health medical environmental sustainable sustainability innovation development
+advanced applied next generation the and for of at in on official news'''.split()) | {
+    w for n in STATE_NAMES for w in n.lower().split()}
+_SMALL = {'of', 'and', 'the', 'for', 'at', 'in', 'on', 'a', 'an', 'de', '&'}
+_GENERIC_ACRONYMS = {'ai', 'ml', 'us', 'usa', 'it', 'ag', 'llc', 'inc'}
+
+def _name_keys(entity):
+    """Distinctive words and acronyms of an organization's names, lowercase."""
+    names = [str(entity.get('name') or '')] + re.split(r'[;,]', str(entity.get('other_names') or ''))
+    words, acronyms, initials_of = set(), set(), set()
+    for name in names:
+        acronyms.update(a.lower() for a in re.findall(r'\(([A-Za-z&]{2,8})\)', name))
+        acronyms.update(t.lower() for t in re.findall(r'\b[A-Z][A-Z&]{1,7}\b', name))
+        tokens = re.findall(r"[A-Za-z][A-Za-z'-]*", re.sub(r'\([^)]*\)', ' ', name))
+        initials = ''.join(t[0] for t in tokens if t.lower() not in _SMALL and t[0].isupper())
+        if len(initials) >= 2:
+            initials_of.add(initials.lower())
+        words.update(w for t in tokens for w in re.split(r"['-]", t.lower())
+                     if len(w) >= 3 and w not in _GENERIC_WORDS)
+    acronyms = {a.replace('&', '') for a in acronyms} - _GENERIC_ACRONYMS
+    return words, {a for a in acronyms if len(a) >= 2}, initials_of - acronyms - _GENERIC_ACRONYMS
+
+def website_matches(url, entity):
+    """True when the web address carries the organization's own name."""
+    try:
+        host = urlsplit(canonical_url(url)).hostname or ''
+    except (ValueError, TypeError, AttributeError):
+        return False
+    labels = [l for l in host.lower().removeprefix('www.').split('.')[:-1] if l]
+    if not labels:
+        return False
+    words, acronyms, initials = _name_keys(entity)
+    parts = [p for l in labels for p in [l, *l.split('-')]]
+    for word in words:
+        # A three-letter word only as a whole label ("jin.ucdavis.edu" for Jin Lab).
+        if (len(word) >= 4 and any(word in p for p in parts)) or word in parts:
+            return True
+    # An acronym the name spells out (FIPR, CITRIS) may sit inside a label; initials
+    # made from the words (JPL, UCANR, UF) must be the label, or nearly ("ufl").
+    for acronym in acronyms:
+        if (len(acronym) >= 3 and any(acronym in p for p in parts)) or any(
+                p.startswith(acronym) and len(p) <= len(acronym) + 2 for p in parts):
+            return True
+    return any(p.startswith(i) and len(p) <= len(i) + 2 for i in initials if len(i) >= 2 for p in parts)
+
+def homepage(url):
+    """The site's front page: scheme and host only."""
+    parts = urlsplit(canonical_url(url))
+    return f'{parts.scheme}://{parts.hostname}/'
+
 def _check_category_type(entity):
     """Keep a category type only when it belongs to the record's category."""
     chosen = entity.get('category_type')
@@ -106,6 +169,8 @@ def normalize_actor_profile(entity, available):
                   'unsupported_fields', 'hub_status', 'um6p_ocp_status'):
         entity.pop(field, None)
     entity['region'] = region_for(entity.get('country'), entity.get('state'))
+    if entity.get('website') and not website_matches(entity['website'], entity):
+        entity.pop('website')
     if entity.get('actor_type') in LEGACY_CATEGORIES:
         entity['actor_type'] = LEGACY_CATEGORIES[entity['actor_type']]
     # A fact keyed for another category is kept, as 'other': never moved to a wrong column.

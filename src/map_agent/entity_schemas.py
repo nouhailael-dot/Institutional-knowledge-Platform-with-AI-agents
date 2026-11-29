@@ -59,7 +59,10 @@ _ACTOR_ITEM = {
         "name":                    {"type": "string", "description": "Organization name."},
         "actor_type":              {"type": "string", "description": "e.g. startup, lab, accelerator, institute, company, nonprofit."},
         "description":             {"type": "string", "description": "One-paragraph description of the organization."},
-        "website":                 {"type": "string", "description": "Homepage URL."},
+        "website":                 {"type": "string", "description":
+            "The organization's own homepage on its own domain, as shown in the sources. Never a "
+            "news article, blog post, directory or database page (Crunchbase, CB Insights, LinkedIn, "
+            "Wikipedia, Built In...) or another organization's site. Omit if the sources do not show it."},
         "location_city":           {"type": "string", "description": "City name."},
         "state":                   {"type": "string", "description": "US state (full name or abbreviation)."},
         "country":                 {"type": "string", "description": "Always 'USA'."},
