@@ -20,7 +20,14 @@ The agent is `src/map_agent/`; the page is `frontend/index.html`.
 
 ## Results quality (agent)
 
-- [ ] 4. Startups pushed out of the top 10 (map 3: every startup "Not among the top 10").
+- [x] 4. Startups pushed out of the top 10 (map 3: every startup "Not among the top 10"):
+      every map used the 80/20 academia rule and the planner turned it into a preference.
+      The searches now look for the kinds the request names; map 3 re-run: 4 startups in
+      the top 10 (#1, #2, #5, #6) — `c7e4041`.
+- [ ] The planner still adds a preference of its own ("established teams with clear
+      expertise", map 3, 29 Nov).
+- [ ] Slash-joined cards ("UC Davis Department of Plant Sciences / Cooperative…"); the
+      rules say one record per unit.
 - [ ] 5. Wrong or weak sources: FIPR cites a Wikipedia page about Phil L. Rinaldi;
       yahoo.com, autos.yahoo.com, marketresearchreports.com; a 1999 article as the only source.
 - [ ] 6. Backwards relationship: Florida Poly "Operated by FIPR" (FIPR is a unit of Florida Poly).
@@ -65,6 +72,10 @@ The agent is `src/map_agent/`; the page is `frontend/index.html`.
 
 ## Small website follow-ups
 
+- [x] A one-word name inside another address: Verdi → verdichorus.org (a choir). The
+      address must now be the name, or the name with a short ending (verdiag.com, mosaicco.com).
+- [ ] Startups whose search returns only directories (Arable, Phytech, Blue River): no
+      website found.
 - [ ] Kearney REC: kare.ucanr.edu refused ("kare" starts its initials KAREC but is not them).
 - [ ] Deep pages as the website (sensoterra.com/soil-moisture-…): use the front page.
 - [ ] Optional: a "Web page" fallback for labs and projects with no site of their own.

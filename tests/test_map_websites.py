@@ -84,6 +84,25 @@ class WebsiteMatchTests(unittest.TestCase):
         self.assertTrue(website_matches("https://resnickcenter.ucdavis.edu/", lab))
         self.assertFalse(website_matches("https://www.ucdavis.edu/", lab))
 
+    def test_a_one_word_name_must_be_the_address_or_nearly(self):
+        # Map 3 of 29 Nov 2026: Verdi got verdichorus.org, a choir.
+        cases = [
+            ("Verdi", "https://www.verdichorus.org/", False),
+            ("Verdi", "https://verdiag.com/", True),
+            ("Arable", "https://www.arable.com/", True),
+            ("Arable", "https://getarable.com/", True),
+            ("Arable", "https://arablelandtrust.org/", False),
+            ("Orchard", "https://orchard.ai/", True),
+            ("Orchard", "https://orchardsupply.com/", False),
+            ("Novaphos Inc.", "https://novaphos.com/", True),
+            ("Mosaic Company", "https://mosaicco.com/", True),
+            # Longer names keep the wider rule.
+            ("Resnick Center for Agricultural Innovation", "https://resnickcenter.ucdavis.edu/", True),
+        ]
+        for name, url, own in cases:
+            with self.subTest(name=name, url=url):
+                self.assertEqual(website_matches(url, {"name": name}), own)
+
     def test_a_wrong_website_is_removed_when_the_card_is_made(self):
         wrong = actor("FarmWise", website="https://www.picsellia.com/post/companies-agriculture-tech")
         normalize_actor_profile(wrong, {})

@@ -134,6 +134,14 @@ def _name_keys(entity):
     acronyms = {a.replace('&', '') for a in acronyms} - _GENERIC_ACRONYMS
     return words, {a for a in acronyms if len(a) >= 2}, initials_of - acronyms - _GENERIC_ACRONYMS
 
+# "Novaphos Inc.", "Mosaic Company": still a one-word name.
+_COMPANY_ENDINGS = {'inc', 'llc', 'ltd', 'co', 'corp', 'corporation', 'company', 'the'}
+# What may stand around a one-word name in its own address: getarable, verdiag, mosaicco.
+_NAME_PREFIXES = ('', 'get', 'try', 'use', 'join', 'go', 'my', 'the', 'hello')
+
+def _is_the_name(part, word):
+    return any(part.startswith(pre + word) and len(part) - len(pre + word) <= 3 for pre in _NAME_PREFIXES)
+
 def website_matches(url, entity):
     """True when the web address carries the organization's own name."""
     try:
@@ -145,7 +153,16 @@ def website_matches(url, entity):
         return False
     words, acronyms, initials = _name_keys(entity)
     parts = [p for l in labels for p in [l, *l.split('-')]]
+    # A one-word name must be the address, or nearly (29 Nov 2026): Verdi got
+    # verdichorus.org, a choir, through "verdi" inside "verdichorus".
+    tokens = [t.lower() for t in re.findall(r"[A-Za-z][A-Za-z'-]*", re.sub(r'\([^)]*\)', ' ', str(entity.get('name') or '')))
+              if t.lower() not in _COMPANY_ENDINGS]
+    sole = tokens[0] if len(tokens) == 1 and len(tokens[0]) >= 3 else None
     for word in words:
+        if word == sole:
+            if any(_is_the_name(p, word) for p in parts):
+                return True
+            continue
         # A three-letter word only as a whole label ("jin.ucdavis.edu" for Jin Lab).
         if (len(word) >= 4 and any(word in p for p in parts)) or word in parts:
             return True
