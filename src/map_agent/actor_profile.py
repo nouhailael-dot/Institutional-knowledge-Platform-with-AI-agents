@@ -101,7 +101,11 @@ water energy food health medical environmental sustainable sustainability innova
 advanced applied next generation the and for of at in on official news'''.split()) | {
     w for n in STATE_NAMES for w in n.lower().split()}
 _SMALL = {'of', 'and', 'the', 'for', 'at', 'in', 'on', 'a', 'an', 'de', '&'}
-_GENERIC_ACRONYMS = {'ai', 'ml', 'us', 'usa', 'it', 'ag', 'llc', 'inc'}
+_GENERIC_ACRONYMS = {'ai', 'ml', 'us', 'usa', 'it', 'ag', 'llc', 'inc', 'uc'}
+# The university a unit belongs to, as its name says it: "UC Merced", "University of
+# California, Davis", "University of Florida".
+_CAMPUS = r"((?:San|Santa|Los)\s[A-Z][a-z]+|[A-Z][a-z]+)"
+_PARENT_IN_NAME = re.compile(rf"\bUC[\s-]+{_CAMPUS}|\bUniversity of (?:California,?\s+)?{_CAMPUS}")
 
 def _name_keys(entity):
     """Distinctive words and acronyms of an organization's names, lowercase."""
@@ -114,8 +118,19 @@ def _name_keys(entity):
         initials = ''.join(t[0] for t in tokens if t.lower() not in _SMALL and t[0].isupper())
         if len(initials) >= 2:
             initials_of.add(initials.lower())
-        words.update(w for t in tokens for w in re.split(r"['-]", t.lower())
+        # Words in brackets count too ("(Wan Du Lab)"); initials do not take them.
+        words.update(w for t in re.findall(r"[A-Za-z][A-Za-z'-]*", name) for w in re.split(r"['-]", t.lower())
                      if len(w) >= 3 and w not in _GENERIC_WORDS)
+    # A unit's own words, not its university's (29 Nov 2026): the UC Merced Wan Du
+    # Lab got vista.ucmerced.edu, another UC Merced institute, through "Merced".
+    # The university itself (nothing left once its words are gone) keeps them.
+    parent = {w for m in _PARENT_IN_NAME.finditer(' '.join(names)) for g in m.groups() if g
+              for w in g.lower().split()}
+    for row in entity.get('actor_relationships') or []:
+        if isinstance(row, dict) and row.get('relationship') in ('unit of', 'operated by'):
+            parent.update(w for w in re.findall(r"[a-z]+", str(row.get('organization_name', '')).lower()))
+    if words - parent:
+        words -= parent
     acronyms = {a.replace('&', '') for a in acronyms} - _GENERIC_ACRONYMS
     return words, {a for a in acronyms if len(a) >= 2}, initials_of - acronyms - _GENERIC_ACRONYMS
 

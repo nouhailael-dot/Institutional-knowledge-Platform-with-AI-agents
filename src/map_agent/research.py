@@ -864,7 +864,9 @@ def build_controlled_map(description, plan, run, sources=None, client=None):
 # A selected organization without its own website gets one search for it (29 Nov
 # 2026): the topic searches rarely read an organization's homepage, so JPL, CITRIS
 # and USDA ARS came back with none. Only an address carrying the organization's own
-# name is kept (actor_profile.website_matches); otherwise the box stays empty.
+# name is kept (actor_profile.website_matches); otherwise the box stays empty. A
+# page the card already cites on its own site is used first, for free; the search
+# is a links-only one on the cheaper model (search_backend.website_search).
 WEBSITE_CHECKS = 10       # website searches per pass, at most
 
 def website_query(actor):
@@ -877,8 +879,18 @@ def find_websites(state, sources):
     checked = set(state.get("website_checked") or [])
     targets = [a for a in state["found"] if a.get("_entity_type") == "actor"
                and a.get("_selected", True) and not a.get("website") and entity_key(a) not in checked]
-    for actor in targets[:WEBSITE_CHECKS]:
-        hit = next((h for h in sources.search(website_query(actor))
+    searched = 0
+    search = getattr(sources, "website_search", sources.search)
+    for actor in targets:
+        cited = next((s for s in actor.get("sources") or []
+                      if website_matches(s.get("url", ""), actor)), None)
+        if cited:
+            actor["website"] = homepage(cited["url"])
+            continue
+        if searched >= WEBSITE_CHECKS:
+            continue
+        searched += 1
+        hit = next((h for h in search(website_query(actor))
                     if website_matches(h.get("url", ""), actor)), None)
         if hit:
             actor["website"] = homepage(hit["url"])

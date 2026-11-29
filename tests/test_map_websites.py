@@ -2,9 +2,12 @@
 
 The cases are the cards of the three test maps of 28 Nov 2026."""
 import unittest
+from unittest.mock import Mock
 
 from src.map_agent.actor_profile import normalize_actor_profile, website_matches
 from src.map_agent.research import WEBSITE_CHECKS, find_websites, website_query
+from src.map_agent.run_store import BudgetStopped
+from src.map_agent.search_backend import ResearchSources
 
 # Website shown on the card, and whether it is the organization's own.
 CASES = [
@@ -60,6 +63,27 @@ class WebsiteMatchTests(unittest.TestCase):
         self.assertFalse(website_matches("https://californiaagnews.com/x", {"name": "California AgTech Lab"}))
         self.assertFalse(website_matches("https://aiweekly.co/x", {"name": "AI Farming Lab"}))
 
+    def test_a_unit_needs_a_word_of_its_own_not_its_universitys(self):
+        # Map 3 of 29 Nov 2026: the Wan Du Lab got VISTA, another UC Merced institute.
+        cases = [
+            ("UC Merced Computer Science and Engineering (Wan Du Lab)", "https://vista.ucmerced.edu/", False),
+            ("UC Riverside - AI-Driven Irrigation Mapping Research", "https://engr.ucr.edu/", False),
+            ("Marine Science Institute (UC Santa Barbara)", "https://www.ucsb.edu/", False),
+            ("Marine Science Institute (UC Santa Barbara)", "https://msi.ucsb.edu/", True),
+            ("Digital Agriculture Laboratory (UC Davis)", "https://digitalag.ucdavis.edu/", True),
+            ("Plant AI and Biophysics Lab (UC Davis)", "https://plant-ai-biophysics-lab.github.io/", True),
+            # The university itself keeps its own words.
+            ("University of California, Davis", "https://www.ucdavis.edu/", True),
+            ("University of California, Merced", "https://www.ucmerced.edu/", True),
+        ]
+        for name, url, own in cases:
+            with self.subTest(name=name, url=url):
+                self.assertEqual(website_matches(url, {"name": name}), own)
+        lab = {"name": "Resnick Center for Agricultural Innovation",
+               "actor_relationships": [{"relationship": "unit of", "organization_name": "University of California, Davis"}]}
+        self.assertTrue(website_matches("https://resnickcenter.ucdavis.edu/", lab))
+        self.assertFalse(website_matches("https://www.ucdavis.edu/", lab))
+
     def test_a_wrong_website_is_removed_when_the_card_is_made(self):
         wrong = actor("FarmWise", website="https://www.picsellia.com/post/companies-agriculture-tech")
         normalize_actor_profile(wrong, {})
@@ -89,6 +113,29 @@ class FindWebsiteTests(unittest.TestCase):
         # A second pass (a follow-up) does not pay for the same searches again.
         list(find_websites(state, sources))
         self.assertEqual(sources.queries, [query_jpl, query_citris])
+
+    def test_a_page_the_card_already_cites_on_its_own_site_needs_no_search(self):
+        center = actor("Resnick Center for Agricultural Innovation",
+                       sources=[{"url": "https://www.ucdavis.edu/news/ai"},
+                                {"url": "https://resnickcenter.ucdavis.edu/research/water"}])
+        sources = FakeSources({})
+        list(find_websites({"found": [center], "gaps": []}, sources))
+        self.assertEqual(center["website"], "https://resnickcenter.ucdavis.edu/")
+        self.assertEqual(sources.queries, [])
+
+    def test_the_website_search_is_links_only_and_falls_back_if_refused(self):
+        run = Mock()
+        provider = Mock(tracked=True)
+        provider.search.side_effect = [RuntimeError("model refused"), [{"url": "https://www.jpl.nasa.gov/"}]]
+        hits = ResearchSources(run, provider).website_search("JPL official website")
+        self.assertEqual(hits, [{"url": "https://www.jpl.nasa.gov/"}])
+        self.assertEqual(provider.search.call_args_list[0].kwargs, {"links_only": True})
+        self.assertEqual(provider.search.call_args_list[1].kwargs, {})
+        # A budget stop is never retried with the dearer search.
+        provider.search.side_effect = BudgetStopped("No allowance")
+        with self.assertRaises(BudgetStopped):
+            ResearchSources(run, provider).website_search("JPL official website")
+        self.assertEqual(provider.search.call_count, 3)
 
     def test_only_selected_organizations_without_a_website_are_searched(self):
         state = {"gaps": [], "found": [

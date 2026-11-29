@@ -21,6 +21,7 @@ import anthropic
 from dotenv import load_dotenv
 
 from src.map_agent.costs import paid_message
+from src.map_agent.run_store import BudgetStopped, MapStopped
 
 MAX_BYTES = 1_000_000
 MAX_PAGE_CHARS = 24_000
@@ -191,13 +192,23 @@ class ClaudeSearch:
         self.run = run
         self.client = client or anthropic.Anthropic()
 
-    def search(self, query):
-        key = operation_key("claude-search-v1", query.casefold())
-        response = paid_message(self.client, self.run, "Web search", operation_key=key,
-            model="claude-sonnet-5", max_tokens=1200,
-            system=("Run exactly one web search using the user's query. Return a concise, "
-                    "source-cited overview of the strongest relevant results. Do not broaden "
-                    "the query and do not attempt another search if the first is insufficient."),
+    def search(self, query, links_only=False):
+        # links_only (29 Nov 2026): the website lookup needs the result links, not an
+        # overview. On the cheaper model with no summary, one costs about half: the
+        # overview was a quarter of a $0.044 search and the model's reading half.
+        if links_only:
+            key = operation_key("claude-links-search-v1", query.casefold())
+            model, max_tokens, system = "claude-haiku-4-5-20251001", 100, (
+                "Run exactly one web search using the user's query. Then stop: do not "
+                "summarize or comment on the results, and do not search again.")
+        else:
+            key = operation_key("claude-search-v1", query.casefold())
+            model, max_tokens, system = "claude-sonnet-5", 1200, (
+                "Run exactly one web search using the user's query. Return a concise, "
+                "source-cited overview of the strongest relevant results. Do not broaden "
+                "the query and do not attempt another search if the first is insufficient.")
+        response = paid_message(self.client, self.run, "Website search" if links_only else "Web search",
+            operation_key=key, model=model, max_tokens=max_tokens, system=system,
             tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 1,
                     "allowed_callers": ["direct"]}],
             messages=[{"role": "user", "content": "SEARCH QUERY:\n" + query}])
@@ -263,6 +274,20 @@ class ResearchSources:
             raise
         self.run.store.settle(call, 5_000, {"search_requests": 1}, {"results": results})
         return results
+
+    def website_search(self, query):
+        """One search for an organization's own website: links only, cheaper model.
+        If that model refuses the request, the regular search runs instead."""
+        self.run.check()
+        query = re.sub(r"\s+", " ", query).strip()[:400]
+        if getattr(self.provider, "tracked", False) is not True:
+            return self.search(query)
+        try:
+            return self.provider.search(query, links_only=True)
+        except (MapStopped, BudgetStopped):
+            raise
+        except Exception:
+            return self.provider.search(query)
 
     def page(self, url):
         self.run.check()
