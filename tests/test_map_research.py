@@ -89,7 +89,8 @@ class ControlledTests(unittest.TestCase):
         self.assertEqual(schema["properties"]["funding_summary"]["type"], "string")
         self.assertIn("amount not disclosed", schema["properties"]["funding_summary"]["description"])
 
-    def test_existing_supported_people_skip_targeted_search(self):
+    def test_people_named_on_an_organization_are_not_kept(self):
+        # People are a separate search (29 Nov 2026), even when the pages name them.
         def response(**kwargs):
             reply = self.response(**kwargs)
             reply.content[0].input = {"entities": [{**ACTOR, "people": [PERSON]}]}
@@ -98,7 +99,7 @@ class ControlledTests(unittest.TestCase):
         result = self.build()
         self.assertEqual(self.provider.search.call_count, 1)
         self.assertEqual(self.client.messages.create.call_count, 1)
-        self.assertEqual(result["counts"]["person"], 1)
+        self.assertEqual(result["counts"]["person"], 0)
 
     def test_budget_extension_resumes_without_repeating_search_or_page(self):
         prefill = self.store.reserve(self.id, "Planning", "fake", 1_960_000, {})

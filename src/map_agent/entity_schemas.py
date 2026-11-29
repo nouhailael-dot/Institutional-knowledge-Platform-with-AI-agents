@@ -80,11 +80,6 @@ _ACTOR_ITEM = {
             "map's topic that was made this year or is still active, each with funder, purpose, "
             "amount if disclosed and timeline; leave out awards that ended in earlier years. "
             "Omit if no funding is supported."},
-        "people": {
-            "type": "array",
-            "description": "Named founders, researchers, directors, or other key people who currently belong to this organization.",
-            "items": _PERSON_ITEM,
-        },
         "rankings": {
             "type": "array", "description": "Universities only. QS or Times Higher Education world rankings explicitly supported by supplied sources. Never assign a university rank to a lab, department or center. Omit when unsupported.",
             "items": {"type": "object", "properties": {

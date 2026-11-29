@@ -144,8 +144,8 @@ create targeted queries for those.
    Your summary describes only what THIS search looks for. On an organization
    search, never say you will find researchers, faculty or events in it.
 8. People and event maps search for people or events directly. Organization
-   maps collect only key people already named in the same evidence; deeper people
-   research is a separate request made on an organization card.
+   maps collect no people: people are a separate search, asked for in the
+   conversation or with "Find relevant people" on an organization card.
 9. When the user names an area (a state, a region such as "the Northeast", a
    city), EVERY query stays inside it: write the area into every query, and never
    name organizations, labs or places outside it. "national laboratories NREL

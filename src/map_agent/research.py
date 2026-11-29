@@ -24,7 +24,7 @@ from src.map_agent.select import APPLIED, FAILED, NO_REQUIREMENTS, NONE_MATCHED,
 from src.map_agent.rankings import (filter_rankings, institution_name, is_ranked_institution,
                                     is_university, same_institution, PUBLISHERS, RANKING_DOMAINS)
 from src.map_agent.actor_profile import LIGHT_GUIDANCE, homepage, normalize_actor_profile, website_matches
-from src.map_agent.people_validation import entity_rows, ExtractionError, affiliation_matches, check_people_evidence, normalized
+from src.map_agent.people_validation import entity_rows, ExtractionError, affiliation_matches, check_people_evidence
 
 EXTRACTION_MODEL = "claude-sonnet-5"
 SYSTEM = """Extract evidence for an innovation ecosystem map using ONLY supplied sources.
@@ -53,7 +53,7 @@ earlier year. For each give the funder, what it is for, the amount when
 disclosed, and its timeline (award year, and end year when stated).
 Use only evidence already supplied; do not request additional funding research.
 Search snippets are preliminary evidence, not proof that a full page was read.
-For organizations include named people already supported by these sources. For
+Organization records carry no people: people are a separate search. For
 people return only documented current affiliations with the target organization;
 do not assume that every faculty member mentioned belongs to the target lab.
 Keep separate organizational units as separate actor records, not slash-joined
@@ -500,51 +500,6 @@ def _source_filter(entity, available):
     return bool(sources)
 
 
-def _same_organization(affiliation, name):
-    """A person's organization as the page names it, against the card's name: the same
-    name, the card's own acronym ("AIFS / UC Davis" for AIFS), or a broader name the
-    card's name contains ("UC Merced" for its Wan Du Lab). Another unit of the same
-    university ("Bren School, UC Santa Barbara" for its Marine Science Institute) is
-    not the card."""
-    card = normalized(name)
-    if not card or not normalized(affiliation):
-        return False
-    acronyms = {a.casefold() for a in re.findall(r"\(([A-Za-z&]{2,8})\)", name)}
-    for part in re.split(r"\s+/\s+", str(affiliation)):
-        part_n = normalized(part)
-        if part_n == card or part_n in acronyms:
-            return True
-        if len(part_n.split()) >= 2 and f" {part_n} " in f" {card} ":
-            return True
-    return False
-
-
-def _named_people(entity, available):
-    """Key people named in an organization's own pages (29 Nov 2026). The AI often
-    gives such a person no source of their own, and names the organization slightly
-    differently; a map of 28 Nov kept none of the 18 people it found. A person is kept
-    when the organization is the card's (_same_organization), the full name is spelled
-    out, and a cited page names them: their own source, or else one of the card's
-    pages whose text contains the name."""
-    own_pages = [s["url"] for s in entity.get("sources") or []]
-    people = []
-    for person in entity.get("people") or []:
-        if not (isinstance(person, dict) and isinstance(person.get("full_name"), str)
-                and _full_name_ok(person["full_name"])
-                and _same_organization(person.get("organization_name", ""), entity["name"])):
-            continue
-        if not _source_filter(person, available):
-            who = normalized(person["full_name"])
-            page = next((u for u in own_pages if who in normalized(available.get(u, {}).get("text", ""))), None)
-            if not page:
-                continue
-            person["sources"] = [{"url": page, "supports": "named on the organization's page",
-                                  "evidence_type": available[page].get("kind", "search_snippet")}]
-        person["organization_name"] = entity["name"]
-        people.append(person)
-    return people
-
-
 def _unreadable(response):
     for block in response.content:
         if block.type == "tool_use" and block.name == "submit_entities":
@@ -637,7 +592,9 @@ def extract(run, request, task, evidence, client=None, target=None):
             if et == "actor":
                 normalize_actor_profile(entity, available)
                 filter_rankings(entity, available)
-                entity["people"] = _named_people(entity, available)
+                # People are a separate search (29 Nov 2026): an organization map
+                # carries none; the card's "Find relevant people" looks for them.
+                entity["people"] = []
             output.append(entity)
         if rejected:
             gap += f" {rejected} records lacked a supplied source or an explicit matching affiliation."
