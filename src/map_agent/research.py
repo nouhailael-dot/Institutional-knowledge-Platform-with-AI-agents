@@ -965,9 +965,19 @@ def build_controlled_map(description, plan, run, sources=None, client=None):
 # is a links-only one on the cheaper model (search_backend.website_search).
 WEBSITE_CHECKS = 10       # website searches per pass, at most
 
+# For a small startup, "<name> <city> official website" returned only directories
+# (Crunchbase, LinkedIn, PitchBook): Arable, Blue River and Phytech got no website on
+# 29 Nov 2026. A test with the name, what it does and the directories left out found
+# all three sites. What it does comes from the card's focus, a few words of it.
+_DIRECTORIES = ("crunchbase.com", "linkedin.com", "pitchbook.com", "zoominfo.com", "cbinsights.com")
+
+
 def website_query(actor):
-    place = ", ".join(p for p in (actor.get("location_city"), actor.get("state")) if p)
-    return " ".join(p for p in (actor["name"], place, "official website") if p)
+    what = re.sub(r"[^\w\s&-]", " ", str(actor.get("primary_technical_focus") or ""))
+    what = " ".join(what.split()[:6])
+    place = "" if what else ", ".join(p for p in (actor.get("location_city"), actor.get("state")) if p)
+    return " ".join(p for p in (actor["name"], what, place, "official website",
+                                *(f"-site:{d}" for d in _DIRECTORIES)) if p)
 
 
 def find_websites(state, sources):

@@ -96,8 +96,9 @@ The agent is `src/map_agent/`; the page is `frontend/index.html`.
 
 - [x] A one-word name inside another address: Verdi → verdichorus.org (a choir). The
       address must now be the name, or the name with a short ending (verdiag.com, mosaicco.com).
-- [ ] DECISION: startups whose search returns only directories (Arable, Phytech, Blue River):
-      a second search would cost about $0.02 each.
+- [x] Startups whose search returns only directories (Arable, Phytech, Blue River): a test
+      on 29 Nov ($0.06) found all three sites with the name, what it does and the
+      directories left out. The one website search now uses that wording (no extra cost).
 - [x] Kearney REC: kare.ucanr.edu refused ("kare" starts its initials KAREC but is not them).
 - [x] Deep pages as the website (sensoterra.com/soil-moisture-…): use the front page.
 - [ ] DECISION (optional): a "Web page" fallback for labs and projects with no site of their own.

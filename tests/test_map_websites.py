@@ -117,7 +117,13 @@ class FindWebsiteTests(unittest.TestCase):
         jpl = actor("Jet Propulsion Laboratory (JPL)", location_city="Pasadena", state="California")
         citris = actor("CITRIS and the Banatao Institute", state="California")
         query_jpl, query_citris = website_query(jpl), website_query(citris)
-        self.assertEqual(query_jpl, "Jet Propulsion Laboratory (JPL) Pasadena, California official website")
+        skip = " -site:crunchbase.com -site:linkedin.com -site:pitchbook.com -site:zoominfo.com -site:cbinsights.com"
+        self.assertEqual(query_jpl, "Jet Propulsion Laboratory (JPL) Pasadena, California official website" + skip)
+        # With a focus, what it does replaces the place (29 Nov 2026: Arable, Blue River, Phytech).
+        arable = actor("Arable", location_city="San Francisco", state="California",
+                       primary_technical_focus="In-field sensing and agronomic data analytics.")
+        self.assertEqual(website_query(arable),
+                         "Arable In-field sensing and agronomic data analytics official website" + skip)
         sources = FakeSources({
             query_jpl: [{"url": "https://en.wikipedia.org/wiki/Jet_Propulsion_Laboratory"},
                         {"url": "https://www.jpl.nasa.gov/missions/", "kind": "search_snippet"}],
