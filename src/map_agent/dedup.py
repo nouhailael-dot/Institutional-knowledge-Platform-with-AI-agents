@@ -95,7 +95,9 @@ def _bracketed(name) -> set[str]:
 
 
 def _core(name) -> str:
-    return _norm(re.sub(r"\([^)]*\)", " ", str(name or "")))
+    # A leading "The" does not make another organization (29 Nov 2026: "The Mosaic
+    # Company" and "Mosaic Company (Florida Phosphate Operations)" stayed two cards).
+    return re.sub(r"^the\s+", "", _norm(re.sub(r"\([^)]*\)", " ", str(name or ""))))
 
 
 def _homepage(entity: dict) -> str:

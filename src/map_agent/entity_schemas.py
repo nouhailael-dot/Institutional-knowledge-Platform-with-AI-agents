@@ -276,7 +276,13 @@ _ACTOR_ITEM['properties']['category_details'] = {'type':'array', 'maxItems':8,
         'key':{'type':'string', 'enum':[*FACT_KEYS, OTHER_FACT]},
         'label':{'type':'string'}, 'value':{'type':'string'}},
     'required':['key','label','value'],'additionalProperties':False}}
-_ACTOR_ITEM['properties']['actor_relationships'] = {'type':'array','maxItems':8,'items':{
+# Each relationship reads "this organization <relationship> organization_name" (29 Nov
+# 2026: Mosaic said "funded by University of Florida" though Mosaic funds UF).
+_ACTOR_ITEM['properties']['actor_relationships'] = {'type':'array','maxItems':8,
+    'description':'Each reads: this organization <relationship> organization_name. "funded by X" '
+                  'means X gives money to this organization; money this organization gives to X '
+                  'is not a relationship of this record. "unit of X" and "operated by X" mean X is '
+                  'its parent or operator.','items':{
     'type':'object','properties':{'organization_name':{'type':'string'},
     'relationship':{'type':'string','enum':['unit of','operated by','member of','portfolio of','spinout of','funded by','collaborates with']},
     'source_url':{'type':'string'}},'required':['organization_name','relationship','source_url'],'additionalProperties':False}}

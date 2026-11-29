@@ -103,7 +103,8 @@ class DuplicateTests(unittest.TestCase):
                                        {"name": "Florida WateReuse Conference", "website": site}))
 
     def test_12_near_copies_are_still_flagged(self):
-        self.assertEqual(_actor_match(actor("Mosaic Company"), actor("The Mosaic Company")), "flag")
+        # "The Mosaic Company" now merges with "Mosaic Company" (a leading "The", 29 Nov 2026).
+        self.assertEqual(_actor_match(actor("Mosaic Company"), actor("The Mosaic Company")), "merge")
         self.assertEqual(_event_match({"name": "AWWA Water Quality Technology Conference (WQTC) 2027"},
                                       {"name": "Water Quality Technology Conference 2027 (WQTC)"}), "flag")
 
@@ -133,6 +134,24 @@ class ListingSiteTests(unittest.TestCase):
                                      {"url": "https://www.caldesal.org/events"}]}
         self.assertFalse(_only_listed(with_own_site))
         self.assertFalse(_only_listed({"sources": [{"url": "https://watereuse.org/news-events/conferences/"}]}))
+
+
+class MoreCardFixTests(unittest.TestCase):
+    """Found on the Florida re-run of 29 Nov 2026."""
+
+    def test_funded_by_says_which_way_the_money_goes(self):
+        from src.map_agent.entity_schemas import submit_entities_tool
+        props = submit_entities_tool("actor")["input_schema"]["properties"]["entities"]["items"]["properties"]
+        self.assertIn('"funded by X" means X gives money to this organization',
+                      props["actor_relationships"]["description"])
+
+    def test_a_leading_the_does_not_make_another_organization(self):
+        self.assertEqual(_actor_match(actor("The Mosaic Company"),
+                                      actor("Mosaic Company (Florida Phosphate Operations)")), "merge")
+        self.assertIsNone(_actor_match(actor("Theory Lab"), actor("Ory Lab")))
+
+    def test_the_first_reply_does_not_ask_which_kind_first(self):
+        self.assertIn("never ask which to start with", planner.FIRST_MESSAGE_RULE)
 
 
 class WebsiteFollowUpTests(unittest.TestCase):

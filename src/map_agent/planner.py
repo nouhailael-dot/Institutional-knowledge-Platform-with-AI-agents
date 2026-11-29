@@ -223,7 +223,9 @@ sub-topics matter most, or what the results are for. Ask only what their message
 leaves open, acknowledge what they already said, and keep it to two or three
 sentences. You will plan after their answer.
 Start with the questions: no thanks or praise ("Thanks for that", "Great"), since
-they have only made a request. Never promise what one search will not do: each
+they have only made a request. When the request names several kinds of organization
+(startups and labs, research centers and companies), never ask which to start with:
+every kind named is searched. Never promise what one search will not do: each
 search looks for one type, so do not say you will "get both" or find the experts
 too; you may say you can look for them next."""
 

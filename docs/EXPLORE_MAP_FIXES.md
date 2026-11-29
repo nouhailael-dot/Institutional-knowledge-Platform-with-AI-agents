@@ -112,7 +112,8 @@ The agent is `src/map_agent/`; the page is `frontend/index.html`.
       button and no progress line for the whole run. The page shows it running again
       once the plan starts.
 - [ ] GroGuru: groguru.com exists but the website search did not return it.
-- [ ] The first reply still adds a little praise ("That's a strong foundation").
+- [ ] The first reply still adds a little praise ("That's a strong foundation"): left as it
+      is (decided 29 Nov).
 
 ## Found on the events and Florida re-runs (29 Nov 2026)
 
@@ -120,11 +121,12 @@ The agent is `src/map_agent/`; the page is `frontend/index.html`.
       directory exclusions), so FIPR, Florida Poly and Nutrien got no website. It now searches
       the query word for word; the focus words are used for startups only; an address spelled
       from the name's words is accepted (floridapoly.edu for Florida Polytechnic University).
-- [ ] Mosaic "funded by University of Florida": backwards (Mosaic funds UF).
-- [ ] Two Mosaic cards ("The Mosaic Company", "Mosaic Company (Florida Phosphate Operations)"),
-      neither merged nor flagged.
-- [ ] The planner asked "start with the research centers or the companies?" although the
-      request named both.
+- [x] Mosaic "funded by University of Florida": backwards (Mosaic funds UF). The instructions
+      now say "funded by X" means X gives money to this organization.
+- [x] Two Mosaic cards ("The Mosaic Company", "Mosaic Company (Florida Phosphate Operations)"),
+      neither merged nor flagged. A leading "The" no longer makes two names differ: they merge.
+- [x] The planner asked "start with the research centers or the companies?" although the
+      request named both. It no longer asks when several kinds are named.
 - [x] Tested on 29 Nov: conferenceindex.org events left out (4 on the desalination map; the
       4 picks are real events). The website search now runs word for word.
 - [ ] FIPR got mosaicfloridaphosphate.com (Mosaic's site): the name word "phosphate" sits
