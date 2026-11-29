@@ -24,6 +24,33 @@ export function orgWords(text) {
     .replace(/\b([Oo])rganis(ation|ations|e|es|ed|ing|er|ers)\b/g, "$1rganiz$2");
 }
 
+/**
+ * Why a run stopped short, in plain words (29 Nov 2026). The agents write
+ * "open-web person fetch/rubric failures: 1 page(s)" or "max_usd_per_run cap
+ * hit: ..."; the page says what it means. A reason it does not know reads as
+ * written, with "actor" said as "organization".
+ */
+export function runReasonWords(text) {
+  const plural = (n, one, many) => `${n} ${Number(n) === 1 ? one : many}`;
+  const money = (v) => "$" + Number(v).toFixed(2);
+  const parts = String(text ?? "").split(/\s*;\s*/).filter(Boolean).map((part) => {
+    let m;
+    if ((m = part.match(/fetch\/rubric failures?:\s*(\d+)\s*page\(s\)/i)))
+      return `${plural(m[1], "page", "pages")} could not be read`;
+    if ((m = part.match(/request cap:\s*(\d+)\s*further candidate\(s\) held back beyond\s*(\d+)/i)))
+      return `${plural(m[1], "more result was", "more results were")} held back (the request keeps at most ${m[2]})`;
+    if ((m = part.match(/max_usd_per_run cap hit:.*?\$([\d.]+).*?\$([\d.]+)/i)))
+      return `it reached its spending limit (${money(m[1])} of ${money(m[2])})`;
+    if ((m = part.match(/max_pages_fetched cap hit:\s*(\d+)\s*eligible,\s*(\d+)\s*selected/i)))
+      return `it read ${m[2]} of the ${m[1]} pages it found (its page limit)`;
+    if ((m = part.match(/^(\d+)\s*(?:actor|organization)\(s\) could not be updated/i)))
+      return `${plural(m[1], "organization", "organizations")} could not be updated`;
+    return orgWords(part);
+  });
+  const said = parts.join("; ");
+  return said ? said.charAt(0).toUpperCase() + said.slice(1) : "";
+}
+
 export function formatUsd(value) {
   const number = Number(value);
   return value === null || value === undefined || Number.isNaN(number) ? "" : `$${number.toFixed(2)}`;
@@ -175,11 +202,12 @@ export function scoreLine(row) {
 }
 
 const CATEGORY_LABELS = {
-  university_academic: "University", research_center: "Research centre", company: "Company",
-  government: "Government", innovation_platform: "Innovation platform", investor: "Investor",
-  association_network: "Association / network", nonprofit: "Non-profit",
-  hospital_clinical: "Hospital / clinical", national_laboratory: "National laboratory",
-  applied_facility: "Applied facility",
+  university_academic: "University", research_center: "Research Center", company: "Company",
+  government: "Government", innovation_platform: "Innovation Platform", investor: "Investor",
+  association_network: "Association / Network", nonprofit: "Nonprofit",
+  foundation_nonprofit: "Foundation / Nonprofit", startup: "Startup",
+  hospital_clinical: "Hospital / Clinical", national_laboratory: "National Laboratory",
+  applied_facility: "Applied Facility",
 };
 
 // The facts a reviewer needs at a glance, only those the page actually stated.
@@ -188,10 +216,10 @@ export function entityResultFacts(row) {
   return [
     // An event runs from its start to its closing day.
     [row.end_date ? "Dates" : "Date", row.start_date ? eventSpan(row.start_date, row.end_date) : null],
-    ["Type", row.event_type],
-    ["Role", row.role],
+    ["Event Type", row.event_type],
+    ["Title", row.role],
     ["Organization", row.affiliation],
-    ["Place", [row.city, row.state].filter(Boolean).join(", ") || null],
+    ["Location", [row.city, row.state].filter(Boolean).join(", ") || null],
     ["Completeness", row.completeness
       ? row.completeness.charAt(0).toUpperCase() + row.completeness.slice(1) : null],
   ].filter(([, value]) => value);
@@ -1852,13 +1880,13 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
         <span class=${"discovery-status " + status}>${STATUS_LABELS[status] || status}</span>
       </div>
       <dl class="discovery-facts">
-        <div><dt>Next run</dt><dd>${current ? "Running now" : live ? nextRunLabel(request) : "None"}</dd></div>
+        <div><dt>Next Run</dt><dd>${current ? "Running now" : live ? nextRunLabel(request) : "None"}</dd></div>
         <div><dt>Runs so far</dt><dd>${runs.length}</dd></div>
         <div><dt>New or updated</dt><dd>${sum("found_count")}</dd></div>
         <div><dt>Sent to Review Results</dt><dd>${sum("review_item_count")}</dd></div>
       </dl>
       <${EndDate} request=${request} today=${today} onSaved=${onChanged}/>
-      ${runs[0] && runs[0].status === "failed" && html`<p class="discovery-message error">Last run failed: ${orgWords(runs[0].status_reason) || "no reason recorded"}</p>`}
+      ${runs[0] && runs[0].status === "failed" && html`<p class="discovery-message error">Last run failed: ${runReasonWords(runs[0].status_reason) || "no reason recorded"}</p>`}
       ${current && html`<p class="discovery-message running" role="status"><strong>Running</strong> ·
         ${runningLine(current)}. Reading each organization's sources; results appear in Review Results when it finishes.</p>`}
       <div class="discovery-actions">
@@ -1878,7 +1906,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
           <p><strong>${formatDay(run.started_at)}</strong> · ${RUN_STATUS[run.status] || run.status}
             · ${run.found_count ?? 0} new or updated · ${run.review_item_count ?? 0} to Review Results
             · ${formatUsd(run.spent_usd)}</p>
-          ${run.status_reason && html`<p class="muted">${orgWords(run.status_reason)}</p>`}
+          ${run.status_reason && html`<p class="muted">${runReasonWords(run.status_reason)}</p>`}
           ${(run.actor_results || []).length > 0 && html`<ul class="skipped">${run.actor_results.map((a) =>
             html`<li key=${a.actor_id} class=${a.ok ? "" : "warn"}>${actorResultLine(a)}</li>`)}</ul>`}
         </div>`)}
@@ -1994,7 +2022,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
         <span class=${"discovery-status " + status}>${STATUS_LABELS[status] || status}</span>
       </div>
       <dl class="discovery-facts">
-        <div><dt>Next run</dt><dd>${current ? "Running now" : live ? nextRunLabel(request) : "None"}</dd></div>
+        <div><dt>Next Run</dt><dd>${current ? "Running now" : live ? nextRunLabel(request) : "None"}</dd></div>
         <div><dt>Runs so far</dt><dd>${runs.length}</dd></div>
         ${entity === "actor" ? html`
         <div><dt>Added to the Directory</dt><dd>${results.filter((r) => resultOutcome(r) === "auto_high").length}</dd></div>
@@ -2003,7 +2031,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
         <div><dt>Excluded</dt><dd>${excluded.length}</dd></div>`}
       </dl>
       <${EndDate} request=${request} today=${today} onSaved=${onChanged}/>
-      ${last && last.status === "failed" && html`<p class="discovery-message error">Last run failed: ${orgWords(last.status_reason) || "no reason recorded"}</p>`}
+      ${last && last.status === "failed" && html`<p class="discovery-message error">Last run failed: ${runReasonWords(last.status_reason) || "no reason recorded"}</p>`}
       ${current && html`<p class="discovery-message running" role="status"><strong>Running</strong> ·
         ${runningLine(current)}. Searching, reading pages and scoring; results appear in Review Results when it finishes.</p>`}
       ${status === "stalled" && html`<p class="discovery-message error">${stoppedMessage(request)}</p>`}
@@ -2025,7 +2053,6 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
               ${r.description && html`<p>${r.description}</p>`}
               <span class=${"discovery-band " + r.score_band}>${entity === "actor"
                 ? RESULT_LABELS[resultOutcome(r)] : "Sent to Review Results"}</span>
-              ${r.fit_score != null && html`<span class="discovery-scores">${scoreLine(r)}</span>`}
               <dl class="discovery-detail">
                 ${(entity === "actor" ? resultFacts(r) : entityResultFacts(r)).map(([label, value]) => html`<div key=${label}><dt>${label}</dt><dd>${value}</dd></div>`)}
               </dl>
@@ -2044,7 +2071,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
           <thead><tr><th>Date</th><th>Result</th><th>Time</th><th>Pages found</th><th>Added</th><th>To Review</th><th>Spent</th><th>Per Relevant Organization</th><th></th></tr></thead>
           <tbody>${runs.map((run) => html`<tr key=${run.collection_run_id}>
             <td>${formatDay(run.started_at)}</td>
-            <td title=${run.status === "attention" && run.status_reason ? orgWords(run.status_reason) : null}>${run.status === "running" && run.stalled ? stoppedLabel(run)
+            <td title=${run.status === "attention" && run.status_reason ? runReasonWords(run.status_reason) : null}>${run.status === "running" && run.stalled ? stoppedLabel(run)
               : {succeeded: "Completed", attention: "Completed with limits", failed: "Failed", running: "Running"}[run.status] || run.status}</td>
             <td>${durationLabel(run.elapsed_seconds)}</td>
             <td>${run.found_count ?? ""}</td><td>${run.staged_count ?? ""}</td><td>${run.review_item_count ?? ""}</td>
@@ -2088,7 +2115,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
                 onKeyDown=${(e) => { if (e.key === "Enter") onOpen(r.key); }}>
               <td class="requests-name">${r.title}</td><td>${REQUEST_TYPES[r.type]}</td><td>${r.recordType}</td>
               <td><span class=${"requests-pill " + r.status}>${STATUS_LABELS[r.status] || r.status}</span></td>
-              <td>${runningRun(r.request) ? "Running now" : ["active", "paused"].includes(r.request.status) ? nextRunLabel(r.request) : "None"}</td>
+              <td>${runningRun(r.request) ? "Running now" : r.request.status === "active" && !["paused", "expired", "cancelled"].includes(r.request.skip_reason) ? nextRunLabel(r.request) : "None"}</td>
               <td class="requests-go" aria-hidden="true">›</td></tr>`)}</tbody>
           </table>`}
         <p class="requests-note"><span aria-hidden="true">ⓘ</span> Open a request to view its criteria, schedule, and run history.</p>
@@ -2137,7 +2164,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
         </dl>
         ${editing && html`<${EndDate} request=${request} today=${today} onSaved=${onChanged}/>`}
       </section>
-      ${last && last.status === "failed" && html`<p class="discovery-message error">Last run failed: ${last.status_reason || "no reason recorded"}</p>`}
+      ${last && last.status === "failed" && html`<p class="discovery-message error">Last run failed: ${runReasonWords(last.status_reason) || "no reason recorded"}</p>`}
       ${current && html`<p class="discovery-message running" role="status"><strong>Running</strong> ·
         ${runningLine(current)}. Results appear in Review Results when it finishes.</p>`}
       ${row.status === "stalled" && html`<p class="discovery-message error">${stoppedMessage(request)}</p>`}
@@ -2155,7 +2182,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
           ${runs.map((run) => html`<li key=${run.collection_run_id}>
             <span>${formatDay(run.started_at)}</span>
             <span class=${"requests-pill " + (run.status === "running" && run.stalled ? "stalled" : run.status)}
-              title=${run.status === "attention" && run.status_reason ? orgWords(run.status_reason) : null}>${
+              title=${run.status === "attention" && run.status_reason ? runReasonWords(run.status_reason) : null}>${
               run.status === "running" && run.stalled ? stoppedLabel(run) : RUN_STATUS[run.status] || run.status}</span>
             <span class=${run.status === "running" ? "muted" : ""}>${runFindingsLabel(run)}</span>
             <span class="requests-took" title="How long the run took">${run.elapsed_seconds != null
@@ -2166,7 +2193,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
         ${(() => {
           // "Completed with limits" said what, not why (29 Nov 2026): the latest such run's reason.
           const limited = runs.find((run) => run.status === "attention" && run.status_reason);
-          return limited && html`<p class="muted">Limits on the ${formatDay(limited.started_at)} run: ${orgWords(limited.status_reason)}</p>`;
+          return limited && html`<p class="muted">Limits on the ${formatDay(limited.started_at)} run: ${runReasonWords(limited.status_reason)}</p>`;
         })()}
         <p class="requests-note"><span aria-hidden="true">ⓘ</span> ${find
           ? "Show Results opens the selected run in Review Results." : "What an update changed is listed under Update Existing Records."}</p>`}
@@ -2179,7 +2206,6 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
             ${r.description && html`<p>${r.description}</p>`}
             <span class=${"discovery-band " + r.score_band}>${entity === "actor"
               ? RESULT_LABELS[resultOutcome(r)] : "Sent to Review Results"}</span>
-            ${r.fit_score != null && html`<span class="discovery-scores">${scoreLine(r)}</span>`}
             <dl class="discovery-detail">
               ${(entity === "actor" ? resultFacts(r) : entityResultFacts(r)).map(([label, value]) => html`<div key=${label}><dt>${label}</dt><dd>${value}</dd></div>`)}
             </dl>

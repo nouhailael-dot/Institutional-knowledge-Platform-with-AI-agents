@@ -831,8 +831,15 @@ class AccountsStore:
         return {eid: (o["owner_user_id"], o["owner"]) for eid, o in self.owners(entity_type).items()}
 
     def people(self) -> dict[str, str]:
+        """Each account's name; one that cannot sign in says so (29 Nov 2026: Usage and Costs
+        listed two "Ismail Sabbar", one of them deactivated)."""
         with self.connect() as conn, conn.cursor() as cur:
-            cur.execute("SELECT user_id::text, full_name FROM compass.user_profile")
+            cur.execute("""
+                SELECT user_id::text, full_name || CASE status
+                         WHEN 'deactivated' THEN ' (deactivated)'
+                         WHEN 'invited' THEN ' (invited, not signed up)' ELSE '' END
+                  FROM compass.user_profile
+            """)
             return dict(cur.fetchall())
 
     # -- deleted records (Phase 6, migration 710) ------------------------------------

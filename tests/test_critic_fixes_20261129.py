@@ -47,3 +47,27 @@ def test_the_sign_in_logo_loads_before_signing_in():
     # Every other page file still needs an account.
     assert permission_for("GET", "/review.js") == SIGNED_IN
     assert permission_for("GET", "/other.png") == SIGNED_IN
+
+
+def test_one_page_written_two_ways_is_one_record_in_a_run():
+    from src.review.postgres_source import PostgresReviewSource, _page_key
+
+    assert _page_key("https://luskin.ucla.edu/profile/robert-fairlie/") == \
+        _page_key("http://www.LUSKIN.ucla.edu/profile/robert-fairlie")
+    assert _page_key("") == "" and _page_key(None) == ""
+    first = {"source_key": "s:1", "payload": {"name": "Robert Fairlie"}, "agent_metadata": {"source_table": "search_candidate"},
+             "evidence": [], "duplicate_state": "not_checked",
+             "match_key": ("person", "run", _page_key("https://luskin.ucla.edu/profile/robert-fairlie/"))}
+    candidates = {"s:1": first}
+    queued = {"source_key": "q:1", "payload": {"title": "Professor"}, "agent_metadata": {"source_table": "person_review_queue"},
+              "evidence": [], "duplicate_state": "not_checked",
+              "match_key": ("person", "run", _page_key("https://luskin.ucla.edu/profile/robert-fairlie"))}
+    assert PostgresReviewSource._merge_queue_candidate(candidates, queued) == ["q:1"]
+    assert list(candidates) == ["s:1"] and candidates["s:1"]["payload"]["title"] == "Professor"
+    # Two records without a page are never "the same".
+    a = {**queued, "source_key": "q:2", "match_key": ("person", "run", "")}
+    b = {**queued, "source_key": "q:3", "match_key": ("person", "run", "")}
+    none = {}
+    assert PostgresReviewSource._merge_queue_candidate(none, a) == []
+    assert PostgresReviewSource._merge_queue_candidate(none, b) == []
+    assert set(none) == {"q:2", "q:3"}

@@ -883,12 +883,12 @@ import React,{useState,useEffect,useRef} from "react";
 import {createRoot} from "react-dom/client";
 import htm from "htm";
 import {marked} from "marked";
-import {createReviewPage} from "./review.js?v=20261129d";
-import {createDiscoveryPage} from "./discovery.js?v=20261129c";
+import {createReviewPage} from "./review.js?v=20261129e";
+import {createDiscoveryPage} from "./discovery.js?v=20261129d";
 import {createDateInput, usDate} from "./dates.js?v=20261110b";
-import {createDataFeedPage} from "./datafeed.js?v=20261129d";
-import {createAccountPages} from "./accounts.js?v=20261129c";
-import {createDashboardPage, DASHBOARD_UNSEEN, NAVIGATE} from "./dashboard.js?v=20261129c";
+import {createDataFeedPage} from "./datafeed.js?v=20261129e";
+import {createAccountPages} from "./accounts.js?v=20261129d";
+import {createDashboardPage, DASHBOARD_UNSEEN, NAVIGATE} from "./dashboard.js?v=20261129d";
 import {askConfirm, showMessage} from "./dialog.js?v=20261123a";
 const html = htm.bind(React.createElement);
 const md = (t)=>({dangerouslySetInnerHTML:{__html:marked.parse(t||"")}});
@@ -2135,13 +2135,17 @@ const titleWords=v=>{
   const words=v.trim().split(/\s+/);
   if(words.length>6) return capFirst(v);
   // SMALL_WORDS: the Directory's list (and, of, the...), lower case unless first.
-  return words.map((w,i)=>w.split("/").map(part=>i&&SMALL_WORDS.has(part.toLowerCase())?part.toLowerCase()
-    :/[A-Z]/.test(part.slice(1))?part:part.charAt(0).toUpperCase()+part.slice(1)).join("/")).join(" ");
+  const word=(part,i)=>i&&SMALL_WORDS.has(part.toLowerCase())?part.toLowerCase()
+    :/[A-Z]/.test(part.slice(1))?part:part.charAt(0).toUpperCase()+part.slice(1);
+  return words.map((w,i)=>w.split("/").map(part=>part.split("-").map((x,j)=>word(x,i||j)).join("-")).join("/")).join(" ");
 };
 // Notes the research left in a value ("(per source context, September 2026 article)",
 // "... truncated in the supplied text"): not data, so not shown (29 Nov 2026).
 const withoutAgentNotes=v=>typeof v!=="string"?v:v
   .replace(/\s*\((?:per |according to |based on |source[ds]? |as stated )[^)]*\)/gi,"")
+  .replace(/,?\s+(?:though|but|however,?) the (?:supplied|provided) (?:source|text|page|content)[^.]*/gi,"")
+  .replace(/,?\s+per (?:the |its |an? )?(?:source article|article|source|organi[sz]er(?:'s)?(?: official)?(?: web)?(?: site| website)?|event(?:'s)? (?:official )?(?:site|website|page|eventbrite listing)|official (?:event )?(?:site|website)|eventbrite listing)(?: title| listing| page)?(?=[\s,.;:)]|$)/gi,"")
+  .replace(/,\s*(['"’”])\s*\./g,"$1.").replace(/,\s*\./g,".")
   .split(/(?<=[.!?])\s+/).filter(x=>!/\b(supplied|provided) (text|content|page|excerpt)s?\b/i.test(x)).join(" ").trim();
 // An edition's dates as src/map_agent/event_dates.py dates_text writes them:
 // "11/16/2026", "11/16/2026 – 11/19/2026", "02/2026", "2026 (Exact Date Not Found)".
@@ -2323,8 +2327,12 @@ function orgFacts(actor){
    "Why COMPASS Identified This ..." folded at the bottom with its sources. */
 const hostOf=u=>{try{return new URL(u).hostname.replace(/^www\./,"");}catch{return u;}};
 const extLink=(u,label,bad)=>html`<a class=${bad?"bad":""} href=${u} target="_blank" rel="noopener noreferrer">${label||hostOf(u)} ↗</a>`;
+// A card value as text: "not found" reads Not Found, and the research's own notes
+// ("(per organiser)", "per the source article") are not shown (29 Nov 2026).
+const cardValue=v=>typeof v!=="string"?v:(/^\s*not[ _]found\s*$/i.test(v)?"Not Found":withoutAgentNotes(v));
 function Facts({items}){
-  const shown=items.filter(([,v])=>v!=null&&v!==""&&!(Array.isArray(v)&&!v.length));
+  const shown=items.map(([k,v,wide])=>[k,cardValue(v),wide])
+    .filter(([,v])=>v!=null&&v!==""&&!(Array.isArray(v)&&!v.length));
   if(!shown.length) return null;
   return html`<div class="mfg">${shown.map(([k,v,wide])=>html`<div class=${"f"+(wide?" wide":"")} key=${k}>
     <div class="k">${k}</div><div class="v">${v}</div></div>`)}</div>`;
@@ -2338,9 +2346,12 @@ function badgeText(e){
     const w=name.split(/\s+/).filter(Boolean);
     return ((w[0]||"")[0]||"")+(w.length>1?(w[w.length-1][0]||""):"");
   }
+  const PLACE=/^(US|USA|UK|EU|DC|NYC)$/;
+  const lead=name.split(/[\s\u2013\u2014-]+/)[0].replace(/[^A-Za-z0-9&]/g,"");
+  if(lead.length>=2&&lead.length<=6&&/[A-Z]/.test(lead)&&lead===lead.toUpperCase()&&!/^\d+$/.test(lead)&&!PLACE.test(lead)) return lead;
   const br=name.match(/\(([^)]+)\)/);
   if(br){const a=br[1].split(/\s+/)[0].replace(/[^A-Za-z0-9&]/g,"");
-    if(a.length>=2&&a.length<=6&&a===a.toUpperCase()) return a;}
+    if(a.length>=2&&a.length<=6&&/[A-Z]/.test(a)&&a===a.toUpperCase()&&!PLACE.test(a)) return a;}
   return name.replace(/\([^)]*\)/g,"").split(/[\s-]+/).filter(w=>/^[A-Za-z]/.test(w)&&!BADGE_SKIP.test(w))
     .map(w=>w[0]).join("").slice(0,4).toUpperCase();
 }
@@ -2354,7 +2365,7 @@ function CardTags({e}){
 }
 // The grey strip of short facts under the header; long facts go below the description.
 function CardStrip({items}){
-  const shown=items.filter(([,v])=>v!=null&&v!=="");
+  const shown=items.map(([k,v])=>[k,cardValue(v)]).filter(([,v])=>v!=null&&v!=="");
   if(!shown.length) return null;
   return html`<div class="mstrip">${shown.map(([k,v])=>html`<div class="sf" key=${k}>
     <div class="sk">${k}</div><div class="sv">${v}</div></div>`)}</div>`;
@@ -2596,7 +2607,7 @@ function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onRevi
 
   // Verify is verify (GHUS, 23 Nov 2026): one click saves the card to Compass, with
   // nothing asked. The server fills the sector and records who verified. A card marked
-  // ready the old way is not saved yet, so it offers "Save to Compass", also one click.
+  // ready the old way is saved by the same Verify (29 Nov 2026: no separate state).
   async function verify(){
     if(reviewDisabled||reviewing) return;
     setConfirmReject(false);
@@ -2629,7 +2640,6 @@ function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onRevi
         <div class="mn">${ename(e)}</div>
         <div class="mstatus">
           ${savedDone?html`<span class=${"chip "+(saved.outcome==="directory"?"green":"amber dot")}>${saved.outcome==="directory"?"✓ In the Directory":"In Review Results"}</span>`
-            :ready?html`<span class="chip amber dot">Verified, not saved yet</span>`
             :parked?html`<span class="chip orange dot">Parked</span>`:html`<span class="chip amber dot">Pending Review</span>`}
           ${e._rank&&html`<span class="rank" title="Rank on this map">${e._rank}</span>`}
           ${badge}
@@ -2646,7 +2656,7 @@ function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onRevi
             onClick=${()=>review(parked?"unpark":"park")}>${parked?"Unpark":"Park"}</button>
         <button class="example mprimary" type="button" disabled=${reviewing||reviewDisabled||confirmReject}
           title="You checked it and its sources: save it to the Ecosystem Directory"
-          onClick=${verify}>${reviewing?html`<span class="spin"></span>`:ready?"Save to Compass":"Verify"}</button>
+          onClick=${verify}>${reviewing?html`<span class="spin"></span>`:"Verify"}</button>
       </div>`}
     </div>
     ${saved&&saved.outcome!=="directory"&&html`<div class=${saved.outcome==="not_saved"?"whynot":"hint"} style=${{margin:"0 0 8px"}}>
@@ -3405,7 +3415,7 @@ function Browse({visit}){
   const V={actors:Actors,hubs:Hubs,events:Events,people:People}[k];
   return html`<div>
     <h1 class="hero-h">Ecosystem Directory</h1>
-    <p class="start-lead">Find verified organizations, hubs, people, and events. View and edit
+    <p class="start-lead">Find organizations, hubs, people, and events. View and edit
       profiles, and add GHUS Notes.</p>
     <div class="subnav">
       ${[["actors","Organizations"],["hubs","Hubs"],["people","People"],["events","Events"]].map(([x,label])=>html`<button key=${x} class=${k===x?"active":""}

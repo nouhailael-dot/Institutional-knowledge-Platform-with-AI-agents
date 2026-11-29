@@ -414,10 +414,17 @@ export function sharedRecordNotes(records = []) {
 }
 
 /** The header's words after the run type, without repeating the kind it names. */
+// The kind a run type already names in the plural (29 Nov 2026: "People · Person").
+const KIND_IN_PLURAL = {Organization: "organizations", Event: "events", Person: "people"};
+
 export function runHeader(runType, records = []) {
   const named = runTypeName(runType);
+  const says = named.toLowerCase();
   const extra = sharedRecordNotes(records).common
-    .filter(word => !named.toLowerCase().includes(word.toLowerCase()));
+    .filter(word => !says.includes(word.toLowerCase())
+      && !(KIND_IN_PLURAL[word] && says.includes(KIND_IN_PLURAL[word]))
+      // A Find New Records run is what the agents found: "AI-Mapped" says it again.
+      && !(String(runType).startsWith("discovery_") && word === "AI-Mapped"));
   return [named, ...extra].join(" · ");
 }
 

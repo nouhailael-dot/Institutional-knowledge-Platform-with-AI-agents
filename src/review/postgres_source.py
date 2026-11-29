@@ -414,11 +414,14 @@ class PostgresReviewSource:
                     "apply the original platform's emitted rubric migrations."
                 )
 
+            # A queue copy of a record already listed from the same run, at the same
+            # page, is shown once (29 Nov 2026); its own key no longer reaches Review.
+            merged_away: list[str] = []
             event_columns = columns.get("event_review_queue", set())
             if event_columns and "staged_record" in columns:
                 for row in self._event_queue_rows(db, event_columns, columns):
                     candidate = self._from_event_queue(row)
-                    self._merge_queue_candidate(candidates, candidate)
+                    merged_away += self._merge_queue_candidate(candidates, candidate)
             elif "event_review_queue" not in columns:
                 warnings.append("PostgreSQL event_review_queue is unavailable.")
 
@@ -426,7 +429,7 @@ class PostgresReviewSource:
             if person_columns and "staged_record" in columns:
                 for row in self._person_queue_rows(db, person_columns, columns):
                     candidate = self._from_person_queue(row)
-                    self._merge_queue_candidate(candidates, candidate)
+                    merged_away += self._merge_queue_candidate(candidates, candidate)
             elif "person_review_queue" not in columns:
                 warnings.append("PostgreSQL person_review_queue is unavailable.")
 
@@ -444,7 +447,7 @@ class PostgresReviewSource:
 
             self._attach_discovery_runs(db, columns, candidates)
 
-            self.retired_keys = {}
+            self.retired_keys = {key: "same_record_in_run" for key in merged_away}
             if {"collection_run", "collection_request", "actor_fact",
                     "actor_update_subscription_run"} <= set(columns):
                 cards = self._actor_update_cards(db)
@@ -464,7 +467,7 @@ class PostgresReviewSource:
                     candidates.pop(key, None)
                 for profile in profiles:
                     candidates[profile["source_key"]] = profile
-                self.retired_keys = retired
+                self.retired_keys.update(retired)
 
             # The automatic follow-up checks ("Map checks": verification, location,
             # hub, links... raised by the pipeline, not by a request or an update)
@@ -2058,7 +2061,7 @@ class PostgresReviewSource:
             "agent_metadata": metadata,
             "duplicate_state": "possible_duplicate" if row.get("duplicate_of") else "not_checked",
             "created_at": _timestamp(row.get("created_at")),
-            "match_key": (entity_type, run_id, str(row.get("url") or "").strip()),
+            "match_key": (entity_type, run_id, _page_key(row.get("url"))),
         }
         return self._datafeed(row, payload, record)
 
@@ -2110,7 +2113,7 @@ class PostgresReviewSource:
                 "possible_duplicate" if row.get("candidate_event_id") else "not_checked"
             ),
             "created_at": _timestamp(row.get("created_at")),
-            "match_key": ("event", run_id, str(row.get("source_url") or "").strip()),
+            "match_key": ("event", run_id, _page_key(row.get("source_url"))),
         }
         return self._datafeed(row, payload, record)
 
@@ -2156,7 +2159,7 @@ class PostgresReviewSource:
                 "possible_duplicate" if row.get("candidate_person_id") else "not_checked"
             ),
             "created_at": _timestamp(row.get("created_at")),
-            "match_key": ("person", run_id, str(source_url or "").strip()),
+            "match_key": ("person", run_id, _page_key(source_url)),
         }
         return self._datafeed(row, payload, record)
 
@@ -2237,17 +2240,19 @@ class PostgresReviewSource:
     @staticmethod
     def _merge_queue_candidate(
         candidates: dict[str, dict[str, Any]], incoming: dict[str, Any]
-    ) -> None:
+    ) -> list[str]:
+        """Add a queue record, or fold it into the copy already listed; returns the
+        key it was folded away under (its own key, when another copy shows it)."""
         existing = candidates.get(incoming["source_key"])
-        if existing is None:
+        match = incoming.get("match_key")
+        if existing is None and match and match[-1]:     # no page: never "the same" as another
             existing = next(
-                (row for row in candidates.values()
-                 if row.get("match_key") == incoming.get("match_key")),
+                (row for row in candidates.values() if row.get("match_key") == match),
                 None,
             )
         if existing is None:
             candidates[incoming["source_key"]] = incoming
-            return
+            return []
         existing["payload"].update({
             key: value for key, value in incoming["payload"].items()
             if value not in (None, "", [], {})
@@ -2257,6 +2262,22 @@ class PostgresReviewSource:
             existing["evidence"] = incoming["evidence"]
         if incoming["duplicate_state"] != "not_checked":
             existing["duplicate_state"] = incoming["duplicate_state"]
+        return [] if existing is incoming or existing.get("source_key") == incoming["source_key"]             else [incoming["source_key"]]
+
+
+def _page_key(url: Any) -> str:
+    """A page address as the same page, however it was written (29 Nov 2026): the
+    same person reached Review twice from one run because one copy's address
+    ended in "/" and the other's did not. Scheme, "www." and a trailing slash
+    do not make another page; an empty address never matches anything."""
+    text = str(url or "").strip()
+    if not text:
+        return ""
+    text = re.sub(r"^https?://", "", text, flags=re.I)
+    host, _, rest = text.partition("/")
+    host = host.lower().removeprefix("www.")
+    rest = rest.split("#", 1)[0].rstrip("/")
+    return f"{host}/{rest}" if rest else host
 
 
 # -------------------------------------------------- discovery page -> Light Pull

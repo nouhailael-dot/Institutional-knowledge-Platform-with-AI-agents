@@ -14,7 +14,7 @@ from __future__ import annotations
 import copy
 
 NOTIFY_KINDS = {
-    "run_finished": "A Discovery, Update or map run finished",
+    "run_finished": "A Find New Records, Update Existing Records or map run finished",
     "run_failed": "A run failed or was interrupted",
     "import_review": "Records from my import wait in Review",
     "decisions": "Someone decided on or changed a record I brought in",

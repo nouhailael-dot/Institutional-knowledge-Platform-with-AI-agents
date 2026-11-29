@@ -154,7 +154,7 @@ test('a result shows only the facts its page stated', async () => {
   }));
   assert.deepEqual(Object.keys(facts), ['Location', 'Type', 'Focus', 'Why it matched']);
   assert.equal(facts.Location, 'New York');
-  assert.equal(facts.Type, 'Innovation platform');
+  assert.equal(facts.Type, 'Innovation Platform');
 });
 
 test('a run shows its cost per relevant actor, not only its total', async () => {
@@ -342,7 +342,7 @@ test('suggestions highlight what was typed, and the group narrows the search', a
     'q=cpo&sector=ENERGY&everyone=true');
   assert.equal(actorSearchParams('  ', {state: 'WI'}), 'state=WI');
   assert.equal(groupCaption(17, 12, {sector: 'WATER', category: 'research_center'},
-    [{code: 'WATER', name: 'Water'}]), '17 organizations · Water · Research centre · showing 12');
+    [{code: 'WATER', name: 'Water'}]), '17 organizations · Water · Research Center · showing 12');
   assert.equal(groupCaption(1, 1, {}), '1 organization');
   const {groupSuggestions} = await import('../frontend/discovery.js');
   const sectors = [{code: 'WATER', name: 'Water'}, {code: 'ENERGY', name: 'Energy Transition'}];
@@ -515,7 +515,7 @@ test('events and people have their own request forms; organizations keep theirs'
   assert.deepEqual(statesForRegion(regions, '').map((s) => s.code), ['TX', 'NY']);
 
   assert.deepEqual(entityResultFacts({start_date: '2027-03-10', event_type: 'Summit', city: 'Austin', state: 'TX',
-    completeness: 'complete'}), [['Date', '03/10/2027'], ['Type', 'Summit'], ['Place', 'Austin, TX'],
+    completeness: 'complete'}), [['Date', '03/10/2027'], ['Event Type', 'Summit'], ['Location', 'Austin, TX'],
     ['Completeness', 'Complete']]);
   // The organization form still sends exactly what it sent before.
   assert.equal('discovery_entity' in draftPayload(form()), false);

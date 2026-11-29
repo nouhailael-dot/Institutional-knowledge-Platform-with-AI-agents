@@ -372,12 +372,12 @@ export function createAccountPages({html, useState, useEffect}) {
   // the platform's settings, with controls that fit each choice.
   function PreferencesCard() {
     const [d, setD] = useState(null);
-    const [sectors, setSectors] = useState([]);
+    const [sectors, setSectors] = useState(null);           // null while it loads
     const [note, setNote] = useState({});
     const [saved, setSaved] = useState(null);
     useEffect(() => {
       call("/api/account/preferences", "GET").then(setD).catch(e => setNote({error: e.message}));
-      call("/api/browse/actors", "GET").then(a => setSectors(a.options?.sectors || [])).catch(() => {});
+      call("/api/browse/actors", "GET").then(a => setSectors(a.options?.sectors || [])).catch(() => setSectors([]));
     }, []);
     useEffect(() => {
       if (!saved) return undefined;
@@ -403,7 +403,7 @@ export function createAccountPages({html, useState, useEffect}) {
     const toggleList = (list, value) => list.includes(value) ? list.filter(v => v !== value) : [...list, value];
     const savedHere = (where) => saved && saved.where === where
       && html`<span class="pref-saved" role="status">Saved ✓</span>`;
-    const choices = sectors.length ? sectors : p.sectors;
+    const choices = sectors && sectors.length ? sectors : p.sectors;
     const filters = p.directory.saved_filters;
     const TAB_WORDS = {actors: "Organizations", hubs: "Hubs", people: "People", events: "Events"};
 
@@ -419,7 +419,7 @@ export function createAccountPages({html, useState, useEffect}) {
             ${choices.map(s => html`<button key=${s} type="button" class="pref-pill" aria-pressed=${p.sectors.includes(s) ? "true" : "false"}
               onClick=${() => save({sectors: toggleList(p.sectors, s)}, "focus")}>
               <span class="pref-pill-mark" aria-hidden="true">${p.sectors.includes(s) ? "✓" : "+"}</span>${s}</button>`)}
-            ${choices.length === 0 && html`<span class="hint">No sectors to choose from yet.</span>`}
+            ${choices.length === 0 && html`<span class="hint">${sectors === null ? "Loading sectors…" : "No sectors to choose from yet."}</span>`}
           </div>
           ${p.sectors.length > 0 && html`<button type="button" class="link-like pref-clear"
             onClick=${() => save({sectors: []}, "focus")}>Clear all</button>`}
@@ -466,7 +466,7 @@ export function createAccountPages({html, useState, useEffect}) {
                 onChange=${(on) => save({notifications: {[k]: on}}, "platform")}/>
             </div>`)}
             <div class="pref-row">
-              <span id="pref-note-email">Also send them by email <span class="pref-badge">Not sent yet</span></span>
+              <span id="pref-note-email">Also send them by email <span class="pref-badge">Not available yet</span></span>
               <${Switch} labelledBy="pref-note-email" checked=${!!p.notifications.email}
                 onChange=${(on) => save({notifications: {email: on}}, "platform")}/>
             </div>
@@ -559,7 +559,7 @@ export function createAccountPages({html, useState, useEffect}) {
       </div>
       <div class="card pad" style=${{marginTop: "14px", overflowX: "auto"}}><strong>By person and month</strong>
         ${months.length === 0 ? html`<p class="hint">Nothing in this period.</p>` : html`<table class="grid" style=${{marginTop: "8px"}}>
-          <thead><tr><th>Person</th>${months.map(m => html`<th key=${m} class="num">${m}</th>`)}<th class="num">Total</th></tr></thead>
+          <thead><tr><th>Person</th>${months.map(m => html`<th key=${m} class="num">${monthName(m)}</th>`)}<th class="num">Total</th></tr></thead>
           <tbody>${Object.entries(s.by_user_month).map(([person, per]) => html`<tr key=${person}><td>${person}</td>
             ${months.map(m => html`<td key=${m} class="num">${per[m] ? usd(per[m]) : "—"}</td>`)}
             <td class="num"><b>${usd(Object.values(per).reduce((a, b) => a + b, 0))}</b></td></tr>`)}</tbody></table>`}</div>
@@ -625,10 +625,13 @@ const TYPE_WORDS = {actor: "Organization", person: "Person", event: "Event", hub
 const ORIGIN_WORDS = {created: "Created", imported: "Imported", discovered: "Verified from discovery",
   mapped: "Saved from a map", requested: "Requested"};
 const DECISION_WORDS = {new: "Verified as a new record", same_existing: "Verified as an existing record",
-  reject: "Rejected", defer: "Parked", approve: "Verified", looks_right: "Confirmed an update"};
+  reject: "Rejected", defer: "Parked", approve: "Verified", looks_right: "Confirmed an update",
+  use_new: "Used the new value", keep_current: "Kept the current value", keep_both: "Kept both locations",
+  confirm: "Confirmed", refuse: "Declined"};
 
 function actionWords(entry) {
   const d = entry.detail || {};
+  if (entry.action === "review.candidates_changes") return "Decided proposed changes";
   if (entry.action.startsWith("review.")) return DECISION_WORDS[d.decision] || "Review decision";
   return ({"browse.edit": "Edited a record", "browse.actors_remove": "Removed from the Directory",
            "browse.actors_restore": "Restored to the Directory", "browse.delete": "Deleted a record",

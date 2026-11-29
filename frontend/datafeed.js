@@ -6,7 +6,7 @@
 // and confirming hands the records to the GHUS backend, which stages them for
 // Review. Nothing is added to the map, or verified, without a GHUS decision.
 
-import {lightPullBoxes, formatFactValue} from "./review.js?v=20261129d";
+import {lightPullBoxes, formatFactValue} from "./review.js?v=20261129e";
 import {createDateInput, usDate, usDateTime} from "./dates.js?v=20261110b";
 
 export const RECORD_TYPES = [
@@ -975,7 +975,7 @@ export function createDataFeedPage({html, useState, useEffect, Fragment = global
       <label class="df-search"><span class="sr-only">Search imports by name</span>
         <input type="search" value=${search} placeholder="Search imports by name…"
           onInput=${e => setSearch(e.target.value)}/></label>
-      <label class="df-category"><span>Record Type:</span>
+      <label class="df-category"><span>Record Type</span>
         <select value=${category} onChange=${e => setCategory(e.target.value)}>
           <option value="all">All</option>
           ${RECORD_TYPES.map(t => html`<option key=${t.id} value=${t.id}>${t.label}</option>`)}

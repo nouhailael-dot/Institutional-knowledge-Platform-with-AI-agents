@@ -14,7 +14,7 @@
 // left out; Notifications are added, and Admins and Editors/Reviewers also see
 // Pending Deletion. My profile chooses which parts show.
 
-import {NAVIGATE, formatUsd, isRunning, requestStatus, visibleRequests} from "./discovery.js?v=20261129c";
+import {NAVIGATE, formatUsd, isRunning, requestStatus, visibleRequests} from "./discovery.js?v=20261129d";
 import {usDate} from "./dates.js?v=20261110b";
 import {PAGE_TAB as DELETIONS_TAB, PERMISSION as DELETE_PERMISSION, daysLeftLabel, isUrgent, kindLabel,
   readDeleted, widgetSummary} from "./deletions.js?v=20261120a";
@@ -153,6 +153,8 @@ export function hasNewUpdate(request, kind, since = 0) {
  * page that would not load, a cap reached) still completed, so it is not here.
  */
 export function needsAttention(request) {
+  // A cancelled request needs nobody (29 Nov 2026: a closed run kept the count at 1).
+  if (request.status === "cancelled") return false;
   const latest = (request.runs || [])[0];
   if (!latest) return false;
   return latest.status === "failed" || (latest.status === "running" && latest.stalled);
