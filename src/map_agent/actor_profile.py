@@ -172,7 +172,9 @@ def website_matches(url, entity):
         if (len(acronym) >= 3 and any(acronym in p for p in parts)) or any(
                 p.startswith(acronym) and len(p) <= len(acronym) + 2 for p in parts):
             return True
-    return any(p.startswith(i) and len(p) <= len(i) + 2 for i in initials if len(i) >= 2 for p in parts)
+    # An address may also shorten the initials: kare.ucanr.edu for KAREC.
+    return any((p.startswith(i) and len(p) <= len(i) + 2) or (len(p) >= 4 and i.startswith(p))
+               for i in initials if len(i) >= 2 for p in parts)
 
 def homepage(url):
     """The site's front page: scheme and host only."""
@@ -251,6 +253,10 @@ def normalize_actor_profile(entity, available):
     entity['region'] = region_for(entity.get('country'), entity.get('state'))
     if entity.get('website') and not website_matches(entity['website'], entity):
         entity.pop('website')
+    elif entity.get('website'):
+        # Its own site's front page, not the page it was read on (29 Nov 2026:
+        # sensoterra.com/soil-moisture-meter-california-farms/).
+        entity['website'] = homepage(entity['website'])
     if entity.get('actor_type') in LEGACY_CATEGORIES:
         entity['actor_type'] = LEGACY_CATEGORIES[entity['actor_type']]
     # A fact keyed for another category is kept, as 'other': never moved to a wrong column.

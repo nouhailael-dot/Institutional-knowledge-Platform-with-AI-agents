@@ -2203,9 +2203,21 @@ function regionOfState(name){
 }
 // The state named in a free-text location ("UN Headquarters, New York, NY"), read
 // from the end; null when none is named (e.g. "Geneva, Switzerland").
+// Conference cities a location may name without their state ("Honolulu, United States",
+// 28 Nov 2026). Only cities with one obvious state; Portland or Kansas City are not here.
+const CITY_STATE={"honolulu":"HI","las vegas":"NV","reno":"NV","orlando":"FL","miami":"FL","tampa":"FL",
+  "houston":"TX","dallas":"TX","austin":"TX","san antonio":"TX","phoenix":"AZ","tucson":"AZ","denver":"CO",
+  "chicago":"IL","boston":"MA","new york city":"NY","atlanta":"GA","seattle":"WA","san diego":"CA",
+  "los angeles":"CA","san francisco":"CA","sacramento":"CA","anaheim":"CA","new orleans":"LA","nashville":"TN",
+  "philadelphia":"PA","pittsburgh":"PA","minneapolis":"MN","detroit":"MI","salt lake city":"UT","baltimore":"MD",
+  "charlotte":"NC","raleigh":"NC","indianapolis":"IN","st. louis":"MO","albuquerque":"NM","boise":"ID","anchorage":"AK"};
 function stateInText(text){
-  const parts=String(text||"").split(/,|—|–/).map(x=>x.trim()).filter(Boolean).reverse();
+  // A venue after the place does not hide its state: "Las Vegas, NV (Caesars Palace)",
+  // "Las Vegas, NV - Caesars Palace" (28 Nov 2026).
+  const place=String(text||"").replace(/\([^)]*\)/g," ");
+  const parts=place.split(/,|—|–|\s-\s/).map(x=>x.trim()).filter(Boolean).reverse();
   for(const part of parts){ const n=stateName(part.replace(/\s+\d{5}(-\d{4})?$/,"")); if(n) return n; }
+  for(const part of parts){ const code=CITY_STATE[part.toLowerCase()]; if(code) return stateName(code); }
   return null;
 }
 function regionalHub(actor){

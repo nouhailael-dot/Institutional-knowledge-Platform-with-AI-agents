@@ -24,10 +24,10 @@ The agent is `src/map_agent/`; the page is `frontend/index.html`.
       every map used the 80/20 academia rule and the planner turned it into a preference.
       The searches now look for the kinds the request names; map 3 re-run: 4 startups in
       the top 10 (#1, #2, #5, #6) — `c7e4041`.
-- [ ] The planner still adds a preference of its own ("established teams with clear
-      expertise", map 3, 29 Nov).
-- [ ] Slash-joined cards ("UC Davis Department of Plant Sciences / Cooperative…"); the
-      rules say one record per unit.
+- [x] The planner still adds a preference of its own ("established teams with clear
+      expertise", map 3, 29 Nov): told not to add quality criteria the user did not name.
+- [ ] DECISION: slash-joined cards ("UC Davis Department of Plant Sciences / Cooperative…"):
+      the rules already say one record per unit; splitting them needs facts per unit.
 - [x] 5. Wrong or weak sources: FIPR cites a Wikipedia page about Phil L. Rinaldi;
       yahoo.com, autos.yahoo.com, marketresearchreports.com; a 1999 article as the only source.
       A page source must now name the organization in its own text (not its reference
@@ -36,32 +36,47 @@ The agent is `src/map_agent/`; the page is `frontend/index.html`.
       A source's year shows when its address carries one ("archive.news.ufl.edu (1999)").
       Weak sites are kept: a list of bad sites would be guesswork. New maps only for the
       first two; the year shows on saved maps too.
-- [ ] 6. Backwards relationship: Florida Poly "Operated by FIPR" (FIPR is a unit of Florida Poly).
-- [ ] 7. Same line repeated: "Unit of Florida Polytechnic University" ×3.
-- [ ] 8. Repeated facts: Mosaic "Ownership", "Ownership & Size", "Ownership and scale";
-      two "Institution control" lines joined.
-- [ ] 9. The AI's reasoning in descriptions and facts ("not provided in supplied sources",
-      "indicating the symposium itself occurs…").
-- [ ] 10. Facts in the wrong place: Mosaic's Funding describes money Mosaic gives;
-      WateReuse California's description talks about Texas.
+- [x] 6. Backwards relationship: Florida Poly "Operated by FIPR" (FIPR is a unit of Florida Poly).
+      When two cards each claim to belong to the other, the "unit of" is kept.
+- [x] 7. Same line repeated: "Unit of Florida Polytechnic University" ×3. One line per
+      relationship and organization, also when two finds merge.
+- [x] 8. Repeated facts: Mosaic "Ownership", "Ownership & Size", "Ownership and scale";
+      two "Institution control" lines joined. One fact per template column, under the
+      template's name, keeping the most detailed value.
+- [x] 9. The AI's reasoning in descriptions and facts ("not provided in supplied sources",
+      "indicating the symposium itself occurs…"). The AI is told not to write about its
+      sources, and clauses that do are taken out ("amount not disclosed" stays). Ismail's
+      withoutAgentNotes also hides such notes on the page.
+- [x] 10. Facts in the wrong place: Mosaic's Funding describes money Mosaic gives;
+      WateReuse California's description talks about Texas. Funding is now "money this
+      organization received or holds"; a description is only about the organization.
 - [ ] 11. Wrong category: FIPR as a university; JPL category type "Consortium-Operated".
-- [ ] 12. False duplicate warnings: two different UF centers; WateReuse Symposium vs
-      Florida WateReuse Conference; Membrane Technology Conference vs ACE27.
-- [ ] 13. "Don't match" reasons inconsistent (Farmblox kept, Cropsy left out, both with no
-      location; Arizona symposium kept without a date, Florida and Texas ones left out) and
-      internal numbers shown ("duplicate of entry 1").
+      DECISION: the intern guide makes a unit run by a university "University / Academic
+      Institution", so FIPR (part of Florida Poly) follows the guide. JPL (run by Caltech)
+      should be "University-Operated"; that is the AI's choice, not a rule.
+- [x] 12. False duplicate warnings: two different UF centers; WateReuse Symposium vs
+      Florida WateReuse Conference; Membrane Technology Conference vs ACE27. Two names that
+      each have a word of their own are not flagged; near-copies still are.
+- [x] 13a. Internal numbers in reasons ("duplicate of entry 4"): the candidate's name is
+      shown instead.
+- [ ] 13b. DECISION: a card with no location found: keep it or leave it out of a California
+      map? (Farmblox kept, Cropsy left out.) The Arizona symposium had a year (2027), the
+      Florida and Texas ones none, so the date rule treated them as asked.
 
 ## Events
 
-- [ ] 14. Region lost: "Las Vegas, NV (Caesars Palace)", "Honolulu, United States".
-- [ ] 15. Events GHUS cannot attend (regulator-only summit) or doubtful listings
-      (a single conferenceindex.org page).
-- [ ] 16. The 12-month window shrinks: "through mid-2027", then "in 2027".
+- [x] 14. Region lost: "Las Vegas, NV (Caesars Palace)", "Honolulu, United States". A venue
+      no longer hides the state, well-known conference cities give theirs, and the AI is
+      asked for "City, ST - venue".
+- [ ] 15. DECISION: events GHUS cannot attend (regulator-only summit) or doubtful listings
+      (a single conferenceindex.org page): leave them out, or show them with a warning?
+- [x] 16. The 12-month window shrinks: "through mid-2027", then "in 2027". The planner is
+      given the exact window (today to the same day next year).
 
 ## Planner wording
 
-- [ ] 20. The first reply opens "Thanks for that — this is helpful".
-- [ ] The planner's questions promise "Either way, I'll get both".
+- [x] 20. The first reply opens "Thanks for that — this is helpful".
+- [x] The planner's questions promise "Either way, I'll get both".
 
 ## Display (page)
 
@@ -72,7 +87,8 @@ The agent is `src/map_agent/`; the page is `frontend/index.html`.
 - [x] 21. "Not found" and "Not Found" mixed (now Not Found); "2027 (Exact Date Not Found)
       (Upcoming)" (now "· Upcoming"); "#=228" (now "#228 (tied, Global)"). The missing space
       between rankings was a reading error: they are separate pills.
-- [ ] 22. Messy names: "Mosaic Company (The Mosaic Company / Mosaic Fertilizantes)" (agent, not page).
+- [x] 22. Messy names: "Mosaic Company (The Mosaic Company / Mosaic Fertilizantes)": the
+      names in such a bracket become other names.
 - [x] Clicking a website link replaced the map page: not a bug. Links open a new tab; the
       in-app test browser opened it in the same one.
 
@@ -80,11 +96,11 @@ The agent is `src/map_agent/`; the page is `frontend/index.html`.
 
 - [x] A one-word name inside another address: Verdi → verdichorus.org (a choir). The
       address must now be the name, or the name with a short ending (verdiag.com, mosaicco.com).
-- [ ] Startups whose search returns only directories (Arable, Phytech, Blue River): no
-      website found.
-- [ ] Kearney REC: kare.ucanr.edu refused ("kare" starts its initials KAREC but is not them).
-- [ ] Deep pages as the website (sensoterra.com/soil-moisture-…): use the front page.
-- [ ] Optional: a "Web page" fallback for labs and projects with no site of their own.
+- [ ] DECISION: startups whose search returns only directories (Arable, Phytech, Blue River):
+      a second search would cost about $0.02 each.
+- [x] Kearney REC: kare.ucanr.edu refused ("kare" starts its initials KAREC but is not them).
+- [x] Deep pages as the website (sensoterra.com/soil-moisture-…): use the front page.
+- [ ] DECISION (optional): a "Web page" fallback for labs and projects with no site of their own.
 
 ## Not tested yet
 

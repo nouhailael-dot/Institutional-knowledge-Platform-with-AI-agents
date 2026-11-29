@@ -154,7 +154,9 @@ _EVENT_ITEM = {
                                 "or 'Not found' if none fits. The specific subject goes in thematic_focus."},
         "thematic_focus":      {"type": "string", "description": "The specific topic or themes, e.g. "
                                 "'critical minerals, national security'."},
-        "location":            {"type": "string", "description": "City, State or venue."},
+        "location":            {"type": "string", "description":
+            "City and state, e.g. 'Las Vegas, NV'; a venue after them, e.g. 'Las Vegas, NV - Caesars "
+            "Palace'. A US city always with its state."},
         "website":             {"type": "string", "description": "Event website URL."},
         "next_date":           {"type": "string", "description": "First day of the edition found: YYYY-MM-DD, "
                                 "or YYYY-MM / YYYY when the source gives only the month or year."},

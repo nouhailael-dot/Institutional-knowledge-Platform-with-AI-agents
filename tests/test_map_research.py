@@ -194,9 +194,10 @@ class ControlledTests(unittest.TestCase):
 
     def test_a_follow_up_does_not_bring_back_a_rejected_organization(self):
         from src.map_agent import review
-        self.build()
+        # Rejected as the page does it: with the website the card shows (its front page).
+        shown = self.build()["entities"]["actor"][0]["website"]
         self.store.finish(self.id, "done")
-        self.store.edit_result(self.id, lambda r, w: review.apply(r, w, "Example Lab", URL, "reject"))
+        self.store.edit_result(self.id, lambda r, w: review.apply(r, w, "Example Lab", shown, "reject"))
         self.store.claim(self.id, "running", "Research", ("done",))
         follow_up = {"tasks": [{"entity_type": "actor", "query": "US battery labs, more"}]}
         run = RunContext(self.store, self.id)
