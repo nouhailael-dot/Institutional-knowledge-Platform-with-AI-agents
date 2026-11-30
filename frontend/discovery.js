@@ -241,6 +241,7 @@ export function resultFacts(row) {
 const SOURCE_LABELS = {
   official_parent: "its parent organization's official site", government: "a government site",
   third_party: "another credible site",
+  registry: "a public register (Wikidata, ROR, NSF, USAspending, IRS filings, SEC)",
 };
 
 /** Where a page came from, when it was not the organization's own website. */
