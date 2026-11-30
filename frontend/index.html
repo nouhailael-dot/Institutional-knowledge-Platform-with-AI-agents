@@ -2119,7 +2119,7 @@ const MFIELDS={
   person:[["title","Title"],["organization_name","Organization"],["organization_location","Location"],
           ["expertise","Expertise"],["work_evidence","Relevant Work"],["_um6p_ocp","UM6P/OCP Connection"],["email","Email"]],
   event:[["event_type","Event Type"],["next_date","Date"],["date_status","Status"],["event_format","Format"],
-         ["location","Location"],["organizer","Organizer"],["recurring_pattern","Frequency"],["previous_edition","Previous Edition"],
+         ["location","Location"],["organizer","Organizer"],["recurring_pattern","Frequency"],["previous_edition","Previous Edition"],["edition_note","Next Edition"],
          ["expected_attendance","Scale"],["audience","Audience"],["sector","Sector"],["thematic_focus","Topic"],
          ["_um6p_ocp","UM6P/OCP Connection"],
          // Older maps recorded these before the Architecture V2 event fields.
@@ -2450,6 +2450,7 @@ function EventCardBody({e}){
     <${Facts} items=${[
       ["Topic",e.thematic_focus],["Organizer",e.organizer],
       ["Previous Edition",e.previous_edition?eventDates(e.previous_edition):null],
+      ["Next Edition",e.edition_note],
       ["Scale",e.expected_attendance],["Audience",e.audience],
       ["UM6P/OCP Connection",um6pOcp(e)],["Sponsors",e.sponsoring_orgs],["Access",e.access_type],
       ["Website",e.website?extLink(e.website):null],

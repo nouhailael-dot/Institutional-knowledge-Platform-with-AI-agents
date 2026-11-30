@@ -71,11 +71,56 @@ class EditionTests(unittest.TestCase):
         self.assertEqual(old["next_date"], "2025-11-02")
         self.assertIn("No newer edition found for Tailings and Mine Waste 2025", state["gaps"][0])
 
-    def test_at_most_five_checks_per_map(self):
-        found = [event(f"Conference {chr(65 + i)} Mining 2025", date(2025, 3, 1)) for i in range(8)]
+    def test_at_most_ten_checks_per_map_each_reading_four_pages(self):
+        found = [event(f"Conference {chr(65 + i)} Mining 2025", date(2025, 3, 1)) for i in range(12)]
         state, collect = self.run_checks(found, lambda q: [])
         self.assertEqual(collect.call_count, research.EDITION_CHECKS)
-        self.assertEqual(state["edition_index"], 5)
+        self.assertEqual(state["edition_index"], 10)
+        self.assertEqual(collect.call_args.kwargs["max_pages"], 4)
+
+    # 30 Nov 2026, phosphate and soil health events map: four past annual events,
+    # one newer edition found.
+    def test_the_organizer_is_searched_when_the_name_finds_nothing(self):
+        last = TODAY - timedelta(days=170)
+        old = event("49th Annual International Phosphate Fertilizer & Sulfuric Acid Technology Conference",
+                    last, organizer="AIChE Central Florida", event_type="conference")
+        soon = (TODAY + timedelta(days=190)).isoformat()
+        newer = {"name": "50th Annual International Phosphate Fertilizer & Sulfuric Acid Technology Conference",
+                 "next_date": soon, "location": "Clearwater Beach, FL"}
+        state, collect = self.run_checks([old], lambda q: [newer] if "AIChE" in q else [])
+        self.assertEqual(collect.call_count, 2)
+        self.assertEqual(collect.call_args_list[1].args[1], f'"AIChE Central Florida" conference {last.year + 1}')
+        self.assertEqual((old["next_date"], old["date_status"]), (soon, "upcoming"))
+
+    def test_an_annual_event_whose_next_date_is_not_found_is_kept_without_a_date(self):
+        last = TODAY - timedelta(days=12)
+        old = event("The Fertilizer Show Conference", last, end_date=(last + timedelta(days=1)).isoformat(),
+                    location="Tampa, FL - Tampa Convention Center")
+        state, _ = self.run_checks([old], lambda q: [])
+        self.assertEqual(old["date_status"], "date unconfirmed")
+        self.assertEqual(old["previous_edition"], last.isoformat())
+        self.assertNotIn("next_date", old)
+        self.assertNotIn("location", old)            # the next edition's place is not known
+        self.assertIn("Held every year; last held", old["edition_note"])
+        self.assertIn("Tampa, FL", old["edition_note"])
+        self.assertIn("next edition's date was not found", old["edition_note"])
+        self.assertIn("kept with its date not found", state["gaps"][0])
+
+    def test_an_event_held_every_two_years_says_why_it_is_left_out(self):
+        last = TODAY - timedelta(days=290)
+        old = event("Soil Health in the West Conference 2026", last, frequency="Every two years")
+        self.run_checks([old], lambda q: [])
+        self.assertEqual(old["date_status"], "past")
+        old.update(_selected=False, _why_not="Feb 2026 date is in the past.")
+        research.edition_reasons([old])
+        self.assertTrue(old["_why_not"].startswith("Held every 2 years and last held"))
+        self.assertIn("after the next 12 months", old["_why_not"])
+
+    def test_the_selection_sees_the_note_and_keeps_the_event(self):
+        card = event("The Fertilizer Show Conference", None, status="date unconfirmed",
+                     edition_note="Held every year; last held Nov 2026. The next edition's date was not found.")
+        self.assertIn("next edition's date was not found", select._render(card, 1))
+        self.assertIn("do not exclude it for its date", select._SYSTEM)
 
 
 class WindowTests(unittest.TestCase):
