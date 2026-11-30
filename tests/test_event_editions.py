@@ -116,6 +116,49 @@ class EditionTests(unittest.TestCase):
         self.assertTrue(old["_why_not"].startswith("Held every 2 years and last held"))
         self.assertIn("after the next 12 months", old["_why_not"])
 
+    def test_an_annual_event_with_no_confirmed_date_is_searched_too(self):
+        # 30 Nov 2026 rerun: the LSU AgCenter Precision Agriculture Summit was annual,
+        # undated, never searched, and left out.
+        undated = event("LSU AgCenter Precision Agriculture Summit", None, status="date unconfirmed",
+                        organizer="LSU AgCenter")
+        self.assertTrue(research._needs_edition_check(undated))
+        soon = (TODAY + timedelta(days=75)).isoformat()
+        state, _ = self.run_checks([undated], lambda q: [{"name": "LSU AgCenter Precision Agriculture Summit",
+                                                          "next_date": soon, "location": "Alexandria, LA"}])
+        self.assertEqual((undated["next_date"], undated["date_status"]), (soon, "upcoming"))
+
+    def test_an_undated_event_not_found_is_not_called_last_held(self):
+        year_only = event("Precision Agriculture Technology Conference", None, status="date unconfirmed")
+        year_only["next_date"] = str(TODAY.year)
+        state, _ = self.run_checks([year_only], lambda q: [])
+        self.assertNotIn("edition_note", year_only)
+        self.assertIn("No newer edition found", state["gaps"][0])
+
+    def test_past_editions_are_searched_before_undated_ones(self):
+        found = [event(f"Undated {i}", None, status="date unconfirmed") for i in range(10)] + \
+                [event("Past Summit", TODAY - timedelta(days=40))]
+        state, collect = self.run_checks(found, lambda q: [])
+        self.assertIn('"Past Summit"', collect.call_args_list[0].args[1])
+
+    def test_a_name_year_that_differs_from_the_date_clears_the_date(self):
+        mixed = event("49th Annual International Phosphate Fertilizer & Sulfuric Acid Technology "
+                      "Conference 2026", date(2027, 6, 1), status="upcoming", end_date="2027-06-06")
+        fine = [event("World Agri-Tech 2027", date(2027, 3, 9), status="upcoming"),
+                event("SNEC 2026/2027 Conference", date(2027, 1, 20), status="upcoming"),
+                event("Fertilizer Summit", date(2027, 3, 8), status="upcoming")]
+        self.assertEqual(research.clear_conflicting_dates([mixed] + fine), [mixed["name"]])
+        self.assertNotIn("next_date", mixed)
+        self.assertEqual(mixed["date_status"], "date unconfirmed")
+        self.assertIn("The name says 2026 but the date found was 2027-06-01", mixed["edition_note"])
+        self.assertEqual([e["next_date"] for e in fine], ["2027-03-09", "2027-01-20", "2027-03-08"])
+        # Then it is searched like any undated annual event; a dated edition replaces the note.
+        soon = (TODAY + timedelta(days=190)).isoformat()
+        state, _ = self.run_checks([mixed], lambda q: [{"name": "50th Annual International Phosphate "
+                                                        "Fertilizer & Sulfuric Acid Technology Conference",
+                                                        "next_date": soon}])
+        self.assertEqual(mixed["next_date"], soon)
+        self.assertNotIn("edition_note", mixed)
+
     def test_the_selection_sees_the_note_and_keeps_the_event(self):
         card = event("The Fertilizer Show Conference", None, status="date unconfirmed",
                      edition_note="Held every year; last held Nov 2026. The next edition's date was not found.")

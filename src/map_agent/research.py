@@ -158,9 +158,36 @@ def _event_last_day(event):
 
 
 def _needs_edition_check(event):
-    """A past edition of an event that recurs may have a newer one we missed."""
-    return (event.get("_entity_type") == "event" and event.get("date_status") == "past"
+    """A past edition of an event that recurs may have a newer one we missed; one
+    with no confirmed date may have it published (30 Nov 2026: the LSU AgCenter
+    Precision Agriculture Summit, annual, was left out undated, never searched)."""
+    return (event.get("_entity_type") == "event"
+            and event.get("date_status") in ("past", "date unconfirmed")
             and event.get("recurring_pattern") != "One-time" and not event.get("_edition_checked"))
+
+
+def _years_in_name(name):
+    return {int(y) for y in re.findall(r"\b((?:19|20)\d{2})\b", str(name or ""))}
+
+
+def clear_conflicting_dates(found):
+    """A card whose name carries a year its date does not is two editions mixed:
+    the 30 Nov 2026 rerun read "49th ... Conference 2026" with a June 2027 date.
+    Neither is trusted: the date is cleared, so the edition search looks it up.
+    Returns the names of the cards cleared."""
+    cleared = []
+    for e in found:
+        years, when = _years_in_name(e.get("name")), _event_date(e)
+        if e.get("_entity_type") != "event" or not years or when is None or when.year in years:
+            continue
+        found_date = e.get("next_date")
+        for field in ("next_date", "end_date"):
+            e.pop(field, None)
+        e["date_status"] = date_status(None)
+        e["edition_note"] = (f"The name says {', '.join(str(y) for y in sorted(years))} but the date "
+                             f"found was {found_date}; that date was not kept.")
+        cleared.append(e.get("name"))
+    return cleared
 
 
 def _event_core(name):
@@ -186,8 +213,9 @@ _MIN_GAP_DAYS = {"Annual": 180, "Every two years": 180, "Twice a year": 60}
 
 
 def _newer_edition(event, rows):
-    """The extracted row that is the same event with a later date, if any."""
-    known = _event_date(event)
+    """The extracted row that is the same event with a later date, if any. With no
+    confirmed date ("2026" alone), any dated row of the event is newer news."""
+    known = None if event.get("date_status") == "date unconfirmed" else _event_date(event)
     least = timedelta(days=_MIN_GAP_DAYS.get(event.get("recurring_pattern"), 1))
     best = None
     for row in rows:
@@ -217,6 +245,7 @@ def _adopt_edition(event, newer):
         if newer.get(field):
             event[field] = newer[field]
     event["date_status"] = date_status(event.get("next_date"), event.get("end_date"))
+    event.pop("edition_note", None)     # a note about the dates no longer found
     sources = {s.get("url"): s for s in (event.get("sources") or []) + (newer.get("sources") or [])}
     event["sources"] = list(sources.values())
     event["previous_edition"] = previous
@@ -301,7 +330,12 @@ def check_event_editions(state, run, sources, client=None):
     """Targeted searches per past, recurring event (at most EDITION_CHECKS per
     map), so a 2025 edition is not shown when the 2026 one exists. Resumable."""
     if state.get("edition_queue") is None:
-        state["edition_queue"] = [entity_key(e) for e in state["found"] if _needs_edition_check(e)][:EDITION_CHECKS]
+        for name in clear_conflicting_dates(state["found"]):
+            state["gaps"].append(f"{name}: its date did not match the year in its name and was not kept.")
+        # Past editions first, then the ones with no confirmed date.
+        waiting = sorted((e for e in state["found"] if _needs_edition_check(e)),
+                         key=lambda e: e.get("date_status") != "past")
+        state["edition_queue"] = [entity_key(e) for e in waiting][:EDITION_CHECKS]
         state["edition_index"] = 0
     request = state.get("round_description") or state["description"]
     while state["edition_index"] < len(state["edition_queue"]):
@@ -309,7 +343,7 @@ def check_event_editions(state, run, sources, client=None):
         key = state["edition_queue"][state["edition_index"]]
         event = next((e for e in state["found"] if entity_key(e) == key), None)
         if event is not None:
-            newer = None
+            newer, was_past = None, event.get("date_status") == "past"
             for query in edition_queries(event):
                 evidence = _collect(sources, query, state["gaps"], max_pages=EDITION_PAGES)
                 rows, _ = extract(run, request, {"entity_type": "event", "query": query,
@@ -320,7 +354,7 @@ def check_event_editions(state, run, sources, client=None):
                     break
             if newer:
                 _adopt_edition(event, newer)
-            elif _no_newer_edition(event):
+            elif was_past and _no_newer_edition(event):
                 state["gaps"].append(f"The next edition of {event.get('name')} was not found; "
                                      "kept with its date not found.")
             else:
