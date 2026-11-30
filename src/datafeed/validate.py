@@ -27,10 +27,9 @@ NOT_APPLICABLE = taxonomy.NOT_APPLICABLE
 
 DIRECTORY_COLUMNS = {
     "actor": ("primary_technical_focus", "technical_approach", "current_activities",
-              "technology_ip_notes", "key_constraints", "funding_summary",
-              "primary_lifecycle_role", "ghus_notes"),
+              "funding_summary", "ghus_notes"),
     "event": ("access_type", "ghus_notes"),
-    "person": ("orcid", "ghus_notes"),
+    "person": ("ghus_notes",),
 }
 
 
@@ -111,7 +110,7 @@ class RowChecker:
         """{field key: text} from {header as written: text}."""
         out: dict[str, str] = {}
         for header, value in values.items():
-            field = self.header_fields.get(contract.header_key(header))
+            field = self.header_fields.get(contract.header_key(header, self.record_type))
             if field is not None:
                 out[field.key] = " ".join(str(value or "").split()) if field.kind != "long_text" \
                     else str(value or "").strip()
@@ -242,9 +241,9 @@ class RowChecker:
         if description and sentence_count(description) > 3:
             errors.append("Description must be 1-3 sentences (a full stop followed by a "
                           "space starts a new one).")
-        category_field = self.header_fields[contract.header_key("Organization Category")]
+        category_field = self.header_fields[contract.header_key("Category")]
         category = self._enum(category_field, cells.get("actor_category", ""), errors,
-                              "Organization Category")
+                              "Category")
         type_raw = cells.get("category_type", "")
         type_code = None
         if category:
@@ -255,7 +254,7 @@ class RowChecker:
                 owners = [c for c in self.vocab["actor_categories"]
                           if lookup(self.vocab["category_types"][c["code"]], type_raw)]
                 if owners:
-                    errors.append(f"Organization Category is {category['label']}, but Category Type "
+                    errors.append(f"Category is {category['label']}, but Category Type "
                                   f"'{type_raw}' belongs to {owners[0]['label']}.")
                 else:
                     errors.append(f"Category Type '{type_raw}' is not a type in the GHUS list.")
@@ -264,7 +263,7 @@ class RowChecker:
                 payload["category_type"] = type_code
         note = cells.get("category_note", "")
         if type_code == NOT_APPLICABLE and not note:
-            errors.append("Category Type 'Not Applicable' needs a one-line Category note.")
+            errors.append("Category Type 'Not Applicable' needs a one-line Classification Note.")
         if category and not type_raw:
             warnings.append("No Category Type: it stays Pending Classification. A new record "
                             "needs one, so the reviewer chooses it in Review before adding it.")
@@ -274,15 +273,15 @@ class RowChecker:
         if category and category["code"] == "startup":
             if not stage:
                 warnings.append("No published development stage found: saved as Not Found "
-                                "(Startup: development stage).")
+                                "(Startup: Development Stage).")
         elif stage:
-            errors.append("'Startup: development stage' is only for Startup / Emerging "
+            errors.append("'Startup: Development Stage' is only for Startup / Emerging "
                           "Technology Company.")
         if stage:
             payload["development_stage"] = stage
         if category and category["code"] == "national_laboratory"                 and not cells.get("formal_national_designation"):
             warnings.append("No formal designation found: saved as Not Found "
-                            "(National lab: formal designation).")
+                            "(National Lab: Formal Designation Confirmed).")
         payload["category_note"] = note or None
         if note and not type_code:
             payload["category_needs_review"] = True
@@ -320,13 +319,13 @@ class RowChecker:
         parent = cells.get("parent_name", "")
         relationship = cells.get("parent_relationship", "")
         if parent and not relationship:
-            errors.append("Relationship to parent is required when a Parent organization is "
+            errors.append("Link Type is required when a Parent Organization is "
                           "given (Unit of, or Operated by).")
         if relationship:
-            item = self._enum(self.header_fields[contract.header_key("Relationship to parent")],
-                              relationship, errors, "Relationship to parent")
+            item = self._enum(self.header_fields[contract.header_key("Link Type")],
+                              relationship, errors, "Link Type")
             if item and not parent:
-                errors.append("Relationship to parent is given without a Parent organization.")
+                errors.append("Link Type is given without a Parent Organization.")
             if item:
                 payload["parent_relationship"] = item["code"]
         if parent:
@@ -337,10 +336,10 @@ class RowChecker:
         if activity and not activity_date:
             # The record is saved; an activity without its date is not (the backend's
             # facts need one).
-            warnings.append("Recent activity has no date, so it is not saved; the record is "
-                            "(Recent activity date).")
+            warnings.append("Recent Activity has no date, so it is not saved; the record is "
+                            "(Recent Activity Date).")
         elif activity_date and not activity:
-            errors.append("Recent activity date is given without the activity.")
+            errors.append("Recent Activity Date is given without the activity.")
         elif activity:
             boxes["recent_activity"] = {"description": activity, "date": activity_date}
         for field in self.fields:
@@ -362,22 +361,22 @@ class RowChecker:
         payload.update(name=cells.get("name"), role=cells.get("role"),
                        affiliation=cells.get("affiliation"),
                        affiliation_raw=cells.get("affiliation"),
-                       department=cells.get("department"), bio=cells.get("bio"))
+                       bio=cells.get("bio"))
         bio = cells.get("bio", "")
         if bio and len(bio.split()) > 120:
-            errors.append("Short professional bio is longer than about 120 words.")
+            errors.append("Bio is longer than about 120 words.")
         expertise = _split(cells.get("expertise", ""))
         payload["expertise"] = expertise
         payload["research_area"] = "; ".join(expertise) or None
         linkedin = payload.get("linkedin_url") or ""
         if linkedin and "linkedin.com/" not in linkedin.casefold():
-            errors.append("Public LinkedIn URL is not a linkedin.com address.")
+            errors.append("LinkedIn is not a linkedin.com address.")
         if not (payload.get("source_url") or payload.get("bio_url") or linkedin):
-            errors.append("Give a Source URL, an Official biography URL or a Public LinkedIn "
-                          "URL, so the record can be checked.")
+            errors.append("Give a Source URL, a Public Profile or a LinkedIn address, "
+                          "so the record can be checked.")
         if not (bio or linkedin):
             warnings.append("Profile incomplete: a complete profile has a short bio or a "
-                            "public LinkedIn URL.")
+                            "LinkedIn address.")
         state, country = self._place(cells, payload, errors, warnings)
         place = ", ".join(p for p in (cells.get("city"), state or None,
                                       country if country and country != US else None) if p)
@@ -421,7 +420,7 @@ class RowChecker:
                 cells.get("venue"), cells.get("city"), state or None,
                 country if country and country != US else None) if p) or None
         if not (payload.get("website") or payload.get("source_url")):
-            errors.append("Give an Official event URL or a Source URL, so the record can be "
+            errors.append("Give a Website or a Source URL, so the record can be "
                           "checked.")
         if not cells.get("organizer"):
             warnings.append("No organizer: the event is recorded with no confirmed host.")

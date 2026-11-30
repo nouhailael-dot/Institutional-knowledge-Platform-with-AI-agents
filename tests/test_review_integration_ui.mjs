@@ -38,13 +38,13 @@ test('a location review renders its own decision form inside the redesigned work
 test('legacy and newly proposed relationships render the correct separate actions', () => {
   const legacy = renderReview('relationship_review', {legacy_relationship_type: 'parent_of'});
   assert.match(legacy, /Legacy relationship/);
-  assert.match(legacy, /Approve with source/);
+  assert.match(legacy, /Verify with Source/);
   assert.doesNotMatch(legacy, /<footer class="review-footer"/);
   const modern = renderReview('relationship_review', {proposed_relationship_type: 'funded_by',
     source_url: 'https://example.org/source'});
   assert.doesNotMatch(modern, /Legacy relationship/);
   assert.match(modern, /<footer class="review-footer"/);
-  assert.match(modern, /Confirm the link/);
+  assert.match(modern, /Confirm the Link/);
 });
 
 test('category confirmations coexist with the normal actor decision footer', () => {
@@ -56,8 +56,8 @@ test('category confirmations coexist with the normal actor decision footer', () 
 
 test('keep both is offered only for location fact conflicts and pending updates', () => {
   for (const kind of ['fact_conflict', 'pending_update']) {
-    assert.match(renderReview(kind, {field_key: 'location'}), /Keep both locations/);
-    assert.doesNotMatch(renderReview(kind, {field_key: 'funding_signal'}), /Keep both locations/);
+    assert.match(renderReview(kind, {field_key: 'location'}), /Keep Both Locations/);
+    assert.doesNotMatch(renderReview(kind, {field_key: 'funding_signal'}), /Keep Both Locations/);
   }
-  assert.doesNotMatch(renderReview('category_doubt', {field_key: 'location'}), /Keep both locations/);
+  assert.doesNotMatch(renderReview('category_doubt', {field_key: 'location'}), /Keep Both Locations/);
 });

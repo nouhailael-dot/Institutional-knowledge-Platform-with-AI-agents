@@ -39,11 +39,11 @@ def refusal_reason(stderr: str | None, returncode: int) -> str:
         if kind == "AdmissionConflict" and match:
             rule, name = match.groups()
             how = "the same website" if rule == "website_domain" else "the same name"
-            return (f"It is already in the directory as “{name}” ({how}). "
-                    "Choose “Same as existing” to add this evidence to it, or Defer.")
+            return (f"It is already in the Directory as “{name}” ({how}). "
+                    "Choose “Same record” to add this evidence to it, or Park.")
         if kind == "AdmissionConflict":
-            return ("It may already be in the directory: a close match was found. "
-                    "Choose “Same as existing” with the right record, or Defer.")
+            return ("It may already be in the Directory: a close match was found. "
+                    "Choose “Same record” with the right record, or Park.")
         return message[:300]
     # A check the backend states in words ("ValueError: affiliation organization is
     # not a classified actor; ..."): its sentence, not "exited with code 1".

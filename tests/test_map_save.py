@@ -29,7 +29,7 @@ class FakeService:
         return {"rows": [{"row_number": n, "outcome": "staged"} for n in range(1, len(rows) + 1)],
                 # The directory admission's refusals: a possible duplicate is not added twice.
                 "not_stored": [{"row_number": n, "outcome": "possible_duplicate",
-                                "reason": "It may already be in the directory."}
+                                "reason": "It may already be in the Directory."}
                                for n, r in enumerate(rows, 1) if r["name"] in self.held],
                 "held_for_review": [{"row_number": n, "reason": "It may already be on the map."}
                                     for n, r in enumerate(rows, 1) if r["name"] in self.held]}
@@ -202,7 +202,7 @@ class SaveTests(unittest.TestCase):
         # 12 Nov 2026 (GHUS): a map is reviewed on its own page; nothing it saves
         # goes to Review Results. A match updates the directory's record.
         self.assertEqual([r["outcome"] for r in out], [DIRECTORY, DIRECTORY, DIRECTORY, DIRECTORY])
-        self.assertIn("already in the directory", out[1]["reason"])
+        self.assertIn("already in the Directory", out[1]["reason"])
         self.assertNotIn("Review", " ".join(r["reason"] for r in out))
         self.assertEqual(service.confirmed, [])
 
@@ -211,7 +211,7 @@ class SaveTests(unittest.TestCase):
         out = save.save(service, self.picks(), uploader="Nouhaila El Hail", map_name="phosphate in Florida")
         # A possible duplicate is not added twice; its card says why. Nothing goes to Review.
         self.assertEqual([r["outcome"] for r in out], [DIRECTORY, DIRECTORY, NOT_SAVED, DIRECTORY])
-        self.assertIn("may already be in the directory", out[2]["reason"])
+        self.assertIn("may already be in the Directory", out[2]["reason"])
         actor_call = next(kw for pid, kw in service.confirmed if pid == "p-actor")
         event_call = next(kw for pid, kw in service.confirmed if pid == "p-event")
         self.assertEqual((actor_call["admission"], event_call["admission"]), ("directory", "directory"))

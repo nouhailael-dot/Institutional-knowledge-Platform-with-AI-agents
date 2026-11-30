@@ -154,7 +154,7 @@ test('a result shows only the facts its page stated', async () => {
   }));
   assert.deepEqual(Object.keys(facts), ['Location', 'Type', 'Focus', 'Why it matched']);
   assert.equal(facts.Location, 'New York');
-  assert.equal(facts.Type, 'Innovation platform');
+  assert.equal(facts.Type, 'Innovation Platform');
 });
 
 test('a run shows its cost per relevant actor, not only its total', async () => {
@@ -342,7 +342,7 @@ test('suggestions highlight what was typed, and the group narrows the search', a
     'q=cpo&sector=ENERGY&everyone=true');
   assert.equal(actorSearchParams('  ', {state: 'WI'}), 'state=WI');
   assert.equal(groupCaption(17, 12, {sector: 'WATER', category: 'research_center'},
-    [{code: 'WATER', name: 'Water'}]), '17 organizations · Water · Research centre · showing 12');
+    [{code: 'WATER', name: 'Water'}]), '17 organizations · Water · Research Center · showing 12');
   assert.equal(groupCaption(1, 1, {}), '1 organization');
   const {groupSuggestions} = await import('../frontend/discovery.js');
   const sectors = [{code: 'WATER', name: 'Water'}, {code: 'ENERGY', name: 'Energy Transition'}];
@@ -407,9 +407,9 @@ test('hub fit and named organisations read back in plain words', async () => {
     note: 'In no hub, and no hub of its sector contains it today. It stays eligible.'}),
   'In no hub, and no hub of its sector contains it today. It stays eligible.');
   assert.equal(relatedLine({name: 'NSF', relation: 'funder', status: 'on_map'}),
-    'NSF · funder · In the directory — the link goes to Review Results when written');
+    'NSF · funder · In the Directory — the link goes to Review Results when written');
   assert.equal(relatedLine({name: 'Acme', relation: 'member', status: 'not_on_map'}),
-    'Acme · member · Not in the directory');
+    'Acme · member · Not in the Directory');
 });
 
 test('update runs are one list: name, actors, when, status and what each found', async () => {
@@ -515,7 +515,7 @@ test('events and people have their own request forms; organizations keep theirs'
   assert.deepEqual(statesForRegion(regions, '').map((s) => s.code), ['TX', 'NY']);
 
   assert.deepEqual(entityResultFacts({start_date: '2027-03-10', event_type: 'Summit', city: 'Austin', state: 'TX',
-    completeness: 'complete'}), [['Date', '03/10/2027'], ['Type', 'Summit'], ['Place', 'Austin, TX'],
+    completeness: 'complete'}), [['Date', '03/10/2027'], ['Event Type', 'Summit'], ['Location', 'Austin, TX'],
     ['Completeness', 'Complete']]);
   // The organization form still sends exactly what it sent before.
   assert.equal('discovery_entity' in draftPayload(form()), false);
@@ -627,16 +627,16 @@ test('requests stay with whoever made them once accounts exist; until then all a
   assert.deepEqual(visibleRequests(rows, '').map((r) => r.id), [1, 2, 3, 4]);
 });
 
-test('the Monitor page leads with New Request, Requests, Organization Updates and keeps no run list', async () => {
+test('the Monitor page leads with New Request, Requests, Update Existing Records and keeps no run list', async () => {
   const page = fs.readFileSync(new URL('../frontend/discovery.js', import.meta.url), 'utf8');
   const order = ['setView("new")}>New Request<', 'setView("requests")}>Requests<',
-    'setView("actors")}>Organization Updates<'].map((s) => page.indexOf(s));
+    'setView("actors")}>Update Existing Records<'].map((s) => page.indexOf(s));
   assert.ok(order.every((i) => i > 0) && order[0] < order[1] && order[1] < order[2]);
   const code = page.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   for (const gone of ['One actor', 'Several actors', 'Save schedule', 'Update runs', 'org-kinds']) {
     assert.ok(!code.includes(gone), gone);
   }
-  assert.ok(page.includes('Existing directory information remains unchanged until you verify the proposed updates.'));
+  assert.ok(page.includes('Existing Directory information remains unchanged until you verify the proposed updates.'));
   // The results email is the account's: a notice, never an address to type.
   const {EMAIL_NOTE} = await import('../frontend/discovery.js');
   assert.equal(EMAIL_NOTE, 'You’ll receive an email notification when your results are ready to review in Review Results.');

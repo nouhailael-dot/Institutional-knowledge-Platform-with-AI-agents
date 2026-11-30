@@ -59,3 +59,52 @@ test('the sign-in pages show the UM6P Global Hubs logo, top left (29 Nov 2026)',
     assert.ok(fs.existsSync(new URL(`../frontend/um6p-global-hubs-logo-${name}.png`, import.meta.url)));
   }
 });
+
+// ------------------------------------------- the live check of 29 Nov 2026
+import {runReasonWords} from '../frontend/discovery.js';
+import {needsAttention} from '../frontend/dashboard.js';
+import {runHeader} from '../frontend/review.js';
+
+test('why a run stopped short reads in plain words', () => {
+  assert.equal(runReasonWords('open-web person fetch/rubric failures: 1 page(s)'), '1 page could not be read');
+  assert.equal(runReasonWords('request cap: 3 further candidate(s) held back beyond 10; open-web actor fetch/rubric failures: 5 page(s)'),
+    '3 more results were held back (the request keeps at most 10); 5 pages could not be read');
+  assert.equal(runReasonWords('max_usd_per_run cap hit: agent run cost $1.0132 exceeded ceiling $1.0000'),
+    'It reached its spending limit ($1.01 of $1.00)');
+  assert.equal(runReasonWords('1 actor(s) could not be updated'), '1 organization could not be updated');
+  const discovery = fs.readFileSync(new URL('../frontend/discovery.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(discovery, /orgWords\([\w[\].]*status_reason/);
+  assert.doesNotMatch(discovery, /scoreLine\(r\)/);                 // no Relevance score on results
+});
+
+test('a cancelled request never needs attention', () => {
+  const failed = {runs: [{status: 'failed'}]};
+  assert.equal(needsAttention({...failed, status: 'active'}), true);
+  assert.equal(needsAttention({...failed, status: 'cancelled'}), false);
+});
+
+test('a run header names the record type once and never says AI-Mapped', () => {
+  const people = [{candidate_id: 'a', entity_type: 'person', agent_metadata: {}},
+    {candidate_id: 'b', entity_type: 'person', agent_metadata: {}}];
+  assert.equal(runHeader('discovery_people', people), 'Find New Records · People');
+});
+
+test('map cards: Not Found, research notes left out, the name\'s own acronym', () => {
+  const start = page.indexOf('const titleWords=');
+  const helpers = page.slice(start, page.indexOf('// An edition\'s dates', start));
+  const badge = page.slice(page.indexOf('const BADGE_SKIP='), page.indexOf('function CardTags('));
+  const SMALL_WORDS = new Set(['a', 'an', 'and', 'of', 'the', 'to']);
+  globalThis.ename = e => e.name;
+  const {titleWords, withoutAgentNotes, badgeText} = new Function('SMALL_WORDS', 'capFirst',
+    helpers + badge + '; return {titleWords, withoutAgentNotes, badgeText};')(SMALL_WORDS, v => v);
+  assert.equal(titleWords('In-person'), 'In-Person');
+  assert.equal(withoutAgentNotes("A summit for founders, per the source article, with talks."), 'A summit for founders, with talks.');
+  assert.equal(withoutAgentNotes("'A premier event,' per the event's Eventbrite listing. It has a dinner."), "'A premier event'. It has a dinner.");
+  assert.equal(withoutAgentNotes('About 1,000 founders (per organiser)'), 'About 1,000 founders');
+  assert.equal(badgeText({name: 'ANBIS - Africa Now Business & Investment Summit (US 2027)'}), 'ANBIS');
+  assert.equal(badgeText({name: 'USBC National Conference'}), 'USBC');
+  assert.equal(badgeText({name: 'Africa Business Club Conference (HBS)'}), 'HBS');
+  assert.match(page, /const cardValue=v=>/);
+  assert.doesNotMatch(page, /Verified, not saved yet/);
+  assert.doesNotMatch(page, /"Save to Compass"/);
+});

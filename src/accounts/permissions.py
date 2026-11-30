@@ -25,11 +25,11 @@ PERMISSIONS = {
     "records.view": "Browse the shared organizations, people, events and hubs",
     "ask.use": "Ask Compass questions",
     "maps.view": "Open maps the user may see",
-    "dashboard.view": "Open the personal dashboard",
-    "usage.view_own": "See one's own usage and costs",
+    "dashboard.view": "Open the Dashboard",
+    "usage.view_own": "See one's own Usage and Costs",
     "maps.create": "Create maps and run paid map research",
     "requests.view": "Open Monitor and Update requests",
-    "requests.create": "Create and run Discovery and Update requests (paid agents)",
+    "requests.create": "Create and run Find New Records and Update Existing Records requests (paid agents)",
     "datafeed.import": "Import records through Data Feed",
     "review.view": "Open Review Results",
     "review.decide": "Verify records, and decide in Review Results",
@@ -37,8 +37,8 @@ PERMISSIONS = {
     "notes.write": "Add and edit GHUS Notes",
     "records.remove": "Remove a record from the Directory, or restore it",
     "records.delete_permanent": "Permanently delete a record (confirmation, dependency checks, audit)",
-    "usage.view_all": "See every user's usage, costs and activity",
-    "audit.view_all": "Read the full audit history",
+    "usage.view_all": "See every user's Usage and Costs and activity",
+    "audit.view_all": "Read the full Audit History",
     "users.manage": "Invite users, assign roles, activate and deactivate accounts",
     "settings.admin": "Change administrative and security settings",
 }
@@ -78,7 +78,9 @@ ROUTE_POLICY: list[Rule] = [
     *_rules(PUBLIC, "GET /api/health", "GET /login", "POST /api/auth/login",
             # invitation and password emails: the person is not signed in yet
             "GET /forgot", "GET /accept", "GET /reset",
-            "POST /api/auth/recover", "POST /api/auth/accept", "POST /api/auth/reset"),
+            "POST /api/auth/recover", "POST /api/auth/accept", "POST /api/auth/reset",
+            # the logo on the sign-in pages (29 Nov 2026): shown before anyone signs in
+            "GET /um6p-global-hubs-logo-light.png", "GET /um6p-global-hubs-logo-dark.png"),
     *_rules(SIGNED_IN, "GET /", "GET /api/auth/me", "GET /api/me", "POST /api/auth/logout",
             "GET /api/account/profile", "PATCH /api/account/profile", "POST /api/account/password"),
     # My work (one's own records, requests, maps, imports and decisions)

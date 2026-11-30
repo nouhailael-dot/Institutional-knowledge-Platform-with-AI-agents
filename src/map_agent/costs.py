@@ -14,6 +14,8 @@ from src.map_agent.run_store import BudgetStopped
 
 PRICING_DATE = "2026-09-13"
 PRICES = {
+    # Ask Compass's model (29 Nov 2026: missing, so every answer read "not priced").
+    "claude-opus-4-8": {"input": 5, "output": 25},
     "claude-sonnet-5": {"input": 2, "output": 10},
     "claude-haiku-4-5-20251001": {"input": 1, "output": 5},
 }

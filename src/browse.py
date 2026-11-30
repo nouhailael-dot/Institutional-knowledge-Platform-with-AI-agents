@@ -477,7 +477,7 @@ def load_people() -> list[dict]:
     Read-only. Email and phone are never selected: Browse is a directory, and the
     people-privacy rules keep contact details out of general views."""
     sql = f"""
-        SELECT p.person_id, p.full_name, p.title, p.orcid, p.linkedin_url,
+        SELECT p.person_id, p.full_name, p.title, p.linkedin_url,
                COALESCE(NULLIF(p.record_status, ''), p.verification_status) AS status,
                p.source_origin,
                NULLIF(to_jsonb(p)->>'ghus_notes', '') AS ghus_notes,
@@ -527,7 +527,6 @@ def load_people() -> list[dict]:
                 "topics": split(r["topics"]),
                 "research_areas": split(r["research_areas"]),
                 "profile_url": r["profile_url"] or r["linkedin_url"],
-                "orcid": r["orcid"],
                 "ghus_notes": r["ghus_notes"],
                 "origin": origin_label(r["source_origin"]),
                 "owner": OWNER_NOT_RECORDED,

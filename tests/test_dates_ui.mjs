@@ -66,13 +66,16 @@ test('Directory Edit saves through the backend writer; Delete: every type with a
   assert.doesNotMatch(page, /EDIT_SAVES/);
   assert.doesNotMatch(page, /Saving isn't connected yet/);
   // Shown to everyone who may edit (data-needs hides it from the others, 12 Nov 2026).
-  assert.match(page, /\$\{!editing&&!deleting&&!removed&&html`<button class="example" type="button" data-needs="records\.edit" onClick=\$\{\(\)=>\{setSaved\(null\);setEditing\(true\);\}\}>Edit<\/button>`\}/);
+  // The record page's actions (28 Nov 2026 design): shown while no panel is open.
+  assert.match(page, /const idle=!editing&&!deleting&&!deciding;/);
+  assert.match(page, /\$\{idle&&!removed&&html`<div class="mactions">/);
+  assert.match(page, /<button class="example" type="button" data-needs="records\.edit" onClick=\$\{\(\)=>\{setSaved\(null\);setEditing\(true\);\}\}>Edit<\/button>/);
   // With accounts every record type can be deleted (records.delete_permanent, 30 days to restore);
   // with the shared login, organizations only, as before (records.remove).
   assert.match(page, /data-needs=\$\{currentAccount\(\)\?"records\.delete_permanent":"records\.remove"\}/);
   assert.match(page, /fetch\(`\/api\/browse\/\$\{EDIT_PATHS\[kind\]\}\/\$\{record\.id\}\/edit`/);
   assert.match(page, /const EDIT_PATHS=\{actor:"actors",event:"events",person:"people",hub:"hubs"\};/);
-  assert.match(page, /\$\{\(currentAccount\(\)\|\|kind==="actor"\)&&!editing&&!deleting&&!removed&&html`<button class="example danger"/);
+  assert.match(page, /\$\{\(currentAccount\(\)\|\|kind==="actor"\)&&html`<button class="example danger"/);
   // Only changed boxes are sent; read-only boxes never are.
   assert.match(page, /editable\.filter\(\(\[k\]\)=>draft\[k\]!==start\[k\]\)/);
   // Every tab keeps the saved values on screen and reads its list again.
@@ -83,6 +86,6 @@ test('people have a GHUS Notes box in Edit and on their profile (migration 625)'
   const page = fs.readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
   assert.match(page, /const HAS_NOTES=\{actor:true,event:true,person:true\};/);
   assert.match(page, /kind==="person"\s*\?"Where GHUS met them/);
-  const person = page.slice(page.indexOf('kind="person" r='), page.indexOf('kind="person" r=') + 1600);
-  assert.match(person, /title="GHUS Notes">\$\{sel\.ghus_notes\?/);
+  // Organizations, events and people each show their GHUS Notes section (28 Nov 2026 design).
+  assert.equal((page.match(/<\$\{CardSection\} key="notes" title="GHUS Notes"><\$\{RichText\} text=\$\{sel\.ghus_notes\}\/>/g) || []).length, 3);
 });

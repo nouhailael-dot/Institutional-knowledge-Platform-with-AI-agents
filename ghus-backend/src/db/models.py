@@ -168,7 +168,6 @@ class Person(Base):
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     title: Mapped[Optional[str]] = mapped_column(String(255))
     email: Mapped[Optional[str]] = mapped_column(String(255))
-    orcid: Mapped[Optional[str]] = mapped_column(String(30))
     bio: Mapped[Optional[str]] = mapped_column(Text)
     tel_num: Mapped[Optional[str]] = mapped_column(String(50))
     country_code: Mapped[Optional[str]] = mapped_column(String(5))

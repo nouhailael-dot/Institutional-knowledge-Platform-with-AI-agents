@@ -55,7 +55,8 @@ class FactTests(unittest.TestCase):
             {"key": "other", "label": "Funding note", "value": "State tax on phosphate production"},
         ]
         out = unique_details(details, "Company / Corporate Organization")
-        self.assertEqual([d["label"] for d in out], ["Ownership and size", "Funding note"])
+        # The template's name for the column (29 Nov 2026).
+        self.assertEqual([d["label"] for d in out], ["Public or Private and Size", "Funding note"])
         self.assertIn("Fortune 500", out[0]["value"])
 
     def test_9_notes_about_the_sources_are_taken_out(self):

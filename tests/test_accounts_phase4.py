@@ -259,7 +259,7 @@ def test_notification_preferences_decide_what_is_created_and_email_waits(world, 
     waiting = [e for e in email_notifications.pending(world["store"]) if e["to"] == person["email"]]
     assert [e["title"] for e in waiting] == ["Your request 'Finishes' finished"]
     message = email_notifications.render(waiting[0], site_url="https://compass.example")
-    assert message["subject"].startswith("GHUS Compass:") and "My profile" in message["text"]
+    assert message["subject"].startswith("GHUS Compass:") and "My Profile" in message["text"]
     with pytest.raises(email_notifications.EmailNotEnabled):
         email_notifications.deliver(message)
 

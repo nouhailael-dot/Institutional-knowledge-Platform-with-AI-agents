@@ -532,6 +532,20 @@ def with_names(entries: list[dict]) -> list[dict]:
                           if str(m["id"]) in wanted["map"] and m.get("description")})
         except Exception:
             logger.warning("Audit History: map names not read", exc_info=True)
+    if wanted.get("review_candidate"):
+        try:
+            from backend.app import review_store
+            store = review_store()
+            for candidate_id in list(wanted["review_candidate"])[:100]:
+                try:
+                    found = store.get(candidate_id)
+                except KeyError:
+                    continue
+                name = found.get("display_name") or (found.get("reviewed_payload") or {}).get("name")
+                if name:
+                    names[("review_candidate", candidate_id)] = name
+        except Exception:
+            logger.warning("Audit History: Review item names not read", exc_info=True)
     for entry in entries:
         name = names.get((entry.get("entity_type"), str(entry.get("entity_id"))))
         if name:

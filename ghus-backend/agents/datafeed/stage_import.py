@@ -247,12 +247,12 @@ def check_actor(payload: Mapping[str, Any], *, method: str, submitted_at: str) -
 
     problems: list[str] = []
     if not _clean(payload.get("name")):
-        problems.append("Official name is required.")
+        problems.append("Name is required.")
     category = _clean(payload.get("actor_category"))
     type_code = _clean(payload.get("category_type"))
     catalog = load_category_catalog()
     if category not in catalog.by_code:
-        problems.append(f"Organization Category {category or '(empty)'!r} is not one of the 12 categories.")
+        problems.append(f"Category {category or '(empty)'!r} is not one of the 12 categories.")
     elif type_code and not catalog.validates(category, type_code):
         problems.append(f"Category Type {type_code!r} is not a type of {category!r}.")
     if (type_code in CATCH_ALL_TYPE_CODES or payload.get("category_needs_review")) \
@@ -331,7 +331,7 @@ def check_event(payload: Mapping[str, Any]) -> list[str]:
         problems.append(str(exc))
     try:
         if not (_url(payload.get("website")) or _url(payload.get("source_url"))):
-            problems.append("An Official event URL or a Source URL is required.")
+            problems.append("A Website or a Source URL is required.")
         _url(payload.get("registration_url"))
     except DataFeedRefused as exc:
         problems.append(str(exc))
@@ -365,7 +365,7 @@ def check_person(payload: Mapping[str, Any]) -> list[str]:
         problems.append(str(exc))
         urls = []
     if not any(urls):
-        problems.append("A Source URL, an official biography URL or a LinkedIn URL is required.")
+        problems.append("A Source URL, a Public Profile or a LinkedIn address is required.")
     linkedin = _clean(payload.get("linkedin_url"))
     if linkedin and "linkedin.com/" not in linkedin.casefold():
         problems.append("The LinkedIn URL is not a linkedin.com address.")

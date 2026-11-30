@@ -56,6 +56,10 @@ class Account:
         return self.active and permission in self.permissions
 
 
+# A deactivated account: its data is shown nowhere but Users (GHUS, 29 Nov 2026).
+HIDDEN_ACCOUNTS = "SELECT d.user_id FROM compass.user_profile d WHERE d.status = 'deactivated'"
+
+
 class AccountsStore:
     CACHE_SECONDS = 30
 
@@ -535,7 +539,7 @@ class AccountsStore:
             cur.execute("""
                 SELECT o.entity_id, o.owner_user_id::text, p.full_name, o.origin, o.recorded_at
                   FROM compass.record_owner o JOIN compass.user_profile p ON p.user_id = o.owner_user_id
-                 WHERE o.entity_type = %s
+                 WHERE o.entity_type = %s AND p.status <> 'deactivated'
             """, (entity_type,))
             return {eid: {"owner_user_id": uid, "owner": name, "origin": origin, "owned_since": at}
                     for eid, uid, name, origin, at in cur.fetchall()}
@@ -565,6 +569,8 @@ class AccountsStore:
             clauses.append("a.entity_type = %s"); params.append(entity_type)
         if entity_id:
             clauses.append("a.entity_id = %s"); params.append(entity_id)
+        # A deactivated account's actions are not shown anywhere (GHUS, 29 Nov 2026).
+        clauses.append(f"(a.user_id IS NULL OR a.user_id NOT IN ({HIDDEN_ACCOUNTS}))")
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(f"""
@@ -718,18 +724,20 @@ class AccountsStore:
             cur.execute("""
                 SELECT p.full_name, o.origin, o.recorded_at FROM compass.record_owner o
                   JOIN compass.user_profile p ON p.user_id = o.owner_user_id
-                 WHERE o.entity_type = %s AND o.entity_id = %s
+                 WHERE o.entity_type = %s AND o.entity_id = %s AND p.status <> 'deactivated'
             """, (entity_type, entity_id))
             owner = cur.fetchone()
             cur.execute("""
                 SELECT user_label, occurred_at, detail->>'decision' FROM compass.audit_event
                  WHERE action LIKE 'review.%%' AND detail->>'canonical_entity_id' = %s
+                   AND (user_id IS NULL OR user_id NOT IN (""" + HIDDEN_ACCOUNTS + """))
                  ORDER BY audit_id DESC LIMIT 1
             """, (entity_id,))
             verified = cur.fetchone()
             cur.execute("""
                 SELECT user_label, occurred_at FROM compass.audit_event
                  WHERE action = 'browse.edit' AND entity_type = %s AND entity_id = %s
+                   AND (user_id IS NULL OR user_id NOT IN (""" + HIDDEN_ACCOUNTS + """))
                  ORDER BY audit_id DESC LIMIT 1
             """, (entity_type, entity_id))
             edited = cur.fetchone()
@@ -831,9 +839,17 @@ class AccountsStore:
         return {eid: (o["owner_user_id"], o["owner"]) for eid, o in self.owners(entity_type).items()}
 
     def people(self) -> dict[str, str]:
+        """The names of the accounts in use (29 Nov 2026: a deactivated account, or an
+        invitation never accepted, is not listed; Users still shows them)."""
         with self.connect() as conn, conn.cursor() as cur:
-            cur.execute("SELECT user_id::text, full_name FROM compass.user_profile")
+            cur.execute("SELECT user_id::text, full_name FROM compass.user_profile WHERE status = 'active'")
             return dict(cur.fetchall())
+
+    def deactivated_ids(self) -> set[str]:
+        """Accounts whose data is shown nowhere but Users (GHUS, 29 Nov 2026)."""
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT user_id::text FROM compass.user_profile WHERE status = 'deactivated'")
+            return {row[0] for row in cur.fetchall()}
 
     # -- deleted records (Phase 6, migration 710) ------------------------------------
     HIDDEN_CACHE_SECONDS = 20
@@ -874,9 +890,12 @@ class AccountsStore:
                 return []
             cur.execute(f"""
                 SELECT d.deletion_id::text, d.entity_type, d.entity_id::text, d.name, d.snapshot, d.reason,
-                       d.deleted_at, d.purge_after, d.restored_at, d.purged_at, p.full_name, r.full_name,
+                       d.deleted_at, d.purge_after, d.restored_at, d.purged_at,
+                       -- a deactivated account is not named (GHUS, 29 Nov 2026)
+                       CASE WHEN p.status = 'deactivated' THEN NULL ELSE p.full_name END,
+                       CASE WHEN r.status = 'deactivated' THEN NULL ELSE r.full_name END,
                        GREATEST(0, ceil(extract(epoch FROM d.purge_after - now()) / 86400))::int,
-                       o.full_name, d.deleted_by::text
+                       CASE WHEN o.status = 'deactivated' THEN NULL ELSE o.full_name END, d.deleted_by::text
                   FROM compass.deleted_record d
                   JOIN compass.user_profile p ON p.user_id = d.deleted_by
                   LEFT JOIN compass.user_profile r ON r.user_id = d.restored_by

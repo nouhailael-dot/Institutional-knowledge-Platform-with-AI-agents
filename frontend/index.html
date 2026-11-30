@@ -883,12 +883,12 @@ import React,{useState,useEffect,useRef} from "react";
 import {createRoot} from "react-dom/client";
 import htm from "htm";
 import {marked} from "marked";
-import {createReviewPage} from "./review.js?v=20261129b";
-import {createDiscoveryPage} from "./discovery.js?v=20261129b";
+import {createReviewPage} from "./review.js?v=20261129e";
+import {createDiscoveryPage} from "./discovery.js?v=20261129d";
 import {createDateInput, usDate} from "./dates.js?v=20261110b";
-import {createDataFeedPage} from "./datafeed.js?v=20261129b";
-import {createAccountPages} from "./accounts.js?v=20261129a";
-import {createDashboardPage, DASHBOARD_UNSEEN, NAVIGATE} from "./dashboard.js?v=20261129b";
+import {createDataFeedPage} from "./datafeed.js?v=20261129e";
+import {createAccountPages} from "./accounts.js?v=20261129d";
+import {createDashboardPage, DASHBOARD_UNSEEN, NAVIGATE} from "./dashboard.js?v=20261129d";
 import {askConfirm, showMessage} from "./dialog.js?v=20261123a";
 const html = htm.bind(React.createElement);
 const md = (t)=>({dangerouslySetInnerHTML:{__html:marked.parse(t||"")}});
@@ -1143,7 +1143,7 @@ function SessionFoot({account,onProfile}){
     location.assign("/login");
   }
   return html`<div class="sidebar-foot">
-    <button class="session-name" type="button" title="My profile" onClick=${onProfile}>
+    <button class="session-name" type="button" title="My Profile" onClick=${onProfile}>
       ${/* The name, never the email (24 Nov 2026): an email saved as the name asks for the name. */
         String(account.full_name||"").includes("@")||!String(account.full_name||"").trim()
         ?html`<strong>Add your name</strong>`:html`<strong>${account.full_name}</strong>`}</button>
@@ -1230,7 +1230,7 @@ function DeletePanel({kind,r,onDone,onClose}){
       if(!res.ok) throw new Error((d.detail&&d.detail.message)||d.detail||"Could not delete that.");
       onDone(retained
         ? `${r.name} was deleted. It can be restored from Pending Deletion on the Dashboard until ${until}; after that it is removed permanently.`
-        : `${r.name} was deleted from the directory.`);
+        : `${r.name} was deleted from the Directory.`);
     }catch(e){ setErr(String(e.message||e)); setBusy(false); }
   }
   return html`<div class="card pad fade delete-panel" role="alertdialog" aria-label=${`Delete ${r.name}`}>
@@ -1550,7 +1550,7 @@ const RELATION_LABELS={unit_of:["Unit of","Has unit"],operated_by:["Operated by"
 
 function SourcesHistory({kind,r,profile}){
   const lines=[];
-  const origin=r.origin==="AI-Mapped"?"Found by Explore and Map or monitoring":r.origin==="Imported"?"Imported from the Phase 1 map":null;
+  const origin=r.origin==="AI-Mapped"?"Found by Explore and Map or Monitor and Update":r.origin==="Imported"?"Imported from the Phase 1 map":null;
   if(origin) lines.push(origin);
   // What it was mapped for (2 Nov 2026): the sector and hub it sits in, and the
   // spreadsheet it came from when that is recorded.
@@ -1675,37 +1675,37 @@ const EDIT_PATHS={actor:"actors",event:"events",person:"people",hub:"hubs"};
 // [field, label, type, options-key]. Types: text, long, date, select, readonly.
 const EDIT_GROUPS={
   actor:[
-    ["Identity",[["name","Name"],["alt_names","Other names"],["actor_type","Category","select","types"],
+    ["Identity",[["name","Name"],["alt_names","Other Names"],["actor_type","Category","select","types"],
       ["category_type","Category Type"],["website","Website"]]],
     ["Location",[["city","City"],["state","State","select","states"],["country_raw","Country"],
       ["region","Region","select","regions"]]],
-    ["What it does",[["description","Description","long"],["primary_technical_focus","Primary technical focus","long"],
-      ["technical_approach","Technical approach","long"],["current_activities","Current activities","long"],
+    ["What it does",[["description","Description","long"],["primary_technical_focus","Technical Focus","long"],
+      ["technical_approach","Technical Approach","long"],["current_activities","Current Activities","long"],
       ["funding_summary","Funding","long"]]],
     ["Hubs and sector",[["hubs","Hubs","readonly"],["sectors","Sector","readonly"]]],
   ],
   hub:[
     ["Identity",[["name","Name"],["sector","Sector","readonly"],["official_websites","Websites"]]],
-    ["Location",[["primary_city","Primary city"],["state","State"],["country","Country"]]],
-    ["What it is",[["description","Description","long"],["strategic_value_summary","Strategic value","long"],
-      ["core_topic_strengths","Core strengths","long"],
-      ["programs_and_labs_narrative","Programs and labs","long"],["talent_narrative","Talent","long"],
-      ["research_infrastructure_narrative","Research infrastructure","long"],
-      ["industry_integration_narrative","Industry integration","long"],
-      ["international_engagement_narrative","International engagement","long"],
+    ["Location",[["primary_city","City"],["state","State"],["country","Country"]]],
+    ["What it is",[["description","Description","long"],["strategic_value_summary","Strategic Value","long"],
+      ["core_topic_strengths","Core Strengths","long"],
+      ["programs_and_labs_narrative","Programs and Labs","long"],["talent_narrative","Talent","long"],
+      ["research_infrastructure_narrative","Research Infrastructure","long"],
+      ["industry_integration_narrative","Industry Integration","long"],
+      ["international_engagement_narrative","International Engagement","long"],
       ["funding_summary","Funding","long"],["constraints_summary","Constraints","long"]]],
   ],
   event:[
     ["Identity",[["name","Name"],["organizer","Organizer","readonly"],["website","Website"]]],
-    ["When and where",[["start_date","Start date","date"],["end_date","End date","date"],
+    ["When and where",[["start_date","Start Date","date"],["end_date","End Date","date"],
       ["recurring_pattern","Frequency","select","frequencies"],["location","Location"],["access_type","Access"]]],
     ["What it covers",[["description","Description","long"],["thematic_focus","Topic","long"],
       ["expected_attendance","Scale"],["sponsoring_orgs","Sponsors","long"]]],
   ],
   person:[
     ["Identity",[["name","Name"],["title","Title"],["organizations","Organization","readonly"],
-      ["profile_url","Public profile","readonly"],["orcid","ORCID"]]],
-    ["Expertise",[["topics","Sector","readonly"],["research_areas","Research areas","readonly"]]],
+      ["profile_url","Public Profile","readonly"]]],
+    ["Expertise",[["topics","Sector","readonly"],["research_areas","Expertise","readonly"]]],
   ],
 };
 // GHUS Notes: organizations and events (migration 530), people (migration 625).
@@ -1830,13 +1830,13 @@ function Actors({focus,visit}){
     sections=${profile=>[
       shown(sel.description)&&html`<div class="mdesc" key="about"><${RichText} text=${sel.description}/></div>`,
       html`<${Facts} key="facts" items=${[
-        ["Activity",richOf(sel.current_activities,320)],
-        ["Focus",richOf(sel.primary_technical_focus,320)],
+        ["Current Activities",richOf(sel.current_activities,320)],
+        ["Technical Focus",richOf(sel.primary_technical_focus,320)],
         ["Funding",richOf(sel.funding_summary,320)],
-        ["Other names",keep(sel.alt_names)],
-        ["Official website",shown(sel.website)?extLink(sel.website):null],
+        ["Other Names",keep(sel.alt_names)],
+        ["Website",shown(sel.website)?extLink(sel.website):null],
         ...((profile&&profile.relationships)||[]).map(x=>[(RELATION_LABELS[x.type]||[x.type,x.type])[x.outgoing?0:1],keep(x.name)]),
-        ["Events it organizes",profile&&profile.events.length?profile.events.map(e=>e.name+(e.start_date?` (${usDate(e.start_date)})`:"")).join(" · "):null,true],
+        ["Events It Organizes",profile&&profile.events.length?profile.events.map(e=>e.name+(e.start_date?` (${usDate(e.start_date)})`:"")).join(" · "):null,true],
       ]}/>`,
       people&&people.length>0&&html`<${CardSection} key="people" title=${`People (${people.length})`}>
         <${Facts} items=${people.map(x=>[x.name,keep(x.title)||" "])}/></${CardSection}>`,
@@ -1898,18 +1898,18 @@ function Hubs({visit}){
     return html`<${RecordPage} kind="hub" r=${{...sel,id:sel.id||sel.hub_id}} onBack=${()=>setSel(null)} onChanged=${changed} onSaved=${v=>{setSel(x=>({...x,...v}));setVersion(n=>n+1);}}
       tags=${shown(sectorOf(sel))&&html`<div class="mtags"><span class="mtag">${sectorOf(sel)}</span></div>`}
       strip=${[
-        ["Center",[sel.primary_city,hubState(sel)||sel.state].filter(shown).join(" · ")],
+        ["Location",[sel.primary_city,hubState(sel)||sel.state].filter(shown).join(" · ")],
         ["Region",[hubRegion(sel),sel.country].filter(shown).join(" · ")],
         ["Organizations",count?String(count):null],
       ]}
       sections=${[
         shown(sel.description)&&html`<div class="mdesc" key="about"><${RichText} text=${sel.description}/></div>`,
         html`<${Facts} key="facts" items=${[
-          ["Strategic value",richOf(sel.strategic_value_summary,300)],
-          ["Core strengths",richOf(sel.core_topic_strengths,300)],
+          ["Strategic Value",richOf(sel.strategic_value_summary,300)],
+          ["Core Strengths",richOf(sel.core_topic_strengths,300)],
           ["Funding",richOf(sel.funding_summary,300)],
           ["Constraints",richOf(sel.constraints_summary,300)],
-          [sites.length>1?"Official websites":"Official website",sites.length?html`${sites.map(u=>html`<div key=${u}>${extLink(u)}</div>`)}`:null],
+          [sites.length>1?"Websites":"Website",sites.length?html`${sites.map(u=>html`<div key=${u}>${extLink(u)}</div>`)}`:null],
         ]}/>`,
         narratives.length>0&&html`<${CardSection} key="narr" title="In depth">
           ${narratives.map(([k,label])=>html`<details class="pf-narr" key=${k}>
@@ -2010,7 +2010,7 @@ function Events({focus,visit}){
       html`<${Facts} key="facts" items=${[
         ["Topic",keep(sel.thematic_focus)],["Organizer",keep(sel.organizer)],
         ["Scale",keep(sel.expected_attendance)],["Sponsors",keep(sel.sponsoring_orgs)],["Access",keep(sel.access_type)],
-        ["Official website",shown(sel.website)?extLink(sel.website):null],
+        ["Website",shown(sel.website)?extLink(sel.website):null],
       ]}/>`,
       shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`]}/>`;
   return html`${notice&&html`<div class="selnote" role="status">${notice}</div>`}<${Directory} kind="event" onChanged=${changed} noun="event" plural="events" nameLabel="Event" rows=${events} exportName="events"
@@ -2062,12 +2062,12 @@ function People({focus,visit}){
     ]}
     sections=${[
       html`<${Facts} key="facts" items=${[
-        ["Research areas",keep(sel.research_areas.filter(shown).join(", "))],["ORCID",keep(sel.orcid)],
+        ["Expertise",keep(sel.research_areas.filter(shown).join(", "))],
       ]}/>`,
       shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`]}/>`;
   return html`${notice&&html`<div class="selnote" role="status">${notice}</div>`}<${Directory} kind="person" onChanged=${changed} noun="person" plural="people" nameLabel="Person" rows=${people} exportName="people"
     onOpen=${setSel}
-    empty="No people in the database yet. People found in Build the Map appear here once they are verified into the database."
+    empty="No people in the database yet. People found in Explore and Map appear here once they are verified into the database."
     search=${{placeholder:"Search name, title, employer, expertise…",
       text:p=>[p.name,p.title,...p.organizations,...p.topics,...p.research_areas].join(" ")}}
     filters=${[
@@ -2113,15 +2113,15 @@ const MGROUPS=[["actor","Organizations","accent"],["person","People","teal"],
 const MDISPLAY_GROUPS=MGROUPS.filter(([k])=>k!=="person");
 const MFIELDS={
   actor:[["actor_type","Category"],["category_type","Category Type"],["country","Country"],["location_city","City"],["state","State"],
-         ["region","Region"],["primary_technical_focus","Focus"],
-         ["funding_summary","Funding"],["current_activities","Activity"]],
+         ["region","Region"],["primary_technical_focus","Technical Focus"],
+         ["funding_summary","Funding"],["current_activities","Current Activities"]],
   // People: LinkedIn only, no biography or affiliation note (30 Oct and 2 Nov 2026).
   person:[["title","Title"],["organization_name","Organization"],["organization_location","Location"],
-          ["expertise","Expertise"],["work_evidence","Relevant work"],["_um6p_ocp","UM6P/OCP"],["email","Email"]],
-  event:[["event_type","Type"],["next_date","Date"],["date_status","Status"],["event_format","Format"],
-         ["location","Location"],["organizer","Organizer"],["recurring_pattern","Frequency"],["previous_edition","Previous edition"],
+          ["expertise","Expertise"],["work_evidence","Relevant Work"],["_um6p_ocp","UM6P/OCP Connection"],["email","Email"]],
+  event:[["event_type","Event Type"],["next_date","Date"],["date_status","Status"],["event_format","Format"],
+         ["location","Location"],["organizer","Organizer"],["recurring_pattern","Frequency"],["previous_edition","Previous Edition"],
          ["expected_attendance","Scale"],["audience","Audience"],["sector","Sector"],["thematic_focus","Topic"],
-         ["_um6p_ocp","UM6P/OCP"],
+         ["_um6p_ocp","UM6P/OCP Connection"],
          // Older maps recorded these before the Architecture V2 event fields.
          ["sponsoring_orgs","Sponsors"],["access_type","Access"]],
 };
@@ -2139,13 +2139,17 @@ const titleWords=v=>{
   const words=v.trim().split(/\s+/);
   if(words.length>6) return capFirst(v);
   // SMALL_WORDS: the Directory's list (and, of, the...), lower case unless first.
-  return words.map((w,i)=>w.split("/").map(part=>i&&SMALL_WORDS.has(part.toLowerCase())?part.toLowerCase()
-    :/[A-Z]/.test(part.slice(1))?part:part.charAt(0).toUpperCase()+part.slice(1)).join("/")).join(" ");
+  const word=(part,i)=>i&&SMALL_WORDS.has(part.toLowerCase())?part.toLowerCase()
+    :/[A-Z]/.test(part.slice(1))?part:part.charAt(0).toUpperCase()+part.slice(1);
+  return words.map((w,i)=>w.split("/").map(part=>part.split("-").map((x,j)=>word(x,i||j)).join("-")).join("/")).join(" ");
 };
 // Notes the research left in a value ("(per source context, September 2026 article)",
 // "... truncated in the supplied text"): not data, so not shown (29 Nov 2026).
 const withoutAgentNotes=v=>typeof v!=="string"?v:v
   .replace(/\s*\((?:per |according to |based on |source[ds]? |as stated )[^)]*\)/gi,"")
+  .replace(/,?\s+(?:though|but|however,?) the (?:supplied|provided) (?:source|text|page|content)[^.]*/gi,"")
+  .replace(/,?\s+per (?:the |its |an? )?(?:source article|article|source|organi[sz]er(?:'s)?(?: official)?(?: web)?(?: site| website)?|event(?:'s)? (?:official )?(?:site|website|page|eventbrite listing)|official (?:event )?(?:site|website)|eventbrite listing)(?: title| listing| page)?(?=[\s,.;:)]|$)/gi,"")
+  .replace(/,\s*(['"’”])\s*\./g,"$1.").replace(/,\s*\./g,".")
   .split(/(?<=[.!?])\s+/).filter(x=>!/\b(supplied|provided) (text|content|page|excerpt)s?\b/i.test(x)).join(" ").trim();
 // An edition's dates as src/map_agent/event_dates.py dates_text writes them:
 // "11/16/2026", "11/16/2026 – 11/19/2026", "02/2026", "2026 (Exact Date Not Found)".
@@ -2339,13 +2343,15 @@ function orgFacts(actor){
    "Why COMPASS Identified This ..." folded at the bottom with its sources. */
 const hostOf=u=>{try{return new URL(u).hostname.replace(/^www\./,"");}catch{return u;}};
 const extLink=(u,label,bad)=>html`<a class=${bad?"bad":""} href=${u} target="_blank" rel="noopener noreferrer">${label||hostOf(u)} ↗</a>`;
-// One spelling on every card (GHUS, 11 Nov 2026): an agent's "not found" reads Not Found.
-const notFoundAs=v=>typeof v==="string"&&/^\s*not[ _]found\s*\.?\s*$/i.test(v)?"Not Found":v;
+// A card value as text: "not found" reads Not Found (GHUS, 11 Nov 2026), and the research's
+// own notes ("(per organiser)", "per the source article") are not shown (29 Nov 2026).
+const cardValue=v=>typeof v!=="string"?v:(/^\s*not[ _]found\s*\.?\s*$/i.test(v)?"Not Found":withoutAgentNotes(v));
 // A published tie "=228" reads "#228 (tied, Global)"; a band "201–250" stays as published.
 const rankLabel=r=>{const t=String(r.rank||"").trim(), tied=t.startsWith("="), n=tied?t.slice(1):t;
   return `${/^\d/.test(n)?"#"+n:n} (${tied?"tied, ":""}${r.scope==="subject"?r.subject:"Global"})`;};
 function Facts({items}){
-  const shown=items.filter(([,v])=>v!=null&&v!==""&&!(Array.isArray(v)&&!v.length)).map(([k,v,w])=>[k,notFoundAs(v),w]);
+  const shown=items.map(([k,v,wide])=>[k,cardValue(v),wide])
+    .filter(([,v])=>v!=null&&v!==""&&!(Array.isArray(v)&&!v.length));
   if(!shown.length) return null;
   return html`<div class="mfg">${shown.map(([k,v,wide])=>html`<div class=${"f"+(wide?" wide":"")} key=${k}>
     <div class="k">${k}</div><div class="v">${v}</div></div>`)}</div>`;
@@ -2359,9 +2365,12 @@ function badgeText(e){
     const w=name.split(/\s+/).filter(Boolean);
     return ((w[0]||"")[0]||"")+(w.length>1?(w[w.length-1][0]||""):"");
   }
+  const PLACE=/^(US|USA|UK|EU|DC|NYC)$/;
+  const lead=name.split(/[\s\u2013\u2014-]+/)[0].replace(/[^A-Za-z0-9&]/g,"");
+  if(lead.length>=2&&lead.length<=6&&/[A-Z]/.test(lead)&&lead===lead.toUpperCase()&&!/^\d+$/.test(lead)&&!PLACE.test(lead)) return lead;
   const br=name.match(/\(([^)]+)\)/);
   if(br){const a=br[1].split(/\s+/)[0].replace(/[^A-Za-z0-9&]/g,"");
-    if(a.length>=2&&a.length<=6&&a===a.toUpperCase()) return a;}
+    if(a.length>=2&&a.length<=6&&/[A-Z]/.test(a)&&a===a.toUpperCase()&&!PLACE.test(a)) return a;}
   return name.replace(/\([^)]*\)/g,"").split(/[\s-]+/).filter(w=>/^[A-Za-z]/.test(w)&&!BADGE_SKIP.test(w))
     .map(w=>w[0]).join("").slice(0,4).toUpperCase();
 }
@@ -2375,7 +2384,7 @@ function CardTags({e}){
 }
 // The grey strip of short facts under the header; long facts go below the description.
 function CardStrip({items}){
-  const shown=items.filter(([,v])=>v!=null&&v!=="").map(([k,v])=>[k,notFoundAs(v)]);
+  const shown=items.map(([k,v])=>[k,cardValue(v)]).filter(([,v])=>v!=null&&v!=="");
   if(!shown.length) return null;
   return html`<div class="mstrip">${shown.map(([k,v])=>html`<div class="sf" key=${k}>
     <div class="sk">${k}</div><div class="sv">${v}</div></div>`)}</div>`;
@@ -2409,14 +2418,14 @@ function OrgCardBody({e,deadWeb}){
     ]}/>
     ${e.description&&html`<div class="mdesc">${withoutAgentNotes(e.description)}</div>`}
     <${Facts} items=${[
-      ["Activity",e.current_activities],
-      ["Focus",e.primary_technical_focus],
+      ["Current Activities",e.current_activities],
+      ["Technical Focus",e.primary_technical_focus],
       ["Funding",e.funding_summary],
       ...long.map(d=>[d.label,d.value]),
       ["Rankings",ranked.length?html`${ranked.map((r,i)=>html`<a key=${i} class="mpill" href=${r.source_url} target="_blank" rel="noopener noreferrer">${r.system} ${rankLabel(r)}</a>`)}`:null],
-      ["Other names",e.other_names],
-      ["Africa / Morocco connections",e.international_connections],
-      ["Official website",e.website?extLink(e.website,null,deadWeb):null],
+      ["Other Names",e.other_names],
+      ["International / Africa / Morocco Connection",e.international_connections],
+      ["Website",e.website?extLink(e.website,null,deadWeb):null],
     ]}/>
     ${more.length>0&&html`<div class="madd">
       <div class="mhead">Additional information</div>
@@ -2440,23 +2449,23 @@ function EventCardBody({e}){
     ${e.description&&html`<div class="mdesc">${withoutAgentNotes(e.description)}</div>`}
     <${Facts} items=${[
       ["Topic",e.thematic_focus],["Organizer",e.organizer],
-      ["Previous edition",e.previous_edition?eventDates(e.previous_edition):null],
+      ["Previous Edition",e.previous_edition?eventDates(e.previous_edition):null],
       ["Scale",e.expected_attendance],["Audience",e.audience],
-      ["UM6P/OCP",um6pOcp(e)],["Sponsors",e.sponsoring_orgs],["Access",e.access_type],
-      ["Official website",e.website?extLink(e.website):null],
+      ["UM6P/OCP Connection",um6pOcp(e)],["Sponsors",e.sponsoring_orgs],["Access",e.access_type],
+      ["Website",e.website?extLink(e.website):null],
     ]}/>`;
 }
 function PersonCardBody({e}){
   const link=personLink(e);
   return html`
     <${CardStrip} items=${[
-      ["Role",e.title],["Organization",e.organization_name],["Location",e.organization_location],
+      ["Title",e.title],["Organization",e.organization_name],["Location",e.organization_location],
       [link&&link.label==="Profile page"?"Profile":"LinkedIn",link?extLink(link.url,link.label):null],
     ]}/>
     ${e.description&&html`<div class="mdesc">${e.description}</div>`}
     <${Facts} items=${[
-      ["Expertise",e.expertise],["Relevant work",e.work_evidence],
-      ["UM6P/OCP",um6pOcp(e)],["Email",e.email],
+      ["Expertise",e.expertise],["Relevant Work",e.work_evidence],
+      ["UM6P/OCP Connection",um6pOcp(e)],["Email",e.email],
     ]}/>`;
 }
 const STRENGTH={strong:"Strong match",moderate:"Moderate match"};
@@ -2624,7 +2633,7 @@ function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onRevi
 
   // Verify is verify (GHUS, 23 Nov 2026): one click saves the card to Compass, with
   // nothing asked. The server fills the sector and records who verified. A card marked
-  // ready the old way is not saved yet, so it offers "Save to Compass", also one click.
+  // ready the old way is saved by the same Verify (29 Nov 2026: no separate state).
   async function verify(){
     if(reviewDisabled||reviewing) return;
     setConfirmReject(false);
@@ -2656,8 +2665,7 @@ function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onRevi
       <div class="mhmain">
         <div class="mn">${ename(e)}</div>
         <div class="mstatus">
-          ${savedDone?html`<span class=${"chip "+(saved.outcome==="directory"?"green":"amber dot")}>${saved.outcome==="directory"?"✓ In the directory":"In Review Results"}</span>`
-            :ready?html`<span class="chip amber dot">Verified, not saved yet</span>`
+          ${savedDone?html`<span class=${"chip "+(saved.outcome==="directory"?"green":"amber dot")}>${saved.outcome==="directory"?"✓ In the Directory":"In Review Results"}</span>`
             :parked?html`<span class="chip orange dot">Parked</span>`:html`<span class="chip amber dot">Pending Review</span>`}
           ${e._rank&&html`<span class="rank" title="Rank on this map">${e._rank}</span>`}
           ${badge}
@@ -2674,7 +2682,7 @@ function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onRevi
             onClick=${()=>review(parked?"unpark":"park")}>${parked?"Unpark":"Park"}</button>
         <button class="example mprimary" type="button" disabled=${reviewing||reviewDisabled||confirmReject}
           title="You checked it and its sources: save it to the Ecosystem Directory"
-          onClick=${verify}>${reviewing?html`<span class="spin"></span>`:ready?"Save to Compass":"Verify"}</button>
+          onClick=${verify}>${reviewing?html`<span class="spin"></span>`:"Verify"}</button>
       </div>`}
     </div>
     ${saved&&saved.outcome!=="directory"&&html`<div class=${saved.outcome==="not_saved"?"whynot":"hint"} style=${{margin:"0 0 8px"}}>
@@ -2763,7 +2771,7 @@ function CarriedRows({rows,onChange,onDismiss}){
 const KIND_LABEL={actor:"Organization",event:"Event",person:"Person"};
 // " by Name" once accounts record who acted; nothing while it reads "Not recorded".
 const byWhom=by=>by&&!String(by).startsWith("Not recorded")?` by ${by}`:"";
-const OUTCOME_TEXT={directory:"Will be added to the directory",review:"Will go to Review Results",
+const OUTCOME_TEXT={directory:"Will be added to the Directory",review:"Will go to Review Results",
   not_saved:"Can't be saved yet"};
 function SavePanel({jobId,items,onSaved,onClose}){
   const [sectors,setSectors]=useState([]);
@@ -3097,7 +3105,7 @@ function BuildMap({carried,onCarriedChange,onDiscovery}){
     try{
       const r=await post("/api/map/"+jobId+"/discovery-brief",{});
       const d=await r.json();
-      if(!r.ok) throw new Error(d.detail||"Could not propose a monitoring request.");
+      if(!r.ok) throw new Error(d.detail||"Could not propose a Find New Records request.");
       if(d.cost) setCost(d.cost);
       // Straight to Discovery: the request is edited there, not under the map.
       if(onDiscovery) onDiscovery({...d,edited:false});
@@ -3392,7 +3400,7 @@ function BuildMap({carried,onCarriedChange,onDiscovery}){
       ${saving&&html`<${SavePanel} jobId=${jobId} items=${readyItems} onClose=${()=>setSaving(false)}
         onSaved=${d=>{setRes(d.result);setCost(d.cost);setSaving(false);
           const n=k=>d.saved.filter(x=>x.outcome===k).length;
-          setSaveSummary([n("directory")&&`${n("directory")} added to the directory`,
+          setSaveSummary([n("directory")&&`${n("directory")} added to the Directory`,
             n("review")&&`${n("review")} sent to Review Results`,n("not_saved")&&`${n("not_saved")} not saved`]
             .filter(Boolean).join(" · "));}}/>`}
       ${saveSummary&&html`<div class="selnote" role="status" style=${{marginTop:"14px"}}>${saveSummary}</div>`}
@@ -3443,7 +3451,7 @@ function Browse({visit}){
   const V={actors:Actors,hubs:Hubs,events:Events,people:People}[k];
   return html`<div>
     <h1 class="hero-h">Ecosystem Directory</h1>
-    <p class="start-lead">Find verified organizations, hubs, people, and events. View and edit
+    <p class="start-lead">Find organizations, hubs, people, and events. View and edit
       profiles, and add GHUS Notes.</p>
     <div class="subnav">
       ${[["actors","Organizations"],["hubs","Hubs"],["people","People"],["events","Events"]].map(([x,label])=>html`<button key=${x} class=${k===x?"active":""}
