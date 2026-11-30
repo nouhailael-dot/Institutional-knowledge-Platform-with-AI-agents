@@ -83,7 +83,6 @@ def _build_person_doc(row: dict[str, object]) -> str:
     _append(lines, "Name", row.get("full_name"))
     _append(lines, "Title", row.get("title"))
     _append(lines, "LinkedIn", row.get("linkedin_url"))
-    _append(lines, "ORCID", row.get("orcid"))
     _append(lines, "Country code", row.get("country_code"))
     _append(lines, "Bio", row.get("bio"))
     return "\n".join(lines)
@@ -161,7 +160,6 @@ ENTITY_SPECS: dict[str, EntitySpec] = {
             "full_name",
             "title",
             "email",
-            "orcid",
             "bio",
             "tel_num",
             "country_code",

@@ -59,7 +59,8 @@ def operations(store, map_db=None) -> list[dict]:
     """Every paid operation known to Compass, attributed and labelled. ``map_db`` is
     an open sqlite3 connection to the map store (or None)."""
     people = store.people()
-    events = store.usage_events()
+    hidden = store.deactivated_ids() if hasattr(store, "deactivated_ids") else set()
+    events = [e for e in store.usage_events() if e.get("user_id") not in hidden]
     by_kind: dict[str, dict[str, dict]] = defaultdict(dict)
     for e in events:
         by_kind[e["kind"]][e["reference"]] = e
@@ -153,12 +154,35 @@ def operations(store, map_db=None) -> list[dict]:
 
     for ref, e in by_kind["ask"].items():
         uid, name = person(e["user_id"])
+        cost, priced = ask_cost(e)
         ops.append({"source": "ask_usage", "reference": ref, "feature": FEATURES["ask"], "user_id": uid, "user": name,
                     "trigger": "manual", "attributed_because": "asked", "started_at": _when(e["occurred_at"]),
-                    "status": "answered", "cost_usd": round(e["cost_usd"] or 0, 6),
-                    "basis": "priced from tokens" if e["cost_basis"] == "usage_priced" else "not priced",
+                    "status": "answered", "cost_usd": round(cost or 0, 6),
+                    "basis": "priced from tokens" if priced else "not priced",
                     "tokens": (e["input_tokens"] or 0) + (e["output_tokens"] or 0)})
-    return ops
+    # Nothing a deactivated account started is shown (GHUS, 29 Nov 2026).
+    return [op for op in ops if op.get("user_id") not in hidden]
+
+
+def ask_cost(event: dict) -> tuple[float | None, bool]:
+    """An Ask answer's cost: as recorded when it was priced, else from its recorded
+    tokens at its model's price (29 Nov 2026: every answer used a model the price
+    list did not have, so all read $0.00 "not priced")."""
+    if event.get("cost_basis") == "usage_priced" and event.get("cost_usd") is not None:
+        return float(event["cost_usd"]), True
+    from src.map_agent.costs import PRICES
+    detail = event.get("detail") or {}
+    if isinstance(detail, str):
+        import json
+        try:
+            detail = json.loads(detail)
+        except ValueError:
+            detail = {}
+    rate = PRICES.get(detail.get("model") or "")
+    tokens_in, tokens_out = event.get("input_tokens"), event.get("output_tokens")
+    if not rate or tokens_in is None or tokens_out is None:
+        return None, False
+    return (int(tokens_in) * rate["input"] + int(tokens_out) * rate["output"]) / MICRO, True
 
 
 _OLDEST = datetime.min.replace(tzinfo=timezone.utc)

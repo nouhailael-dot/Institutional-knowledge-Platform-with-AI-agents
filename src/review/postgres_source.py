@@ -2250,6 +2250,17 @@ class PostgresReviewSource:
                 (row for row in candidates.values() if row.get("match_key") == match),
                 None,
             )
+        # The same person or event from the same run under another page address (a
+        # profile page and a directory page): the same name in one run is one record
+        # (29 Nov 2026). Only within one run, and only for a full name of two words or more.
+        name = _name_key(incoming.get("payload", {}).get("name"))
+        if existing is None and match and len(name.split()) >= 2:
+            existing = next(
+                (row for row in candidates.values()
+                 if (row.get("match_key") or ())[:2] == tuple(match[:2])
+                 and _name_key(row.get("payload", {}).get("name")) == name),
+                None,
+            )
         if existing is None:
             candidates[incoming["source_key"]] = incoming
             return []
@@ -2263,6 +2274,11 @@ class PostgresReviewSource:
         if incoming["duplicate_state"] != "not_checked":
             existing["duplicate_state"] = incoming["duplicate_state"]
         return [] if existing is incoming or existing.get("source_key") == incoming["source_key"]             else [incoming["source_key"]]
+
+
+def _name_key(name: Any) -> str:
+    """A name as the same name: case, punctuation and spacing do not count."""
+    return " ".join(re.sub(r"[^\w\s]", " ", str(name or "")).casefold().split())
 
 
 def _page_key(url: Any) -> str:

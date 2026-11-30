@@ -626,7 +626,7 @@ DIRECTORY_EDIT_COLUMNS = {
     "event": {k: k for k in ("name", "event_type", "website", "start_date", "end_date",
                              "recurring_pattern", "location", "access_type", "description",
                              "thematic_focus", "expected_attendance", "sponsoring_orgs")},
-    "person": {"name": "full_name", "title": "title", "orcid": "orcid"},
+    "person": {"name": "full_name", "title": "title"},   # ORCID removed (migration 840)
     "hub": {k: k for k in ("name", "official_websites", "primary_city", "state", "country",
                            "description", "strategic_value_summary", "core_topic_strengths",
                            "programs_and_labs_narrative", "talent_narrative",
@@ -640,7 +640,7 @@ DIRECTORY_EDIT_ACTOR_FACTS = ("primary_technical_focus", "technical_approach",
                               "current_activities", "technology_ip_notes", "key_constraints",
                               "funding_summary", "primary_lifecycle_role")
 DIRECTORY_EDIT_FACT_TYPE = "ghus_edit"
-_DIRECTORY_SHORT = {"name", "full_name", "title", "orcid", "website", "location_city", "country",
+_DIRECTORY_SHORT = {"name", "full_name", "title", "website", "location_city", "country",
                     "category_type", "event_type", "recurring_pattern", "location",
                     "access_type", "expected_attendance", "primary_city", "state",
                     "primary_lifecycle_role"}
