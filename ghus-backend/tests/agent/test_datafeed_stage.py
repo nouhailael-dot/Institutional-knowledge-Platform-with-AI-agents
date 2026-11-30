@@ -452,6 +452,25 @@ def test_a_possible_duplicate_is_never_added_twice(monkeypatch):
     assert out[0]["outcome"] == "possible_duplicate" and "not added twice" in out[0]["reason"]
 
 
+def test_a_record_the_writer_holds_for_review_is_not_reported_as_stored(monkeypatch):
+    # 30 Nov 2026: the Everglades REC matched University of Florida by its ufl.edu
+    # address; the writer held it for review and returned UF's id, which was reported
+    # as "matched_existing", so the map card said "In the directory".
+    from agents.review import admission
+
+    monkeypatch.setattr(admission, "apply_review_decision",
+                        lambda s, d, *, import_verification=None: {
+                            "canonical_entity_id": "uf-1", "promotion_action": "queued_for_review"})
+    b = batch(admission="directory", attestation={"source": True, "authorized": True},
+              rows=[actor_row(2)])
+    b["rows"][0]["match"] = {"kind": "existing", "entity_id": "uf-1"}
+    result = {"batch_key": "k", "rows": [{"row_number": 2, "outcome": "staged",
+                                          "source_table": "search_candidate", "source_id": "c1"}]}
+    out = feed.admit_directory(type("S", (), {"rollback": lambda self: None})(), b, result)
+    assert out[0]["outcome"] == "possible_duplicate" and "not added twice" in out[0]["reason"]
+    assert "entity_id" not in out[0]
+
+
 @needs_db
 def test_a_map_event_without_an_exact_date_is_staged_and_verified_with_edits_and_notes(session):
     """GHUS feedback, 11 Nov 2026, end to end on the test database: Beyond Africa
