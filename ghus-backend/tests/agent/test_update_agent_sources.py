@@ -196,3 +196,14 @@ def test_a_box_the_pages_leave_missing_is_filled_from_a_register_with_a_checked_
     assert found["source_type"] == "registry" and found["confidence"] == "high"
     step = next(s for s in read.followups if s["step"] == "registers")
     assert step["found"] == ["ownership_and_size"]
+
+
+# ------------------------------------------------------------ the measure
+def test_the_report_names_where_each_value_came_from():
+    from scripts.update_agent_report import source_kind
+
+    assert source_kind("https://www.wikidata.org/wiki/Q1", "https://cmu.edu") == "register: Wikidata"
+    assert source_kind("https://www.nsf.gov/awardsearch/showAward?AWD_ID=1", "x.org") == "register: NSF"
+    assert source_kind("https://www.cmu.edu/about", "https://www.cmu.edu") == "its own site"
+    assert source_kind("https://news.example.com/a", "https://cmu.edu") == "another website"
+    assert source_kind(None, "https://cmu.edu") == "no source"
