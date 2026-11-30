@@ -118,7 +118,9 @@
       # 10.00 was refused when a request was saved.
       "actor_updates":
         {
-          "max_usd_per_actor": 0.75,
+          # 29 Nov 2026: every missing box is looked for in its own site, the public
+          # registers and the web (update_reader.py): GHUS, "a higher cost is fine".
+          "max_usd_per_actor": 1.50,
           "max_actors_per_request": 20,
           "max_usd_per_request_run": 5.00,
           "stale_after_days": 365,

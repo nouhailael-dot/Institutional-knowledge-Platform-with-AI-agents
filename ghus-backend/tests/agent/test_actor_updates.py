@@ -156,11 +156,19 @@ def test_missing_reads_only_empty_boxes_and_waits_before_rechecking_not_found():
         "recent_activity": {"collection_state": "not_found", "fact_value": None,
                             "retrieved_at": (NOW - timedelta(days=200)).isoformat()},
     }
-    read, skipped = plan_fields("missing", SCHEMA, current, today=NOW, limits=LIMITS)
+    # Every source funding can be found in was tried 10 days ago: it waits.
+    everywhere = {"funding_signal": ["own_site", "register:nsf_awards", "register:usaspending",
+                                     "search:\"X\" grant"]}
+    read, skipped = plan_fields("missing", SCHEMA, current, today=NOW, limits=LIMITS,
+                                tried=everywhere)
     assert read == ["recent_activity", "ownership_and_size"]
     reasons = {s["field"]: s["reason"] for s in skipped}
     assert reasons["location"] == "Already has a value."
     assert "10 days ago" in reasons["funding_signal"]
+    # 29 Nov 2026: with no record of what was tried (an earlier update read only its own
+    # pages), the registers and searches are untried, so it is looked for again now.
+    read, _ = plan_fields("missing", SCHEMA, current, today=NOW, limits=LIMITS)
+    assert read == ["funding_signal", "recent_activity", "ownership_and_size"]
 
 
 def test_outdated_reads_only_stale_values_and_time_sensitive_ones_sooner():

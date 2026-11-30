@@ -9,26 +9,47 @@ check and evidence rules as the Light Pull (``light_pull_reader``). Discovery's
 Light Pull for new candidates keeps its bound.
 
 ``improve_description`` (``description_upgrade``) runs on what this reader read.
+
+29 Nov 2026 (GHUS: "bring the most data, a higher cost is fine"): for every box
+still missing after its own pages, the reader looks further, in this order:
+
+1. more of its own site - the pages whose links (or, failing that, whose sitemap
+   addresses) best match the missing boxes (``field_specs`` page hints);
+2. the public registers that can state those boxes - Wikidata, ROR, NSF,
+   USAspending, IRS filings, SEC - only records provably this organization
+   (``registries``), exact and free;
+3. the web: each missing box's searches in turn (``field_specs``), until one
+   finds it, pages naming the organization in full only.
+
+Every answer, from any source, carries quotes checked against the page it names
+and passes the same evidence rules; nothing is inferred.
 """
 
 from __future__ import annotations
 
+from agents.collection import field_specs
 from agents.collection.light_pull_reader import LightPullReader
 
 UPDATE_MAX_PAGES = 10
 UPDATE_TOPIC_PAGES = 3
 UPDATE_PAGE_CHARS = 12000
-UPDATE_FOLLOWUP_PAGES = 4
+UPDATE_FOLLOWUP_PAGES = 6
 UPDATE_MAX_TOKENS = 6000
+UPDATE_SEARCHES_PER_BOX = 2
 
 
 class UpdateReader(LightPullReader):
-    """A Light Pull reader that reads more of the organization's own pages."""
+    """A Light Pull reader that reads more of the organization's own pages, then the
+    public registers, then the web, for every box still missing."""
 
     max_pages = UPDATE_MAX_PAGES
     topic_pages = UPDATE_TOPIC_PAGES
     page_chars = UPDATE_PAGE_CHARS
     followup_pages = UPDATE_FOLLOWUP_PAGES
+    seek_all_missing = True
+    use_registries = True
+    searches_per_box = UPDATE_SEARCHES_PER_BOX
+    evidence_searches = field_specs.searches()
 
     def __init__(self, client, fetch, *, max_tokens: int = UPDATE_MAX_TOKENS, **kwargs):
         super().__init__(client, fetch, max_tokens=max_tokens, **kwargs)
