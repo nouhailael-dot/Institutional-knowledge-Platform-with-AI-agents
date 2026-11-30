@@ -559,6 +559,11 @@ class PostgresReviewSource:
         retired: dict[str, str] = {}
         runs_by_actor: dict[str, list[tuple[dict[str, Any], dict[str, Any] | None]]] = {}
         for card in cards:
+            if card["agent_metadata"].get("record_status") == "rejected":
+                # A rejected organization (an aggregate set aside, 30 Nov 2026) is
+                # shown nowhere: its update cards leave Review with it.
+                retired[card["source_key"]] = "rejected_record"
+                continue
             topic = topic_for(card["agent_metadata"])
             if topic is not None and topic.get("active") is False:
                 retired[card["source_key"]] = "inactive_sector"
@@ -662,6 +667,15 @@ class PostgresReviewSource:
     def _fold_profiles(self, db, columns, runs_by_actor, raised_by_actor, topics, hub_context,
                        retired):
         profiles, folded = [], []
+        # The sectors each organization is in (30 Nov 2026): the update card showed
+        # "Not Applicable" for Sector because its payload never carried one.
+        actor_sectors: dict[str, list[str]] = {}
+        if runs_by_actor and "actor" in columns:
+            for row in db.execute(
+                f"SELECT a.actor_id::text AS actor_id, {self._actor_sectors_sql(columns)} AS sectors "
+                "FROM actor a WHERE a.actor_id::text = ANY(%s)", (list(runs_by_actor),)
+            ).fetchall():
+                actor_sectors[row["actor_id"]] = [str(c).upper() for c in (row["sectors"] or []) if c]
         for actor_id, runs in runs_by_actor.items():
             runs.sort(key=lambda pair: pair[0].get("created_at") or 0, reverse=True)
             latest, topic = runs[0]
@@ -722,6 +736,12 @@ class PostgresReviewSource:
             source_key = f"postgres:actor_updates:{actor_id}:{meta['run_id']}"
             mine = [key for key in dict.fromkeys(mine) if key != source_key]
             folded.extend(mine)
+            payload = dict(latest["payload"])
+            run_sector = str((topic or {}).get("code") or meta.get("topic_code") or "").upper()
+            sector_codes = list(dict.fromkeys(
+                [*([run_sector] if run_sector else []), *actor_sectors.get(actor_id, [])]))
+            if sector_codes and not payload.get("primary_sector"):
+                payload["primary_sector"] = sector_codes[0]   # the sector the update read under
             profiles.append({
                 "source_key": source_key,
                 # The cards this profile now shows: earlier per-run cards, the
@@ -731,10 +751,11 @@ class PostgresReviewSource:
                 "source_index": f"actor-updates:{actor_id}:{meta['run_id']}",
                 "source_description": latest["source_description"],
                 "entity_type": "actor",
-                "payload": dict(latest["payload"]),
+                "payload": payload,
                 "evidence": evidence,
                 "agent_metadata": {
                     "source_table": "actor_update", "review_kind": "actor_profile",
+                    "sector_codes": sector_codes,
                     "entity_id": actor_id, "run_id": meta["run_id"],
                     "record_status": meta.get("record_status"),
                     "topic_id": topic_id, "topic_name": (topic or {}).get("name"),
@@ -1594,6 +1615,7 @@ class PostgresReviewSource:
                 "   OR COALESCE(to_jsonb(a)->>'alt_names', to_jsonb(a)->>'alternate_names', '') ILIKE %s) "
                 " AND COALESCE(to_jsonb(a)->>'merged_into_actor_id','') = '' "
                 " AND COALESCE(to_jsonb(a)->>'actor_category','') <> 'aggregate' "
+                " AND COALESCE(to_jsonb(a)->>'status','') <> 'rejected' "
                 " AND (NOT %s OR COALESCE(to_jsonb(a)->>'website','') <> '') "
                 " AND (%s::text IS NULL OR to_jsonb(a)->>'actor_category' = %s::text) "
                 " AND (%s::text IS NULL OR upper(COALESCE(to_jsonb(a)->>'state_code', "

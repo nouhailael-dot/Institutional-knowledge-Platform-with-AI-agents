@@ -45,6 +45,8 @@ SELECT a.entity_type, a.entity_id, a.action, a.decided_at,
   LEFT JOIN person p ON a.entity_type = 'person' AND p.person_id::text = a.entity_id
   LEFT JOIN event e ON a.entity_type = 'event' AND e.event_id::text = a.entity_id
  WHERE COALESCE(ac.name, p.full_name, e.name, a.payload_name) IS NOT NULL
+   -- A rejected organization (an aggregate set aside, 30 Nov 2026) is shown nowhere.
+   AND COALESCE(to_jsonb(ac)->>'status', '') <> 'rejected'
  ORDER BY a.decided_at DESC
  LIMIT %(limit)s
 """

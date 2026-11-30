@@ -390,6 +390,8 @@ def load_hubs() -> list[dict]:
         SELECT h.*, t.name AS sector,
                (SELECT count(*) FROM hub_actor ha JOIN actor a
                   ON a.actor_id = ha.actor_id AND a.merged_into_actor_id IS NULL
+                 -- A rejected record (an aggregate set aside, 30 Nov 2026) is not a member shown.
+                 AND COALESCE(to_jsonb(a)->>'status', '') <> 'rejected'
                  WHERE ha.hub_id = h.hub_id) AS actor_count
         FROM hub h LEFT JOIN {topics} t ON t.topic_id = h.topic_id
         ORDER BY h.name

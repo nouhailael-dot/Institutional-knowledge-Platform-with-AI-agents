@@ -1501,6 +1501,8 @@ def group_actors(session, *, sector: str, category: str | None, state: str | Non
         f"FROM actor a WHERE a.actor_id IN ({' UNION '.join(routes)}) "
         "AND NULLIF(to_jsonb(a)->>'website', '') IS NOT NULL "
         "AND NULLIF(to_jsonb(a)->>'merged_into_actor_id', '') IS NULL "
+        # A rejected record - an aggregate set aside (30 Nov 2026) - is not updated.
+        "AND COALESCE(to_jsonb(a)->>'status', '') <> 'rejected' "
         # Aggregate placeholders are not organisations (AGENTS rule 5).
         "AND COALESCE(NULLIF(to_jsonb(a)->>'actor_category', ''), "
         "  NULLIF(to_jsonb(a)->>'actor_type', ''), '') <> 'aggregate' "
