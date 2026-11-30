@@ -52,8 +52,9 @@ class FollowUpTests(unittest.TestCase):
         self.store.claim(self.run_id, "running", "Research", ("draft", "done"))
         run = RunContext(self.store, self.run_id)
         provider = Mock()
-        provider.search.return_value = [{"url": URL, "text": "Faculty list", "kind": "search_snippet"}]
-        fetcher = Mock(return_value={"url": URL, "text": "Faculty list", "kind": "page"})
+        # The page names the organization it is cited for (a source must be about it, 29 Nov 2026).
+        provider.search.return_value = [{"url": URL, "text": "Faculty list of the FIPR Institute", "kind": "search_snippet"}]
+        fetcher = Mock(return_value={"url": URL, "text": "Faculty list of the FIPR Institute", "kind": "page"})
         sources = research.ResearchSources(run, provider, fetcher, robots=lambda url: True)
         with patch.object(select, "_get_client", return_value=self.client):
             result = research.build_controlled_map(description, plan, run, sources, self.client)

@@ -27,6 +27,7 @@ class EntryPointTests(unittest.TestCase):
             self.assertIn("sources", rows["items"]["properties"])
         actor = submit_entities_tool("actor")["input_schema"]["properties"]["entities"]["items"]
         self.assertIn("location_city", actor["properties"])
-        self.assertIn("people", actor["properties"])
+        # People are a separate search (29 Nov 2026): an organization carries none.
+        self.assertNotIn("people", actor["properties"])
         person = submit_entities_tool("person")["input_schema"]["properties"]["entities"]["items"]
         self.assertIn("organization_name", person["required"])

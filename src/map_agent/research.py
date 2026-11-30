@@ -11,19 +11,19 @@ import json
 import re
 import unicodedata
 
-from src.map_agent.dedup import deduplicate
+from src.map_agent.dedup import deduplicate, unique_sources
 from src.map_agent.event_dates import date_status, event_span
 from src.map_agent.client import get_client
 from src.map_agent.entity_schemas import EVENT_FORMATS, FREQUENCIES, submit_entities_tool
 from src.map_agent.costs import paid_message
 from src.map_agent.planner import _bounded_tasks, _EMPTY_REQS, MAP_TYPES
-from src.map_agent.relationships import link_people_to_actors
+from src.map_agent.relationships import drop_reversed_parents, link_people_to_actors
 from src.map_agent.review import entity_key
 from src.map_agent.search_backend import ResearchSources, canonical_url, excerpt, operation_key
 from src.map_agent.select import APPLIED, FAILED, NO_REQUIREMENTS, NONE_MATCHED, apply_request
 from src.map_agent.rankings import (filter_rankings, institution_name, is_ranked_institution,
                                     is_university, same_institution, PUBLISHERS, RANKING_DOMAINS)
-from src.map_agent.actor_profile import LIGHT_GUIDANCE, normalize_actor_profile
+from src.map_agent.actor_profile import _GENERIC_WORDS, LIGHT_GUIDANCE, homepage, normalize_actor_profile, website_matches
 from src.map_agent.people_validation import entity_rows, ExtractionError, affiliation_matches, check_people_evidence
 
 EXTRACTION_MODEL = "claude-sonnet-5"
@@ -53,7 +53,7 @@ earlier year. For each give the funder, what it is for, the amount when
 disclosed, and its timeline (award year, and end year when stated).
 Use only evidence already supplied; do not request additional funding research.
 Search snippets are preliminary evidence, not proof that a full page was read.
-For organizations include named people already supported by these sources. For
+Organization records carry no people: people are a separate search. For
 people return only documented current affiliations with the target organization;
 do not assume that every faculty member mentioned belongs to the target lab.
 Keep separate organizational units as separate actor records, not slash-joined
@@ -65,6 +65,10 @@ does not establish water-treatment expertise. Recent publication criteria need
 an actual dated publication record. For every supported people criterion return
 a verbatim evidence_quote and source_url from the supplied evidence; otherwise
 mark it not established. Keep leadership distinct from participation.
+Write every field as plain facts about the entity. Never write about the sources,
+the evidence or what they do not say ("not provided in supplied sources", "per the
+organizer's page", "as reported"); leave an unsupported field out instead. Keep
+"amount not disclosed" for funding, as asked above.
 Use the submit_entities tool exactly once. There are no other tools.""" + (
     f"\nThe current year is {date.today().year}.")
 
@@ -496,8 +500,108 @@ def _source_filter(entity, available):
         if url in available:
             sources.append({"url": url, "supports": str(source.get("supports", ""))[:800],
                             "evidence_type": available[url].get("kind", "search_snippet")})
-    entity["sources"] = sources
+    entity["sources"] = unique_sources(sources)
     return bool(sources)
+
+
+# A page cited for an organization must be about it (29 Nov 2026): a Wikipedia page
+# about a fertilizer executive (Phil L. Rinaldi) was FIPR's and Florida Poly's source,
+# because its reference list cites fipr.floridapoly.edu. On the four test maps this
+# drops those two of 51 page sources and keeps the rest. Snippets are too short to
+# judge and stay as they are.
+_REFERENCE_LIST = re.compile(r"\n\s*References\b| References \[ edit \]|\u2191")
+
+
+def _words_of(value):
+    return " ".join(re.findall(r"\w+", str(value).casefold()))
+
+
+def names_the_organization(text, entity):
+    """True when the page's own text (not its reference list) names the organization:
+    its name, another name or an acronym it spells out, or most of its name's words."""
+    cut = _REFERENCE_LIST.search(text or "")
+    body = " " + _words_of((text or "")[:cut.start()] if cut else text) + " "
+    names = [str(entity.get("name") or "")] + [n for n in re.split(r"[;,]", str(entity.get("other_names") or "")) if n.strip()]
+    names += [re.sub(r"\s*\([^)]*\)", "", n) for n in names]
+    if any(f" {_words_of(n)} " in body for n in names if len(_words_of(n)) >= 3):
+        return True
+    acronyms = set(re.findall(r"\(([A-Z][A-Za-z&]{2,7})\)", " ".join(names)))
+    acronyms |= {t for n in names for t in re.findall(r"\b[A-Z][A-Z&]{2,7}\b", n)}
+    if any(f" {a.casefold()} " in body for a in acronyms):
+        return True
+    words = {w for w in _words_of(entity.get("name")).split() if len(w) >= 3 and w not in _GENERIC_WORDS}
+    return bool(words) and 2 * sum(f" {w} " in body for w in words) > len(words)
+
+
+# The AI's notes about its sources, left inside facts (29 Nov 2026): "specific
+# current-year disclosed amounts not provided in supplied sources", "(amount and
+# timeline as reported; exact award year not specified in source)". A clause or
+# sentence that talks about the sources goes; "amount not disclosed" stays.
+_SOURCE_TALK = re.compile(
+    r"\b(?:supplied|provided|available|given|cited|collected) (?:sources?|text|content|evidence|excerpts?|pages?|materials?)\b"
+    r"|\b(?:not|never) (?:specified|stated|provided|given|mentioned|confirmed|available) (?:in|by) (?:the )?(?:supplied |provided )?sources?\b"
+    r"|\bas reported\b|\bper (?:the )?(?:source|organizer'?s? (?:page|site|website)|supplied)\b"
+    r"|\b(?:the )?sources? (?:do|does|did) not\b", re.I)
+_TEXT_FIELDS = ("description", "primary_technical_focus", "technical_approach", "current_activities",
+                "funding_summary", "match_explanation", "international_connections", "location",
+                "thematic_focus", "sponsoring_orgs", "expected_attendance", "audience", "organizer")
+
+
+_CITE = (r"\b(?:per|according to|as stated (?:on|in|by)) (?:the |a |an )?[\w'&.\- ]{0,40}?"
+         r"\b(?:listing|page|site|website|text|report|announcement|post|context)\b[^.;,)]*")
+_CITING = re.compile(r",\s*" + _CITE, re.I)        # in running text, only after a comma
+_CITING_IN = re.compile(_CITE, re.I)               # a whole bracket
+
+
+def without_source_talk(text):
+    if not isinstance(text, str):
+        return text
+    # A bracket or a trailing "per the organizer's page" goes on its own; then any
+    # clause or sentence still talking about the sources.
+    text = re.sub(r"\s*\(([^)]*)\)", lambda m: "" if _SOURCE_TALK.search(m.group(1)) or _CITING_IN.search(m.group(1)) else m.group(0), text)
+    text = _CITING.sub("", text)
+    if not _SOURCE_TALK.search(text):
+        return text.strip()
+    sentences = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+        clauses = [c for c in re.split(r";\s+", sentence) if not _SOURCE_TALK.search(c)]
+        if clauses:
+            joined = "; ".join(clauses).strip()
+            sentences.append(joined if joined.endswith((".", "!", "?")) else joined + ".")
+    return " ".join(sentences).strip()
+
+
+def _clean_text_fields(entity):
+    for field in _TEXT_FIELDS:
+        if isinstance(entity.get(field), str):
+            cleaned = without_source_talk(entity[field])
+            if cleaned:
+                entity[field] = cleaned
+            else:
+                entity.pop(field)
+    for d in entity.get("category_details") or []:
+        if isinstance(d, dict) and isinstance(d.get("value"), str):
+            d["value"] = without_source_talk(d["value"]) or d["value"]
+
+
+# Events known only from a conference-listing site are left out (GHUS, 29 Nov 2026):
+# on the desalination map, 6 of 9 picks came only from conferenceindex.org - one
+# "International Conference on Desalination and Renewable Energy" listed in five US
+# cities a month apart, the pattern of pay-to-present listings.
+_LISTING_SITES = ("conferenceindex.org",)
+
+
+def _only_listed(event):
+    hosts = [_host(s.get("url", "")) for s in event.get("sources") or []]
+    return bool(hosts) and all(any(h == d or h.endswith("." + d) for d in _LISTING_SITES) for h in hosts)
+
+
+def _sources_about_it(entity, available):
+    """Leave out the pages that do not name the organization; False when none is left."""
+    entity["sources"] = [s for s in entity.get("sources") or []
+                         if available.get(s["url"], {}).get("kind") != "page"
+                         or names_the_organization(available[s["url"]].get("text", ""), entity)]
+    return bool(entity["sources"])
 
 
 def _unreadable(response):
@@ -561,7 +665,7 @@ def extract(run, request, task, evidence, client=None, target=None):
                 raise ExtractionError("Extraction reached its output limit before completing the person records; raw response saved without retry." if target else
                                       "Extraction reached its output limit before completing the records; raw response saved without retry.") from None
             raise
-        rejected = unnamed = 0
+        rejected = unnamed = listed = 0
         for original in rows[:10 if et == "actor" else 8]:
             if not isinstance(original, dict):
                 rejected += 1
@@ -572,6 +676,7 @@ def extract(run, request, task, evidence, client=None, target=None):
                 rejected += 1
                 continue
             entity["_entity_type"] = et
+            _clean_text_fields(entity)
             if people_map and not _full_name_ok(name):
                 unnamed += 1
                 continue
@@ -582,6 +687,9 @@ def extract(run, request, task, evidence, client=None, target=None):
                 if entity.get("profile_url") and not _profile_ok(entity["profile_url"], name):
                     entity.pop("profile_url")
             if et == "event":
+                if _only_listed(entity):
+                    listed += 1
+                    continue
                 _date_status(entity)
                 _event_fields(entity, sectors)
             if et == "person" and target:
@@ -590,20 +698,21 @@ def extract(run, request, task, evidence, client=None, target=None):
                     continue
                 check_people_evidence(entity, available)
             if et == "actor":
+                if not _sources_about_it(entity, available):
+                    rejected += 1
+                    continue
                 normalize_actor_profile(entity, available)
                 filter_rankings(entity, available)
-                people = []
-                for person in entity.get("people") or []:
-                    if (isinstance(person, dict) and person.get("full_name")
-                            and str(person.get("organization_name", "")).casefold() == name.casefold()
-                            and _source_filter(person, available)):
-                        people.append(person)
-                entity["people"] = people
+                # People are a separate search (29 Nov 2026): an organization map
+                # carries none; the card's "Find relevant people" looks for them.
+                entity["people"] = []
             output.append(entity)
         if rejected:
             gap += f" {rejected} records lacked a supplied source or an explicit matching affiliation."
         if unnamed:
             gap += f" {unnamed} people were left out because the sources did not give their full name."
+        if listed:
+            gap += f" {listed} events were left out because their only source was a conference-listing site."
         return output, gap.strip()
     raise ExtractionError("No structured extraction returned; raw response saved without retry.")
 
@@ -688,6 +797,8 @@ def _visible(state):
         pending.append("Checking past events for a newer edition.")
     if state["phase"] in ("organizations", "editions", "selection"):
         pending.append("Candidate selection is unfinished.")
+    elif state["phase"] == "websites":
+        pending.append("Looking up each organization's official website.")
     elif state["phase"] == "profiles":
         pending.append("Looking for each person's profile page and LinkedIn.")
     elif state["phase"] == "people":
@@ -786,7 +897,7 @@ def build_controlled_map(description, plan, run, sources=None, client=None):
         for r in rows:
             r["_round"] = len(state.get("rounds") or [None])
             r["_seen_in"] = [r["_round"]]
-        state["found"] = deduplicate(state["found"] + rows)
+        state["found"] = drop_reversed_parents(deduplicate(state["found"] + rows))
         if gap:
             state["gaps"].append(task["query"] + ": " + gap)
         if not rows:
@@ -831,8 +942,15 @@ def build_controlled_map(description, plan, run, sources=None, client=None):
                 "as left out." if too_old else "")).strip()
             state["selection_outcome"] = selection["outcome"]
         state["found"] = sort_events(state["found"])
-        state["phase"] = "profiles" if _current_type(state) == "people" else "rankings"
+        state["phase"] = "websites"
         state["profile_queue"] = None
+        save()
+    if state["phase"] == "websites":
+        if _current_type(state) == "organizations":
+            for _ in find_websites(state, sources):
+                run.check()
+                save()
+        state["phase"] = "profiles" if _current_type(state) == "people" else "rankings"
         save()
     if state["phase"] == "profiles":
         for _ in find_people_profiles(state, sources):
@@ -854,6 +972,64 @@ def build_controlled_map(description, plan, run, sources=None, client=None):
     run.check()
     state["phase"] = "done"
     return save()
+
+
+# A selected organization without its own website gets one search for it (29 Nov
+# 2026): the topic searches rarely read an organization's homepage, so JPL, CITRIS
+# and USDA ARS came back with none. Only an address carrying the organization's own
+# name is kept (actor_profile.website_matches); otherwise the box stays empty. A
+# page the card already cites on its own site is used first, for free; the search
+# is a links-only one on the cheaper model (search_backend.website_search).
+WEBSITE_CHECKS = 10       # website searches per pass, at most
+
+# For a small startup, "<name> <city> official website" returned only directories
+# (Crunchbase, LinkedIn, PitchBook): Arable, Blue River and Phytech got no website on
+# 29 Nov 2026. A test with the name, what it does and the directories left out found
+# all three sites. What it does comes from the card's focus, a few words of it.
+_DIRECTORIES = ("crunchbase.com", "linkedin.com", "pitchbook.com", "zoominfo.com", "cbinsights.com")
+
+
+def website_query(actor):
+    """Name, "official website", then a startup's focus or else its place. The focus
+    words found Arable, Blue River and Phytech, but for a well-known organization
+    they turned the search into a topic search (Florida map, 29 Nov 2026)."""
+    startup = str(actor.get("actor_type") or "").startswith("Startup")
+    what = re.sub(r"[^\w\s&-]", " ", str(actor.get("primary_technical_focus") or "")) if startup else ""
+    what = " ".join(what.split()[:4])
+    place = "" if what else ", ".join(p for p in (actor.get("location_city"), actor.get("state")) if p)
+    return " ".join(p for p in (actor["name"], "official website", what, place,
+                                *(f"-site:{d}" for d in _DIRECTORIES)) if p)
+
+
+def find_websites(state, sources):
+    """Yield after each organization searched, so the caller can save."""
+    checked = set(state.get("website_checked") or [])
+    targets = [a for a in state["found"] if a.get("_entity_type") == "actor"
+               and a.get("_selected", True) and not a.get("website") and entity_key(a) not in checked]
+    searched = 0
+    search = getattr(sources, "website_search", sources.search)
+    for actor in targets:
+        cited = next((s for s in actor.get("sources") or []
+                      if website_matches(s.get("url", ""), actor)), None)
+        if cited:
+            actor["website"] = homepage(cited["url"])
+            continue
+        if searched >= WEBSITE_CHECKS:
+            continue
+        searched += 1
+        hit = next((h for h in search(website_query(actor))
+                    if website_matches(h.get("url", ""), actor)), None)
+        if hit:
+            actor["website"] = homepage(hit["url"])
+            url = canonical_url(hit["url"])
+            if url not in {s.get("url") for s in actor.get("sources") or []}:
+                actor.setdefault("sources", []).append(
+                    {"url": url, "supports": "official website", "evidence_type": hit.get("kind", "search_snippet")})
+        else:
+            state["gaps"].append(f'{actor["name"]}: no official website found.')
+        checked.add(entity_key(actor))
+        state["website_checked"] = sorted(checked)
+        yield actor
 
 
 def lookup_university_ranking(run, actor, publisher, domain, sources, gaps, client=None):

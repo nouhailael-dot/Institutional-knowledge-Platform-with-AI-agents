@@ -116,14 +116,13 @@ def test_classification_evidence_is_what_the_person_supplied_and_is_checked_now(
     ok = actor_row()["payload"]
     assert feed.classification_evidence(ok) == {"main_job": ok["description"]}
     startup = {**ok, "actor_category": "startup", "category_type": "university_spinout"}
-    assert any("startup requires development-stage evidence" in p
-               for p in feed.check_actor(startup, method="upload", submitted_at=NOW))
+    # Information not found does not stop a record (GHUS, 29 Nov 2026).
+    assert feed.check_actor(startup, method="upload", submitted_at=NOW) == []
     staged = {**startup, "development_stage": "Pilot deployments with two utilities"}
     assert feed.check_actor(staged, method="upload", submitted_at=NOW) == []
     assert feed.classification_evidence(staged)["startup_origin"] == "university_spinout"
     lab = {**ok, "actor_category": "national_laboratory", "category_type": "government_direct"}
-    assert any("requires formal designation evidence" in p
-               for p in feed.check_actor(lab, method="upload", submitted_at=NOW))
+    assert feed.check_actor(lab, method="upload", submitted_at=NOW) == []
     designated = {**lab, "light_pull_values": {"formal_national_designation":
                                                "DOE national laboratory"}}
     assert feed.check_actor(designated, method="upload", submitted_at=NOW) == []
@@ -707,3 +706,41 @@ def test_an_organization_a_ghus_person_approves_as_new_is_verified_not_parked(se
         "SELECT decided_by FROM actor_verification_event WHERE actor_id = CAST(:id AS uuid) "
         "ORDER BY recorded_at DESC LIMIT 1"), {"id": before}).scalar()
     assert decided_by == "zahra@ghus.example"
+
+
+class _FakeSession:
+    """Answers the two queries known_ids makes, as the live database does after 820."""
+
+    def __init__(self, topic_table_exists):
+        self.topic_table_exists, self.sql = topic_table_exists, []
+
+    def execute(self, statement, params=None):
+        sql = str(statement)
+        self.sql.append(sql)
+
+        class Result:
+            def __init__(self, rows):
+                self.rows = rows
+
+            def scalar(self):
+                return self.rows[0]
+
+            def scalars(self):
+                return self.rows
+        if "to_regclass" in sql:
+            return Result([self.topic_table_exists])
+        return Result(list(params["ids"]))
+
+
+def test_topic_ids_are_checked_against_the_sectors_after_migration_820():
+    # 29 Nov 2026: every Verify with a topic failed on 'relation "topic" does not exist'.
+    water = "63471230-55f6-4c65-820f-d6d9d90abd2c"
+    after = _FakeSession(topic_table_exists=False)
+    assert feed.known_ids(after, "topic", [water]) == {water}
+    assert "FROM topic " not in after.sql[-1] and "FROM sector" in after.sql[-1]
+    before = _FakeSession(topic_table_exists=True)
+    feed.known_ids(before, "topic", [water])
+    assert "FROM topic t" in before.sql[-1]
+    actors = _FakeSession(topic_table_exists=False)
+    feed.known_ids(actors, "actor", [water])
+    assert "FROM actor WHERE" in actors.sql[-1]

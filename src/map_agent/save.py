@@ -54,8 +54,22 @@ def _source(entity) -> str:
 
 def _place_parts(location) -> tuple[str, str, str, str]:
     """(venue, city, state, country) from free text like "Oregon Convention Center,
-    Portland, Oregon": the venue is what comes before the city (25 Nov 2026)."""
-    parts = [p.strip() for p in str(location or "").split(",") if p.strip()]
+    Portland, Oregon": the venue is what comes before the city (25 Nov 2026). Maps
+    since 29 Nov 2026 write the venue after the place, "Palm Desert, CA - JW Marriott
+    Desert Springs", or in brackets, "Las Vegas, NV (Caesars Palace)"."""
+    text = str(location or "")
+    after = ""
+    bracket = re.search(r"\s*\(([^)]*)\)\s*$", text)
+    if bracket:
+        text, after = text[:bracket.start()], bracket.group(1).strip()
+    elif " - " in text:
+        text, after = (x.strip() for x in text.split(" - ", 1))
+    if after:
+        venue, city, state, country = _place_parts(text)
+        if state:
+            return ", ".join(v for v in (venue, after) if v), city, state, country
+        text = str(location or "")
+    parts = [p.strip() for p in text.split(",") if p.strip()]
     states = {name.casefold(): name for name in reference.taxonomy.STATE_NAMES.values()}
     states.update({code.casefold(): code for code in reference.taxonomy.STATE_NAMES})
     # From the end: in "…, New York, NY, 10019" the state is NY, and New York the city.
@@ -254,6 +268,13 @@ def save(service, picks: list[tuple[str, dict, str]], *, uploader: str, map_name
                                  ai_enrichment=False)
         staged = {r.get("row_number"): r.get("outcome") for r in answer.get("rows") or []}
         refused = {a.get("row_number"): a for a in answer.get("not_stored") or []}
+        # Where each record went: an id when it is in the directory. A record the writer
+        # held as a possible duplicate has none (29 Nov 2026: UF/IFAS Southwest Florida REC
+        # said "In the directory" but was held). As decided on 12 Nov 2026, a map's card
+        # never says "In Review Results": it is not saved, and the reason says where it waits.
+        placed = {p.get("row_number"): p.get("entity_id") for p in answer.get("placed") or []}
+        waits = ("It may already be in the Ecosystem Directory, so it was not added twice: "
+                 "a person confirms which record it is in Review Results.")
         for r in rows:
             result = results[r["index"]]
             if staged.get(r["row_number"]) == "already_awaiting_review":
@@ -264,6 +285,8 @@ def save(service, picks: list[tuple[str, dict, str]], *, uploader: str, map_name
             elif r["row_number"] in refused:
                 result.update(outcome=NOT_SAVED, reason=refused[r["row_number"]].get("reason")
                               or "The directory did not accept it.")
+            elif "placed" in answer and not placed.get(r["row_number"]):
+                result.update(outcome=NOT_SAVED, reason=waits)
             else:
                 result.update(outcome=DIRECTORY, reason="")
     return [results[i] for i in sorted(results)]

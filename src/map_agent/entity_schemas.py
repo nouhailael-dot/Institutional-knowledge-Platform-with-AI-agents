@@ -58,8 +58,13 @@ _ACTOR_ITEM = {
     "properties": {
         "name":                    {"type": "string", "description": "Organization name."},
         "actor_type":              {"type": "string", "description": "e.g. startup, lab, accelerator, institute, company, nonprofit."},
-        "description":             {"type": "string", "description": "One-paragraph description of the organization."},
-        "website":                 {"type": "string", "description": "Homepage URL."},
+        "description":             {"type": "string", "description":
+            "One-paragraph description of the organization, only about it: no other places or "
+            "organizations unless they explain this one."},
+        "website":                 {"type": "string", "description":
+            "The organization's own homepage on its own domain, as shown in the sources. Never a "
+            "news article, blog post, directory or database page (Crunchbase, CB Insights, LinkedIn, "
+            "Wikipedia, Built In...) or another organization's site. Omit if the sources do not show it."},
         "location_city":           {"type": "string", "description": "City name."},
         "state":                   {"type": "string", "description": "US state (full name or abbreviation)."},
         "country":                 {"type": "string", "description": "Always 'USA'."},
@@ -67,6 +72,8 @@ _ACTOR_ITEM = {
         "technical_approach":      {"type": "string", "description": "How they approach the problem."},
         "current_activities":      {"type": "string", "description": "What they are currently doing."},
         "funding_summary":         {"type": "string", "description":
+            "Money this organization received or holds (grants, investment, budget), not money "
+            "it gave to others: an award it made to another organization is not its funding. "
             "Concise funding summary using only supplied evidence. Include disclosed amounts "
             "and currency, plus funder, purpose and year when available. Preserve qualifiers "
             "such as approximate or up to. Distinguish a total consortium award from this "
@@ -77,11 +84,6 @@ _ACTOR_ITEM = {
             "map's topic that was made this year or is still active, each with funder, purpose, "
             "amount if disclosed and timeline; leave out awards that ended in earlier years. "
             "Omit if no funding is supported."},
-        "people": {
-            "type": "array",
-            "description": "Named founders, researchers, directors, or other key people who currently belong to this organization.",
-            "items": _PERSON_ITEM,
-        },
         "rankings": {
             "type": "array", "description": "Universities only. QS or Times Higher Education world rankings explicitly supported by supplied sources. Never assign a university rank to a lab, department or center. Omit when unsupported.",
             "items": {"type": "object", "properties": {
@@ -152,7 +154,9 @@ _EVENT_ITEM = {
                                 "or 'Not found' if none fits. The specific subject goes in thematic_focus."},
         "thematic_focus":      {"type": "string", "description": "The specific topic or themes, e.g. "
                                 "'critical minerals, national security'."},
-        "location":            {"type": "string", "description": "City, State or venue."},
+        "location":            {"type": "string", "description":
+            "City and state, e.g. 'Las Vegas, NV'; a venue after them, e.g. 'Las Vegas, NV - Caesars "
+            "Palace'. A US city always with its state."},
         "website":             {"type": "string", "description": "Event website URL."},
         "next_date":           {"type": "string", "description": "First day of the edition found: YYYY-MM-DD, "
                                 "or YYYY-MM / YYYY when the source gives only the month or year."},
@@ -272,7 +276,13 @@ _ACTOR_ITEM['properties']['category_details'] = {'type':'array', 'maxItems':8,
         'key':{'type':'string', 'enum':[*FACT_KEYS, OTHER_FACT]},
         'label':{'type':'string'}, 'value':{'type':'string'}},
     'required':['key','label','value'],'additionalProperties':False}}
-_ACTOR_ITEM['properties']['actor_relationships'] = {'type':'array','maxItems':8,'items':{
+# Each relationship reads "this organization <relationship> organization_name" (29 Nov
+# 2026: Mosaic said "funded by University of Florida" though Mosaic funds UF).
+_ACTOR_ITEM['properties']['actor_relationships'] = {'type':'array','maxItems':8,
+    'description':'Each reads: this organization <relationship> organization_name. "funded by X" '
+                  'means X gives money to this organization; money this organization gives to X '
+                  'is not a relationship of this record. "unit of X" and "operated by X" mean X is '
+                  'its parent or operator.','items':{
     'type':'object','properties':{'organization_name':{'type':'string'},
     'relationship':{'type':'string','enum':['unit of','operated by','member of','portfolio of','spinout of','funded by','collaborates with']},
     'source_url':{'type':'string'}},'required':['organization_name','relationship','source_url'],'additionalProperties':False}}

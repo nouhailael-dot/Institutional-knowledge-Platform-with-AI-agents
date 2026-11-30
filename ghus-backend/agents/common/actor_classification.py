@@ -458,15 +458,15 @@ def _validate_hard_rule_result(result: ActorClassification) -> ActorClassificati
         result.actor_category != "university_academic" or result.category_type != "medical_school"
     ):
         raise ActorClassificationError("medical schools must be university_academic/medical_school")
-    if result.actor_category == "national_laboratory" and not evidence.national_designation:
-        raise ActorClassificationError("national laboratory requires formal designation evidence")
+    # Information not found does not stop a record (GHUS, 29 Nov 2026): a national
+    # laboratory without its designation, or a startup without a published stage, is
+    # saved with that field empty (Not Found). Evidence given for the wrong category
+    # is still refused.
     if evidence.national_designation and result.actor_category != "national_laboratory":
         raise ActorClassificationError(
             "formal national-laboratory or federal-facility designation requires "
             "national_laboratory"
         )
-    if result.actor_category == "startup" and not evidence.development_stage:
-        raise ActorClassificationError("startup requires development-stage evidence")
     if evidence.development_stage and result.actor_category != "startup":
         raise ActorClassificationError(
             "published organization development-stage evidence requires startup"

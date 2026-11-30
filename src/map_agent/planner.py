@@ -5,6 +5,7 @@ uses one tracked model request without web tools.
 """
 
 import os
+import re
 from datetime import date
 
 import anthropic
@@ -77,7 +78,10 @@ _SUBMIT_PLAN = {
                     "preferences": {
                         "type": "array",
                         "description": "What 'best' or 'most relevant' means here — "
-                                       "soft ranking criteria, not exclusions. Empty if none.",
+                                       "soft ranking criteria, not exclusions, taken only "
+                                       "from the user's own words. Never rank one kind of "
+                                       "organization above another (universities over "
+                                       "companies...) unless the user said so. Empty if none.",
                         "items": {"type": "string"},
                     },
                     "result_limit": {
@@ -143,8 +147,8 @@ create targeted queries for those.
    Your summary describes only what THIS search looks for. On an organization
    search, never say you will find researchers, faculty or events in it.
 8. People and event maps search for people or events directly. Organization
-   maps collect only key people already named in the same evidence; deeper people
-   research is a separate request made on an organization card.
+   maps collect no people: people are a separate search, asked for in the
+   conversation or with "Find relevant people" on an organization card.
 9. When the user names an area (a state, a region such as "the Northeast", a
    city), EVERY query stays inside it: write the area into every query, and never
    name organizations, labs or places outside it. "national laboratories NREL
@@ -162,7 +166,10 @@ THE REQUEST IS A SPECIFICATION, NOT JUST A TOPIC. Separate the two:
   the search belongs in BOTH places.
 - Set result_limit only if the user named a number; otherwise 0.
 - If the user stated no requirements, return empty arrays and 0. Do not invent
-  constraints they did not ask for.
+  constraints they did not ask for, nor quality criteria they did not name
+  ("established teams", "leading", "well-funded", "reputable").
+- The ACTOR FOCUS below decides which kinds of organization the searches look
+  for. It is not the user's wish: never turn it into a preference.
 
 ACTOR FOCUS (organization maps only) — {focus_rule}
 
@@ -202,8 +209,9 @@ about the kinds of organizations, labs, and people you will look for. The querie
 are internal.
 
 Write `summary` as if speaking to them: "I'll look for university water-management
-centres, the national labs working on irrigation, and the researchers leading
-them." Then it runs — so phrase it as something happening, not something proposed."""
+centres and the national labs working on irrigation. Once these are in, I can look
+for the researchers leading them." Then it runs — so phrase it as something
+happening, not something proposed."""
 
 FIRST_MESSAGE_RULE = """
 
@@ -213,7 +221,13 @@ better - what kind of results to start with (organizations, people or events)
 when they did not say, which area (a state, a region, or the whole US), which
 sub-topics matter most, or what the results are for. Ask only what their message
 leaves open, acknowledge what they already said, and keep it to two or three
-sentences. You will plan after their answer."""
+sentences. You will plan after their answer.
+Start with the questions: no thanks or praise ("Thanks for that", "Great"), since
+they have only made a request. When the request names several kinds of organization
+(startups and labs, research centers and companies), never ask which to start with:
+every kind named is searched. Never promise what one search will not do: each
+search looks for one type, so do not say you will "get both" or find the experts
+too; you may say you can look for them next."""
 
 # What the ACTOR FOCUS rule says, per the caller's actor_focus setting.
 # "research" is the DEFAULT — this platform maps partners for a university, so
@@ -311,6 +325,93 @@ def _found_summary(result: dict | None, limit: int = 40) -> str:
     return "\n".join(lines)
 
 
+# One search looks for one type (rule 7). A map of 28 Nov 2026 said "Then I'll
+# find the leading researchers and founders at each" on an organization search
+# that found none, and one of 29 Nov did not offer the experts the user asked for.
+# The summary keeps to what this search does and offers the types asked for next.
+_TYPE_WORDS = {
+    "people": r"experts?|researchers?|scientists?|professors?|faculty|founders?|leaders?|"
+              r"directors?|speakers?|contacts?|people|who (?:works?|is working) on",
+    "events": r"conferences?|summits?|workshops?|symposia|symposiums?|webinars?|events?|demo days?",
+}
+_NEXT_WORDS = {"people": "the experts", "events": "the upcoming events"}
+_PROMISE = re.compile(r"^(?:then|next|after that|afterwards|and then|once)\b|\bat each\b|\bthen i'?ll\b", re.I)
+
+
+def honest_summary(summary, map_type, messages, searched=()):
+    asked = " ".join(str(m.get("content", "")) for m in messages if m.get("role") == "user")
+    later = [t for t, words in _TYPE_WORDS.items() if t != map_type and t not in searched
+             and re.search(rf"\b(?:{words})\b", asked, re.I)]
+    if not later:
+        return summary
+    other = "|".join(_TYPE_WORDS[t] for t in later)
+    sentences = re.split(r"(?<=[.!?])\s+", str(summary).strip())
+    kept = [x for x in sentences if not (_PROMISE.search(x) and re.search(rf"\b(?:{other})\b", x, re.I))]
+    if not any(x.lower().startswith("once these are in") for x in kept):
+        kept.append("Once these are in, I can look for " + " and ".join(_NEXT_WORDS[t] for t in later) + ".")
+    return " ".join(k for k in kept if k)
+
+
+# Which kinds of organization the searches look for (29 Nov 2026). Every map used
+# the 80/20 academia rule, even when the user asked for "startups, university labs
+# and research institutes": three of four map 3 runs left every startup out. The
+# kinds the user names are searched, in their order; the default only applies
+# when they name none.
+_KINDS = [  # (label, pattern); the longer phrase first, so "university labs" is one kind
+    ("national laboratories", r"national lab(?:oratorie)?s?|national laboratory"),
+    ("university labs", r"university (?:labs?|laborator(?:y|ies))"),
+    ("research centers and institutes", r"research (?:cent(?:er|re)s?|institutes?|organi[sz]ations?)|institutes?"),
+    ("startups", r"start-?ups?"),
+    ("companies", r"compan(?:y|ies)|corporat(?:e|ions?)|firms?|businesses|manufacturers?"),
+    ("universities", r"universit(?:y|ies)|colleges?|academi(?:a|c institutions?)"),
+    ("labs", r"labs?|laborator(?:y|ies)"),
+    # Not "government" alone ("startups with government funding") nor "networks" alone
+    # ("sensor networks"): each names a kind only with the word for an organization.
+    ("government agencies", r"government (?:agenc(?:y|ies)|bodies|departments|offices)|agenc(?:y|ies)|public authorit(?:y|ies)"),
+    ("foundations and nonprofits", r"foundations?|non-?profits?|ngos?"),
+    ("associations, consortia and networks", r"associations?|consortia|consortiums?|alliances?|industry networks?|professional networks?"),
+    ("investors", r"investors?|venture capital|vcs?"),
+    ("accelerators and incubators", r"accelerators?|incubators?|venture studios?"),
+    ("hospitals and medical centers", r"hospitals?|medical cent(?:er|re)s?|health systems?"),
+]
+_KINDS_RE = re.compile("|".join(f"(?P<k{i}>\\b(?:{p})\\b)" for i, (_, p) in enumerate(_KINDS)), re.I)
+
+_DEFAULT_FOCUS = _FOCUS_RULES["research"]
+
+
+def _a_year_after(day):
+    try:
+        return day.replace(year=day.year + 1)
+    except ValueError:          # 29 February
+        return day.replace(year=day.year + 1, day=28)
+
+
+def named_kinds(messages):
+    """The kinds of organization the user's latest message names, in its order,
+    else those of their earlier messages."""
+    for m in reversed([m for m in messages if m.get("role") == "user"]):
+        kinds = []
+        for match in _KINDS_RE.finditer(str(m.get("content", ""))):
+            label = _KINDS[int(match.lastgroup[1:])][0]
+            if label not in kinds:
+                kinds.append(label)
+        if kinds:
+            return kinds
+    return []
+
+
+def focus_rule(messages):
+    kinds = named_kinds(messages)
+    if not kinds:
+        return ("No kind of organization was named. " + _DEFAULT_FOCUS)
+    if len(kinds) == 1:
+        return (f"The user named one kind of organization: {kinds[0]}. Every task searches "
+                f"for {kinds[0]} only; do not add tasks for other kinds.")
+    return ("The user named these kinds of organization, in this order: " + "; ".join(kinds) +
+            ". Search for these kinds only. Give each at least one task, in the user's order, "
+            "and do not let one kind crowd out another.")
+
+
 def map_chat(messages: list[dict], doc_text: str | None = None,
              actor_focus: str = "research", run=None,
              ask_context: str | None = None, result: dict | None = None) -> dict:
@@ -329,13 +430,16 @@ def map_chat(messages: list[dict], doc_text: str | None = None,
     a tool call, so questions were silently swallowed and the map came back empty.)
     """
     today = date.today()
-    system = _SYSTEM.format(
-        focus_rule=_FOCUS_RULES.get(actor_focus, _FOCUS_RULES["research"])) + _CHAT_RULE + (
+    # actor_focus is kept for older callers; the request's own words decide (focus_rule).
+    system = _SYSTEM.format(focus_rule=focus_rule(messages or [])) + _CHAT_RULE + (
         f"\n\nTODAY'S DATE is {today.isoformat()}. Queries that name years must use "
         f"{today.year} or {today.year + 1}, never earlier years, unless the user asked "
         "about the past. For events, search for upcoming editions. When the user names a "
         "period (a year, months, 'next 12 months'), put that period's year or years in "
-        "every event query, so the search starts from the dates. Put a date or period "
+        "every event query, so the search starts from the dates. 'The next 12 months' means "
+        f"{today.isoformat()} to {_a_year_after(today).isoformat()}: say and use that whole "
+        "window, never a shorter one ('through mid-" + str(today.year + 1) + "', 'in "
+        f"{today.year + 1}'). Put a date or period "
         "in hard_filters ONLY when the user named one; years in queries are not a "
         "requirement. Keep a period as its own filter, never inside another one.")
     found = _found_summary(result)
@@ -401,7 +505,8 @@ def map_chat(messages: list[dict], doc_text: str | None = None,
                         "I couldn't turn that into a search. Say which organizations, "
                         "people or events you'd like me to look for."}
             return {"status": "plan", "map_type": map_type,
-                    "summary": block.input.get("summary", ""),
+                    "summary": honest_summary(block.input.get("summary", ""), map_type, msgs,
+                                              (result or {}).get("round_types") or []),
                     "tasks": tasks,
                     "requirements": {**_EMPTY_REQS, **reqs}}
         if block.type == "text" and block.text.strip():

@@ -255,10 +255,10 @@ ACTOR_FIELDS: tuple[Field, ...] = (
     _box("mapped_geography_operations", "Company: Where It Operates in the Mapped Geography", "company",
          "Where it operates in the US, as stated."),
     Field("development_stage", "Startup: Development Stage", "text",
-          "Required for a startup: its development stage exactly as it publishes it "
+          "For a startup: its development stage exactly as it publishes it "
           "(e.g. 'pilot deployments with two utilities'). Never estimated.", "",
           category="startup", max_length=300, target="classification evidence (startup)",
-          hint="Required for a startup, exactly as it publishes it."),
+          hint="For a startup, exactly as it publishes it; empty when not found."),
     _box("technology_and_problem", "Startup: Technology and Problem Addressed", "startup",
          "Its technology and the problem it addresses."),
     _box("founding_year_location", "Startup: Founding Year and Location", "startup",

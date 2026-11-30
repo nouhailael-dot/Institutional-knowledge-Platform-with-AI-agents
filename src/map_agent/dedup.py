@@ -20,11 +20,11 @@ Pure Python — no LLM calls, no cost.
 """
 
 import re
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from rapidfuzz import fuzz, utils
 
-from src.map_agent.actor_profile import NOT_CLASSIFIED
+from src.map_agent.actor_profile import NOT_CLASSIFIED, unique_details, unique_relationships
 from src.map_agent.event_dates import PAST, date_status, event_span, same_edition
 
 NAME_THRESHOLD = 85
@@ -38,6 +38,39 @@ MERGE, FLAG = "merge", "flag"
 def _name_key(entity: dict) -> str:
     """Extract the name field regardless of entity type."""
     return (entity.get("name") or entity.get("full_name") or "").strip().lower()
+
+
+def _article_key(url: str) -> str:
+    """The same article under one address: the page, or one long article slug on
+    any subdomain of the same site (yahoo.com, news.yahoo.com, autos.yahoo.com)."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    host = (parts.hostname or "").removeprefix("www.")
+    site = ".".join(host.split(".")[-2:])
+    slug = parts.path.rstrip("/").rsplit("/", 1)[-1]
+    return f"{site}|{slug}" if len(slug) >= 20 else f"{host}{parts.path.rstrip('/')}"
+
+
+def unique_sources(sources: list) -> list:
+    """One source line per article (29 Nov 2026): FIPR listed its own page twice and
+    Mosaic one article three times. What each copy supported is kept, joined."""
+    out, seen = [], {}
+    for source in sources or []:
+        if not isinstance(source, dict) or not source.get("url"):
+            continue
+        key = _article_key(source["url"])
+        if key not in seen:
+            seen[key] = dict(source)
+            out.append(seen[key])
+            continue
+        kept, more = seen[key], str(source.get("supports") or "").strip()
+        if more and more.casefold() not in str(kept.get("supports") or "").casefold():
+            kept["supports"] = "; ".join(x for x in (kept.get("supports"), more) if x)
+        if source.get("evidence_type") == "page":   # a page read beats a snippet
+            kept["evidence_type"] = "page"
+    return out
 
 
 def _website_key(entity: dict) -> str:
@@ -62,7 +95,9 @@ def _bracketed(name) -> set[str]:
 
 
 def _core(name) -> str:
-    return _norm(re.sub(r"\([^)]*\)", " ", str(name or "")))
+    # A leading "The" does not make another organization (29 Nov 2026: "The Mosaic
+    # Company" and "Mosaic Company (Florida Phosphate Operations)" stayed two cards).
+    return re.sub(r"^the\s+", "", _norm(re.sub(r"\([^)]*\)", " ", str(name or ""))))
 
 
 def _homepage(entity: dict) -> str:
@@ -78,6 +113,26 @@ def _homepage(entity: dict) -> str:
     if parsed.path.strip("/") or parsed.query:
         return ""
     return parsed.netloc.removeprefix("www.")
+
+
+# Words that do not tell two names apart: "Mosaic Company" and "The Mosaic Company".
+_SAME_WORDS = {"the", "of", "and", "for", "at", "in", "on", "a", "an", "inc", "llc", "co", "corp",
+               "company", "corporation", "ltd", "annual", "edition", "inaugural"}
+
+
+def _name_words(name) -> set[str]:
+    text = re.sub(r"\b(19|20)\d{2}\b|\b\d+(st|nd|rd|th)\b", " ", str(name or "").casefold())
+    return {w for w in re.findall(r"[a-z0-9]+", text) if w not in _SAME_WORDS and not w.isdigit()}
+
+
+def _both_have_own_words(a, b) -> bool:
+    """Two names that each carry a word the other lacks name two places (29 Nov
+    2026): UF's "Range Cattle" and "Tropical" research centers were flagged as
+    possible duplicates. A shortened word ("Ag", "Lab") is not a different word."""
+    wa, wb = _name_words(a), _name_words(b)
+    def own(words, other):
+        return {w for w in words - other if not any(o.startswith(w) or w.startswith(o) for o in other)}
+    return bool(own(wa, wb)) and bool(own(wb, wa))
 
 
 def _actor_match(a: dict, b: dict):
@@ -112,7 +167,7 @@ def _actor_match(a: dict, b: dict):
         return MERGE
     same_home = bool(_homepage(a)) and _homepage(a) == _homepage(b)
     if fuzz.ratio(name_a, name_b) >= NAME_THRESHOLD:
-        return MERGE if same_home else FLAG
+        return MERGE if same_home else (None if _both_have_own_words(a.get("name"), b.get("name")) else FLAG)
     # One record lists the other's full name as its own alternate name. The
     # model sometimes puts a parent there (a department naming its school).
     if name_b in alts_a or name_a in alts_b:
@@ -141,12 +196,16 @@ def _event_match(a: dict, b: dict):
         return MERGE
     same_home = bool(_homepage(a)) and _homepage(a) == _homepage(b)
     if fuzz.ratio(core_a, core_b) >= NAME_THRESHOLD:
-        return MERGE if same_home else FLAG
+        return MERGE if same_home else (None if _both_have_own_words(a.get("name"), b.get("name")) else FLAG)
     bare_a = event_core(re.sub(r"\([^)]*\)", " ", str(a.get("name") or "")))
     bare_b = event_core(re.sub(r"\([^)]*\)", " ", str(b.get("name") or "")))
     words_a, words_b = set(core_a.split()), set(core_b.split())
     same_site = bool(_website_key(a)) and _website_key(a) == _website_key(b)
-    if (bare_a and bare_a == bare_b) or words_a <= words_b or words_b <= words_a or same_site:
+    if (bare_a and bare_a == bare_b) or words_a <= words_b or words_b <= words_a:
+        return FLAG
+    # A shared website is often the organizer's list of all its events (29 Nov 2026:
+    # the WateReuse Symposium and the Florida WateReuse Conference).
+    if same_site and not _both_have_own_words(a.get("name"), b.get("name")):
         return FLAG
     return None
 
@@ -188,7 +247,10 @@ def _merge_pair(existing: dict, new: dict) -> dict:
         elif k in ("sources", "people", "rankings", "actor_relationships", "category_details") and isinstance(old, list) and isinstance(v, list):
             # Preserve evidence and people found by every search task. A later
             # normalization pass de-duplicates people and records affiliations.
-            merged[k] = old + v
+            merged[k] = (unique_sources(old + v) if k == "sources" else
+                         unique_relationships(old + v) if k == "actor_relationships" else
+                         unique_details(old + v, merged.get("actor_type")) if k == "category_details" else
+                         old + v)
         elif isinstance(v, str) and isinstance(old, str) and len(v) > len(old):
             merged[k] = v
     # A category type only means something next to the category it was chosen

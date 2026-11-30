@@ -1,4 +1,7 @@
 """Architecture V2 actor light-pull contract, independent of production DB schema."""
+import re
+from urllib.parse import urlsplit
+
 from src.datafeed import contract
 from src.map_agent.search_backend import canonical_url
 from src.review import taxonomy
@@ -84,6 +87,179 @@ LIGHT_GUIDANCE = '''For actors use the Architecture V2 light pull only. Assign e
 Collect category-specific light facts only: academic—public/private, land-grant if relevant, relevant centers/program names and topic focus; research center—operator/type, focus, 1–2 recent projects and main funders; national lab—sponsor, formal designation and program area; applied facility—operator, facility type, what it tests and current project; hospital—clinical/research focus, academic link, type/scale and initiative; company—public/private, size, relevant product/segment, mapped operating location and current activity; startup—technology/problem, founding year, published stage/TRL, funding stage and visible pilot/customer evidence; E&I platform—operator/type, sector, offerings and scale; investor—type, headquarters, sector/stage/geography, published fund size and thesis; government—jurisdiction, parent, mandate/program and visible funding programs; nonprofit—mission, geography, program and grant themes; association/consortium/network—type, sector/geography, member types, visible initiative and documented members. Category details are concise labeled facts, not full catalogs. Put each category fact in category_details under the key from the chosen category's own list. Give a startup's development stage only as the startup publishes it, and a national laboratory's formal designation only from an official source. A fact that fits no key uses key 'other'.
 One dated recent topic activity, one visible funding signal and documented Africa/Morocco connections may be captured from supplied sources. No exhaustive grants, programs, publications or people directories. Never estimate TRL. Cite collected sources for factual claims. Unsupported information is omitted, never guessed. Use only supplied evidence.'''
 
+# An organization's website must be its own (29 Nov 2026): maps saved a blog post
+# (FarmWise -> picsellia.com), a database page (Blue River -> cbinsights.com) or
+# another organization's site (Florikan -> spinoff.nasa.gov) as "Official website".
+# The address must carry the organization's name: a distinctive word of its name or
+# other names, or its acronym. Words this common tie an address to no one.
+_GENERIC_WORDS = set('''university universities college school institute institution center centre
+laboratory laboratories lab labs research department program programs project initiative office
+company corporation corp inc llc ltd group holdings national international american united states
+global association society foundation network council consortium alliance partnership technology
+technologies tech systems solutions services science sciences engineering agricultural agriculture
+water energy food health medical environmental sustainable sustainability innovation development
+advanced applied next generation the and for of at in on official news'''.split()) | {
+    w for n in STATE_NAMES for w in n.lower().split()}
+_SMALL = {'of', 'and', 'the', 'for', 'at', 'in', 'on', 'a', 'an', 'de', '&'}
+_GENERIC_ACRONYMS = {'ai', 'ml', 'us', 'usa', 'it', 'ag', 'llc', 'inc', 'uc'}
+# The university a unit belongs to, as its name says it: "UC Merced", "University of
+# California, Davis", "University of Florida".
+_CAMPUS = r"((?:San|Santa|Los)\s[A-Z][a-z]+|[A-Z][a-z]+)"
+_PARENT_IN_NAME = re.compile(rf"\bUC[\s-]+{_CAMPUS}|\bUniversity of (?:California,?\s+)?{_CAMPUS}")
+
+def _name_keys(entity):
+    """Distinctive words and acronyms of an organization's names, lowercase."""
+    names = [str(entity.get('name') or '')] + re.split(r'[;,]', str(entity.get('other_names') or ''))
+    words, acronyms, initials_of = set(), set(), set()
+    for name in names:
+        acronyms.update(a.lower() for a in re.findall(r'\(([A-Za-z&]{2,8})\)', name))
+        acronyms.update(t.lower() for t in re.findall(r'\b[A-Z][A-Z&]{1,7}\b', name))
+        tokens = re.findall(r"[A-Za-z][A-Za-z'-]*", re.sub(r'\([^)]*\)', ' ', name))
+        initials = ''.join(t[0] for t in tokens if t.lower() not in _SMALL and t[0].isupper())
+        if len(initials) >= 2:
+            initials_of.add(initials.lower())
+        # Words in brackets count too ("(Wan Du Lab)"); initials do not take them.
+        words.update(w for t in re.findall(r"[A-Za-z][A-Za-z'-]*", name) for w in re.split(r"['-]", t.lower())
+                     if len(w) >= 3 and w not in _GENERIC_WORDS)
+    # A unit's own words, not its university's (29 Nov 2026): the UC Merced Wan Du
+    # Lab got vista.ucmerced.edu, another UC Merced institute, through "Merced".
+    # The university itself (nothing left once its words are gone) keeps them.
+    parent = {w for m in _PARENT_IN_NAME.finditer(' '.join(names)) for g in m.groups() if g
+              for w in g.lower().split()}
+    for row in entity.get('actor_relationships') or []:
+        if isinstance(row, dict) and row.get('relationship') in ('unit of', 'operated by'):
+            parent.update(w for w in re.findall(r"[a-z]+", str(row.get('organization_name', '')).lower()))
+    if words - parent:
+        words -= parent
+    acronyms = {a.replace('&', '') for a in acronyms} - _GENERIC_ACRONYMS
+    return words, {a for a in acronyms if len(a) >= 2}, initials_of - acronyms - _GENERIC_ACRONYMS
+
+# "Novaphos Inc.", "Mosaic Company": still a one-word name.
+_COMPANY_ENDINGS = {'inc', 'llc', 'ltd', 'co', 'corp', 'corporation', 'company', 'the'}
+# What may stand around a one-word name in its own address: getarable, verdiag, mosaicco.
+_NAME_PREFIXES = ('', 'get', 'try', 'use', 'join', 'go', 'my', 'the', 'hello')
+
+def _is_the_name(part, word):
+    return any(part.startswith(pre + word) and len(part) - len(pre + word) <= 3 for pre in _NAME_PREFIXES)
+
+# Country endings a US organization's own site may use: startups take .ai, .io, .co...
+# Another country's (.in, .uk, .de) is another organization (29 Nov 2026: Agrisense
+# Technologies, a California startup, got agrisensehub.in).
+_OPEN_ENDINGS = {'us', 'ai', 'io', 'co', 'ag', 'me', 'tv', 'ly', 'so', 'gg', 'sh', 'to', 'fm', 'cc', 'ws'}
+
+def _is_us(entity):
+    country = str(entity.get('country') or '').lower().replace('.', '').strip()
+    return country in ('', 'us', 'usa', 'united states', 'united states of america')
+
+def _spells_the_name(part, name):
+    """An address made of the name's words or their beginnings, in order, at least two
+    of them and one not a common word: floridapoly for Florida Polytechnic University
+    (29 Nov 2026). Each beginning has at least three letters."""
+    tokens = [t.lower() for t in re.findall(r"[A-Za-z]+", re.sub(r'\([^)]*\)', ' ', name or ''))
+              if t.lower() not in _SMALL]
+    def walk(rest, i, used, own):
+        if not rest:
+            return used >= 2 and own
+        for j in range(i, len(tokens)):
+            word = tokens[j]
+            for k in range(len(word), 2, -1):
+                if rest.startswith(word[:k]) and walk(rest[k:], j + 1, used + 1,
+                                                      own or word not in _GENERIC_WORDS):
+                    return True
+        return False
+    return len(part) >= 6 and walk(part, 0, 0, False)
+
+def website_matches(url, entity):
+    """True when the web address carries the organization's own name."""
+    try:
+        host = urlsplit(canonical_url(url)).hostname or ''
+    except (ValueError, TypeError, AttributeError):
+        return False
+    ending = host.rsplit('.', 1)[-1].lower()
+    if len(ending) == 2 and ending not in _OPEN_ENDINGS and _is_us(entity):
+        return False
+    labels = [l for l in host.lower().removeprefix('www.').split('.')[:-1] if l]
+    if not labels:
+        return False
+    words, acronyms, initials = _name_keys(entity)
+    parts = [p for l in labels for p in [l, *l.split('-')]]
+    if any(_spells_the_name(p, str(entity.get('name') or '')) for p in parts):
+        return True
+    # A one-word name must be the address, or nearly (29 Nov 2026): Verdi got
+    # verdichorus.org, a choir, through "verdi" inside "verdichorus".
+    tokens = [t.lower() for t in re.findall(r"[A-Za-z][A-Za-z'-]*", re.sub(r'\([^)]*\)', ' ', str(entity.get('name') or '')))
+              if t.lower() not in _COMPANY_ENDINGS]
+    sole = tokens[0] if len(tokens) == 1 and len(tokens[0]) >= 3 else None
+    for word in words:
+        if word == sole:
+            if any(_is_the_name(p, word) for p in parts):
+                return True
+            continue
+        # A three-letter word only as a whole label ("jin.ucdavis.edu" for Jin Lab).
+        if (len(word) >= 4 and any(word in p for p in parts)) or word in parts:
+            return True
+    # An acronym the name spells out (FIPR, CITRIS) may sit inside a label; initials
+    # made from the words (JPL, UCANR, UF) must be the label, or nearly ("ufl").
+    for acronym in acronyms:
+        if (len(acronym) >= 3 and any(acronym in p for p in parts)) or any(
+                p.startswith(acronym) and len(p) <= len(acronym) + 2 for p in parts):
+            return True
+    # An address may also shorten the initials: kare.ucanr.edu for KAREC.
+    return any((p.startswith(i) and len(p) <= len(i) + 2) or (len(p) >= 4 and i.startswith(p))
+               for i in initials if len(i) >= 2 for p in parts)
+
+def homepage(url):
+    """The site's front page: scheme and host only."""
+    parts = urlsplit(canonical_url(url))
+    return f'{parts.scheme}://{parts.hostname}/'
+
+def unique_details(details, category=None):
+    """One fact per template column, under the template's own name (29 Nov 2026):
+    Mosaic showed "Ownership", "Ownership & Size" and "Ownership and scale", the
+    same column found by three searches. The most detailed value is kept. A fact
+    in 'other' is one per label."""
+    names = CATEGORY_FACTS.get(category, {})
+    out, seen = [], {}
+    for d in details or []:
+        if not isinstance(d, dict) or not str(d.get('value') or '').strip():
+            continue
+        key = d.get('key') or OTHER_FACT
+        slot = (key, ' '.join(re.findall(r'\w+', str(d.get('label', '')).casefold()))) if key == OTHER_FACT else key
+        name = names.get(key)
+        row = {**d, 'label': name[:1].upper() + name[1:]} if name else dict(d)
+        if slot not in seen:
+            seen[slot] = row
+            out.append(row)
+        elif len(str(row['value'])) > len(str(seen[slot]['value'])):
+            seen[slot].update(value=row['value'])
+    return out
+
+def unique_relationships(rows):
+    """One line per relationship and organization: FIPR showed "Unit of Florida
+    Polytechnic University" three times, once per search that found it."""
+    out, seen = [], set()
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        org = ' '.join(re.findall(r'\w+', re.sub(r'\([^)]*\)', ' ', str(row.get('organization_name', ''))).casefold()))
+        key = (str(row.get('relationship', '')).casefold(), org)
+        if org and key not in seen:
+            seen.add(key)
+            out.append(row)
+    return out
+
+def _move_bracketed_names(entity):
+    """"Mosaic Company (The Mosaic Company / Mosaic Fertilizantes)" is Mosaic Company,
+    with two other names (29 Nov 2026). Only a bracket listing names with " / "."""
+    name = str(entity.get('name') or '')
+    m = re.fullmatch(r'\s*(.+?)\s*\(([^()]+\s/\s[^()]+)\)\s*', name)
+    if not m:
+        return
+    others = [n.strip() for n in m.group(2).split(' / ') if n.strip()]
+    known = [n.strip() for n in re.split(r';', str(entity.get('other_names') or '')) if n.strip()]
+    entity['name'] = m.group(1)
+    entity['other_names'] = '; '.join(dict.fromkeys(known + [n for n in others if n.casefold() != m.group(1).casefold()]))
+
 def _check_category_type(entity):
     """Keep a category type only when it belongs to the record's category."""
     chosen = entity.get('category_type')
@@ -105,15 +281,23 @@ def normalize_actor_profile(entity, available):
     for field in ('record_status', 'ghus_notes', 'verification_history', 'field_evidence',
                   'unsupported_fields', 'hub_status', 'um6p_ocp_status'):
         entity.pop(field, None)
+    _move_bracketed_names(entity)
     entity['region'] = region_for(entity.get('country'), entity.get('state'))
+    if entity.get('website') and not website_matches(entity['website'], entity):
+        entity.pop('website')
+    elif entity.get('website'):
+        # Its own site's front page, not the page it was read on (29 Nov 2026:
+        # sensoterra.com/soil-moisture-meter-california-farms/).
+        entity['website'] = homepage(entity['website'])
     if entity.get('actor_type') in LEGACY_CATEGORIES:
         entity['actor_type'] = LEGACY_CATEGORIES[entity['actor_type']]
     # A fact keyed for another category is kept, as 'other': never moved to a wrong column.
     own = CATEGORY_FACTS.get(entity.get('actor_type'), {})
-    entity['category_details'] = [
+    entity['category_details'] = unique_details([
         {**d, 'key': d.get('key') if d.get('key') in own else OTHER_FACT}
         for d in entity.get('category_details', [])
-        if isinstance(d, dict) and isinstance(d.get('label'), str) and isinstance(d.get('value'), str)]
+        if isinstance(d, dict) and isinstance(d.get('label'), str) and isinstance(d.get('value'), str)],
+        entity.get('actor_type'))
     if entity.get('actor_type') not in CATEGORIES:
         entity['category_note'] = 'Category needs review: ' + str(entity.get('actor_type', 'Not found'))
     _check_category_type(entity)
@@ -128,4 +312,4 @@ def normalize_actor_profile(entity, available):
         if url in available and row.get('organization_name') and row.get('relationship') in (
             'unit of','operated by','member of','portfolio of','spinout of','funded by','collaborates with'):
             relationships.append({**row, 'source_url': url})
-    entity['actor_relationships'] = relationships
+    entity['actor_relationships'] = unique_relationships(relationships)

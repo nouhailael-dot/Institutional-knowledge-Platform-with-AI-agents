@@ -2207,9 +2207,21 @@ function regionOfState(name){
 }
 // The state named in a free-text location ("UN Headquarters, New York, NY"), read
 // from the end; null when none is named (e.g. "Geneva, Switzerland").
+// Conference cities a location may name without their state ("Honolulu, United States",
+// 28 Nov 2026). Only cities with one obvious state; Portland or Kansas City are not here.
+const CITY_STATE={"honolulu":"HI","las vegas":"NV","reno":"NV","orlando":"FL","miami":"FL","tampa":"FL",
+  "houston":"TX","dallas":"TX","austin":"TX","san antonio":"TX","phoenix":"AZ","tucson":"AZ","denver":"CO",
+  "chicago":"IL","boston":"MA","new york city":"NY","atlanta":"GA","seattle":"WA","san diego":"CA",
+  "los angeles":"CA","san francisco":"CA","sacramento":"CA","anaheim":"CA","new orleans":"LA","nashville":"TN",
+  "philadelphia":"PA","pittsburgh":"PA","minneapolis":"MN","detroit":"MI","salt lake city":"UT","baltimore":"MD",
+  "charlotte":"NC","raleigh":"NC","indianapolis":"IN","st. louis":"MO","albuquerque":"NM","boise":"ID","anchorage":"AK"};
 function stateInText(text){
-  const parts=String(text||"").split(/,|—|–/).map(x=>x.trim()).filter(Boolean).reverse();
+  // A venue after the place does not hide its state: "Las Vegas, NV (Caesars Palace)",
+  // "Las Vegas, NV - Caesars Palace" (28 Nov 2026).
+  const place=String(text||"").replace(/\([^)]*\)/g," ");
+  const parts=place.split(/,|—|–|\s-\s/).map(x=>x.trim()).filter(Boolean).reverse();
   for(const part of parts){ const n=stateName(part.replace(/\s+\d{5}(-\d{4})?$/,"")); if(n) return n; }
+  for(const part of parts){ const code=CITY_STATE[part.toLowerCase()]; if(code) return stateName(code); }
   return null;
 }
 function regionalHub(actor){
@@ -2327,9 +2339,12 @@ function orgFacts(actor){
    "Why COMPASS Identified This ..." folded at the bottom with its sources. */
 const hostOf=u=>{try{return new URL(u).hostname.replace(/^www\./,"");}catch{return u;}};
 const extLink=(u,label,bad)=>html`<a class=${bad?"bad":""} href=${u} target="_blank" rel="noopener noreferrer">${label||hostOf(u)} ↗</a>`;
-// A card value as text: "not found" reads Not Found, and the research's own notes
-// ("(per organiser)", "per the source article") are not shown (29 Nov 2026).
-const cardValue=v=>typeof v!=="string"?v:(/^\s*not[ _]found\s*$/i.test(v)?"Not Found":withoutAgentNotes(v));
+// A card value as text: "not found" reads Not Found (GHUS, 11 Nov 2026), and the research's
+// own notes ("(per organiser)", "per the source article") are not shown (29 Nov 2026).
+const cardValue=v=>typeof v!=="string"?v:(/^\s*not[ _]found\s*\.?\s*$/i.test(v)?"Not Found":withoutAgentNotes(v));
+// A published tie "=228" reads "#228 (tied, Global)"; a band "201–250" stays as published.
+const rankLabel=r=>{const t=String(r.rank||"").trim(), tied=t.startsWith("="), n=tied?t.slice(1):t;
+  return `${/^\d/.test(n)?"#"+n:n} (${tied?"tied, ":""}${r.scope==="subject"?r.subject:"Global"})`;};
 function Facts({items}){
   const shown=items.map(([k,v,wide])=>[k,cardValue(v),wide])
     .filter(([,v])=>v!=null&&v!==""&&!(Array.isArray(v)&&!v.length));
@@ -2403,7 +2418,7 @@ function OrgCardBody({e,deadWeb}){
       ["Technical Focus",e.primary_technical_focus],
       ["Funding",e.funding_summary],
       ...long.map(d=>[d.label,d.value]),
-      ["Rankings",ranked.length?html`${ranked.map((r,i)=>html`<a key=${i} class="mpill" href=${r.source_url} target="_blank" rel="noopener noreferrer">${r.system} #${r.rank} (${r.scope==="subject"?r.subject:"Global"})</a>`)}`:null],
+      ["Rankings",ranked.length?html`${ranked.map((r,i)=>html`<a key=${i} class="mpill" href=${r.source_url} target="_blank" rel="noopener noreferrer">${r.system} ${rankLabel(r)}</a>`)}`:null],
       ["Other Names",e.other_names],
       ["International / Africa / Morocco Connection",e.international_connections],
       ["Website",e.website?extLink(e.website,null,deadWeb):null],
@@ -2415,10 +2430,12 @@ function OrgCardBody({e,deadWeb}){
 }
 function EventCardBody({e}){
   // A year alone already says "(Exact Date Not Found)": "(Date Unconfirmed)" after it repeated it.
+  // After a bracket the status follows a dot, not a second bracket: "2027 (Exact Date Not
+  // Found) · Upcoming" (28 Nov 2026).
   const dates=e.next_date?eventDates(e.next_date,e.end_date):"";
   const status=e.date_status&&!(/Exact Date Not Found/.test(dates)&&/unconfirmed/i.test(e.date_status))
-    ?` (${titleWords(e.date_status)})`:"";
-  const when=e.next_date?dates+status:"Not Found";
+    ?titleWords(e.date_status):"";
+  const when=!dates?"Not Found":!status?dates:dates.includes("(")?`${dates} · ${status}`:`${dates} (${status})`;
   return html`
     <${CardStrip} items=${[
       ["Date",when],["Location",withoutAgentNotes(e.location)||"Not Found"],
@@ -2448,6 +2465,10 @@ function PersonCardBody({e}){
     ]}/>`;
 }
 const STRENGTH={strong:"Strong match",moderate:"Moderate match"};
+// A source's year when its address carries one (…/articles/1999/08/…), so an old
+// article shows as old (29 Nov 2026: UF Range Cattle REC rested on a 1999 article).
+const sourceYear=url=>{const m=String(url||"").match(/\/((?:19|20)\d{2})[\/-](?:0?[1-9]|1[0-2])(?:[\/-]|$)/);
+  const y=m&&+m[1];return y&&y>=1990&&y<=new Date().getFullYear()?y:null;};
 function MatchBox({e,lc}){
   const j=e._judge||null, sources=e.sources||[];
   const noun={actor:"Organization",person:"Person",event:"Event"}[e._entity_type||"actor"];
@@ -2466,7 +2487,8 @@ function MatchBox({e,lc}){
       <summary><span>🔗 Supporting Sources (${sources.length})</span><span class="mchev" aria-hidden="true">▾</span></summary>
       <ul>${sources.map((src,i)=>{
         const res=lc&&(lc.sources||[]).find(r=>r.url===src.url);
-        return html`<li key=${i}>${extLink(src.url,hostOf(src.url),res&&!res.ok)}
+        const year=sourceYear(src.url);
+        return html`<li key=${i}>${extLink(src.url,hostOf(src.url)+(year?` (${year})`:""),res&&!res.ok)}
           ${src.supports&&html`<span class="msupp">${src.supports}</span>`}</li>`;
       })}</ul>
     </details>`}
@@ -3052,6 +3074,10 @@ function BuildMap({carried,onCarriedChange,onDiscovery}){
         setMsgs([...thread,{role:"assistant",content:d.summary}]);
         setRequest(thread.filter(m=>m.role==="user").map(m=>m.content).join("\n"));
         setPhase("Searching the web… this takes a few minutes.");
+        // A check made while the planner was thinking can have read the map as
+        // waiting for a reply and stopped the progress line (29 Nov 2026): the
+        // search is running again from here.
+        setBusy(true);
         setRunStatus("running");
         const rr=await post("/api/map",{
           // On a map that already has results, the new message IS the request for
@@ -3089,6 +3115,7 @@ function BuildMap({carried,onCarriedChange,onDiscovery}){
     clearTimeout(pollRef.current);
     setMsgs([]); setDesc(""); setRes(null); setErr(null); setSaving(false); setSaveSummary(null);
     setFile(null); setDocId(null); setBusy(false); setPhase("");
+    setRequest("");   // the header showed the previous map's title (28 Nov 2026)
     if(fileRef.current) fileRef.current.value="";
   }
 
@@ -3345,8 +3372,13 @@ function BuildMap({carried,onCarriedChange,onDiscovery}){
     ${err&&html`<div class="mprog" style=${{color:"var(--violet)"}}>${err}</div>`}
 
     ${res&&html`<div>
+      ${/* While the map runs, cards are candidates: at the end the ones that do not match
+           move under "Show … results that don't match" (28 Nov 2026: 19 shown, then 8). */ ""}
+      ${busy&&total>0&&res.partial&&html`<div class="hint" role="status" style=${{margin:"0 0 10px"}}>
+        Found so far: candidates. When the search finishes, COMPASS keeps the ones that match your
+        request; the others move under “results that don't match”.</div>`}
       ${total===0
-        ? html`<div class="mprog">${(res.failures||[]).length>0
+        ? busy ? null : html`<div class="mprog">${(res.failures||[]).length>0
             ? "The searches failed. Try again, or start a new map."
             : "No entities found for that description. Try being more specific, or naming the technology and geography."}</div>`
         : html`
