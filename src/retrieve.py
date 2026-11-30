@@ -66,9 +66,14 @@ def _rrf_merge(vector_hits: list[dict], keyword_hits: list[dict],
     """Reciprocal Rank Fusion. Each list contributes 1/(k + rank) to an entity's
     score; entities found by BOTH searches rise to the top. Rank is 0-indexed
     position in each list. Returns the top_k entities as full row dicts."""
+    return _rrf_fuse([vector_hits, keyword_hits], top_k)
+
+
+def _rrf_fuse(lists: list[list[dict]], top_k: int) -> list[dict]:
+    """Reciprocal Rank Fusion over any number of ranked lists."""
     scores: dict = {}
     rows: dict = {}
-    for hits in (vector_hits, keyword_hits):
+    for hits in lists:
         for rank, hit in enumerate(hits):
             eid = hit["entity_id"]
             scores[eid] = scores.get(eid, 0.0) + 1.0 / (RRF_K + rank + 1)
@@ -89,6 +94,130 @@ def retrieve(question: str, top_k: int = 10) -> list[dict]:
     vector_hits = vector_search(question, limit=20)
     keyword_hits = keyword_search(question, limit=20)
     return _rrf_merge(vector_hits, keyword_hits, top_k)
+
+
+# --- Ask with a document (fix A, 30 Nov 2026): a question like "who could we work
+# with on this?" carries no subject; the document does. The database is searched
+# with the question AND the document's passages closest to it (meaning only: a
+# passage is too long for a keyword search).
+DOC_PASSAGES = 3
+PASSAGE_CHARS = 2000
+
+
+def retrieve_for_document(question: str, passages: list[str], top_k: int = 10) -> list[dict]:
+    lists = [vector_search(question, limit=20), keyword_search(question, limit=20)]
+    for passage in [p for p in passages if p and p.strip()][:DOC_PASSAGES]:
+        lists.append(vector_search(passage[:PASSAGE_CHARS], limit=20))
+    return _rrf_fuse(lists, top_k)
+
+
+def by_names(names: list[str], limit: int = 8) -> list[dict]:
+    """Records cited in earlier answers, found again by their exact name, so a
+    follow-up never calls them missing (fix C, 30 Nov 2026)."""
+    names = list(dict.fromkeys(n.strip() for n in names if n and n.strip()))[:limit]
+    if not names:
+        return []
+    sql = f"""
+        SELECT entity_id, entity_type, name, doc_text
+        FROM search_doc
+        WHERE name = ANY(%s) AND {LIVE_ONLY}
+        LIMIT %s
+    """
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(sql, (names, limit))
+        cols = [c.name for c in cur.description]
+        return [dict(zip(cols, row)) for row in cur.fetchall()]
+
+
+# --- What Ask says about a record is read now, not from the index (fix C, 30 Nov
+# 2026). search_doc is rebuilt by hand, so its status and dates can be weeks old:
+# an organization verified this week, or an event that has since passed. The record
+# status, place and dates are read from the live tables for the records found.
+_STATUS_WORDS = {"verified": "Verified",
+                 "parked": "Parked (in Compass, not yet verified by the team)",
+                 "imported": "Imported (not yet verified by the team)"}
+
+
+def _status_words(status) -> str:
+    return _STATUS_WORDS.get(str(status or "").lower(), "Not yet verified by the team")
+
+
+def _when(start, end, next_date, today) -> str:
+    """'2027-03-09 to 2027-03-11 (upcoming)', '(past)', or 'date not confirmed'.
+    Read from the dates, not the stored date_status, which can be out of date."""
+    first = start or next_date or end
+    last = end or first
+    if first is None:
+        return "date not confirmed"
+    span = str(first) if last == first else f"{first} to {last}"
+    return f"{span} ({'past' if last < today else 'upcoming'})"
+
+
+def _live_lines(row: dict, kind: str, today) -> list[str]:
+    place = ", ".join(str(p) for p in (row.get("venue"), row.get("city"),
+                                       row.get("state_code"), row.get("country")) if p)
+    lines = [f"Record status: {_status_words(row.get('status'))}"]
+    if kind == "event":
+        lines.append(f"When: {_when(row.get('start_date'), row.get('end_date'), row.get('next_date'), today)}")
+    if place:
+        lines.append(f"Location: {place}")
+    return lines
+
+
+def _without_lines(text: str, labels: tuple[str, ...]) -> str:
+    return "\n".join(line for line in (text or "").splitlines()
+                     if not line.startswith(labels))
+
+
+def with_live_facts(hits: list[dict], today=None) -> list[dict]:
+    """The found records with their status, place and (events) dates as they are
+    now. Map-parked rows and document passages are left as they are. If the live
+    read fails, the index text is used as it is: Ask still answers."""
+    import datetime
+    today = today or datetime.date.today()
+    ids = {"actor": [], "event": []}
+    for h in hits:
+        if h.get("entity_type") in ids and not h.get("parked"):
+            ids[h["entity_type"]].append(str(h["entity_id"]))
+    if not any(ids.values()):
+        return hits
+    live: dict = {}
+    try:
+        with get_connection() as conn, conn.cursor() as cur:
+            if ids["actor"]:
+                cur.execute("SELECT actor_id::text AS id, status, city, state_code, country "
+                            "FROM actor_read WHERE actor_id = ANY(%s::uuid[])", (ids["actor"],))
+                cols = [c.name for c in cur.description]
+                for row in cur.fetchall():
+                    r = dict(zip(cols, row))
+                    live[("actor", r["id"])] = r
+            if ids["event"]:
+                cur.execute("SELECT event_id::text AS id, record_status AS status, start_date, "
+                            "end_date, next_date, venue, city, state_code, country "
+                            "FROM event WHERE event_id = ANY(%s::uuid[])", (ids["event"],))
+                cols = [c.name for c in cur.description]
+                for row in cur.fetchall():
+                    r = dict(zip(cols, row))
+                    live[("event", r["id"])] = r
+    except Exception as exc:  # noqa: BLE001 - the index text is still an answer
+        import sys
+        print(f"Live record facts skipped: {exc}", file=sys.stderr)
+        return hits
+    out = []
+    for h in hits:
+        row = live.get((h.get("entity_type"), str(h.get("entity_id"))))
+        if row is None:
+            out.append(h)
+            continue
+        kind = h["entity_type"]
+        lines = _live_lines(row, kind, today)
+        # The index's own place stays when the live record has none.
+        stale = ("Record status:", "Next date:", "When:") + (
+            ("Location:",) if any(l.startswith("Location:") for l in lines) else ())
+        old = _without_lines(h.get("doc_text") or "", stale)
+        out.append({**h, "doc_text": "\n".join(lines + [old]).strip(),
+                    "status": str(row.get("status") or "").lower() or None})
+    return out
 
 
 if __name__ == "__main__":

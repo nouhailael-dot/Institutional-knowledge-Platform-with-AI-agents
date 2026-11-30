@@ -53,7 +53,7 @@ from src.map_agent.planner import map_chat
 from src.map_agent.verify import summarize, verify
 from src.map_agent.run_store import RunStore, RunContext, MapStopped
 from src.map_agent.search_backend import availability as research_availability
-from src.retrieve import retrieve
+from src.retrieve import by_names, retrieve, retrieve_for_document, with_live_facts
 from src.discovery.bridge import DiscoveryBridge, DiscoveryBridgeError
 from backend.access import require_login
 from backend import datafeed_routes
@@ -360,18 +360,43 @@ def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
 
 
-def _sources(hits: list[dict]) -> list[dict]:
-    out = []
+def _sources(hits: list[dict], doc_name: str | None = None) -> list[dict]:
+    """The Sources list under an answer: one line per record, and the attached
+    document once, not once per passage (30 Nov 2026)."""
+    out, seen = [], set()
     for h in hits:
         text = h.get("doc_text") or ""
+        if h["entity_type"] == "uploaded_document":
+            key = ("uploaded_document",)
+            name = doc_name or str(h["name"]).split(" — passage")[0]
+        else:
+            key = (h["entity_type"], str(h["name"]).casefold(), bool(h.get("parked")))
+            name = h["name"]
+        if key in seen:
+            continue
+        seen.add(key)
         out.append({
-            "name": h["name"],
+            "name": name,
             "entity_type": h["entity_type"],
             "preview": text[:300] + ("…" if len(text) > 300 else ""),
             "parked": bool(h.get("parked")),
             "map": h.get("map"),
+            "status": h.get("status"),
         })
     return out
+
+
+def _earlier_records(turns: list[dict], hits: list[dict]) -> list[dict]:
+    """Records cited in the earlier answers, found again so a follow-up can still
+    use them and never calls them missing (30 Nov 2026). A failure costs nothing."""
+    names = [n for t in turns[-3:] for n in (t.get("s") or []) if isinstance(n, str)]
+    have = {str(h["name"]).casefold() for h in hits}
+    try:
+        found = by_names([n for n in names if n.casefold() not in have])
+    except Exception as exc:  # noqa: BLE001
+        print(f"Earlier records skipped: {exc}", file=sys.stderr)
+        return []
+    return [{**h, "earlier": True} for h in _ask_visible(found)]
 
 
 def _parked_hits(question: str, hits: list[dict], visible=None) -> list[dict]:
@@ -442,10 +467,16 @@ def ask_stream(question: str = Query(..., min_length=1),
         rewritten = standalone if standalone.strip().lower() != q.lower() else None
 
         # Document attached -> merge doc chunks + map hits into one cited answer.
+        # The database is searched with the document's closest passages too (fix A).
         doc = _DOC_STORES.get(doc_id) if doc_id else None
         if doc is not None:
-            merged = search_chunks(doc["store"], standalone) + _ask_visible(retrieve(standalone, top_k=8))
-            yield _sse("meta", {"mode": "doc", "sources": _sources(merged), "rewritten": rewritten})
+            passages = search_chunks(doc["store"], standalone)
+            found = _ask_visible(retrieve_for_document(
+                standalone, [p["doc_text"] for p in passages], top_k=10))
+            found += _earlier_records(turns, found)
+            merged = passages + with_live_facts(found)
+            yield _sse("meta", {"mode": "doc", "sources": _sources(merged, doc.get("name")),
+                                "rewritten": rewritten})
             if merged:
                 for chunk in stream_answer(standalone, merged, on_usage=on_usage):
                     yield _sse("delta", {"text": chunk})
@@ -465,6 +496,8 @@ def ask_stream(question: str = Query(..., min_length=1),
                 mode = "semantic"      # fall back to map search, same as the UI
 
         hits = _ask_visible(retrieve(standalone))
+        hits += _earlier_records(turns, hits)
+        hits = with_live_facts(hits)
         hits += _parked_hits(standalone, hits, own_maps)
         yield _sse("meta", {"mode": "semantic", "sources": _sources(hits), "rewritten": rewritten})
         if hits:

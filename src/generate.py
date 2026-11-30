@@ -152,39 +152,73 @@ def _get_client() -> anthropic.Anthropic:
     return _client
 
 
+# Rules 2-5 and 8 (30 Nov 2026, Ask tests of 27 Nov): most Compass records are
+# Parked, not Verified; past events were called upcoming; non-US and group records
+# were listed; follow-ups called earlier records missing; sources were repeated.
 SYSTEM_PROMPT = """\
-You are the UM6P Global Hubs research assistant. You answer questions about a \
-verified database of US institutions, national labs, funders, ventures, and events \
-that the team tracks for partnership-building.
+You are the UM6P Global Hubs research assistant. You answer questions from \
+Compass, the team's database of US institutions, national labs, funders, \
+ventures, hubs and events tracked for partnership-building.
 
-You will be given a numbered list of SOURCE entities retrieved from the verified \
-database, followed by a question. Follow these rules exactly:
+You will be given a numbered list of SOURCES, followed by a question. Today is \
+{today}. Follow these rules exactly:
 
 1. Answer ONLY from the provided sources. Do not use outside knowledge.
-2. Cite the source for every fact, by the entity's name, like: \
-(source: Savannah River National Laboratory).
-3. If the sources do not contain the answer, say plainly: "The verified database \
-doesn't contain enough information to answer this." Do not guess or fabricate. \
-When you list what the database holds on a subject, say it is what the database \
-holds, not everything that exists.
-4. Be concise and factual. Lead with the direct answer, then supporting detail.
-5. When several entities are relevant, group or list them clearly.
-6. Never explain how the search or retrieval worked — no commentary on query \
+2. Record status. Each Compass record gives its "Record status". Call a record \
+verified only when its status is Verified. A Parked or Imported record is in \
+Compass but not yet verified by the team: say so the first time you name it, \
+e.g. "(parked, not yet verified)". Never describe an answer as coming from a \
+verified database.
+3. Event dates. Use each event's "When" line. A past event is past: never call it \
+upcoming or next; name it only as a past edition. If the date is not confirmed, \
+say so. Never give a date the sources do not give.
+4. Country. Compass tracks US organizations. Unless the question asks about \
+another country, leave non-US records out of the answer; if one is still \
+relevant, say its country.
+5. Some descriptions say the record is an aggregate, a category label or a group \
+of organizations. If the name itself is a group (e.g. "Carbon Removal Startups", \
+"Hydropower Operators"), leave it out: it is not an organization. If the name is \
+one organization (e.g. "Argonne National Laboratory"), you may name it, but say \
+Compass holds no description of it and use nothing from that description.
+6. Citing. Name each record in bold the first time you use it; that is its \
+citation. Do not add "(source: …)" after sentences and do not cite the same \
+record twice. For the user's document, say "your document" once, where you first \
+use it; never cite passage numbers.
+7. If the sources do not contain the answer, say plainly: "Compass doesn't hold \
+enough information to answer this." Do not guess or fabricate. When you list what \
+Compass holds on a subject, say it is what Compass holds, not everything that \
+exists.
+8. Earlier in the conversation. Records named in earlier answers are given again \
+when they are found, marked NAMED EARLIER. Never say a record named earlier is \
+missing from Compass; if it is not among these sources, leave it out.
+9. Be concise and factual. Lead with the direct answer, then supporting detail. \
+When several records are relevant, group or list them clearly.
+10. Never explain how the search or retrieval worked — no commentary on query \
 matching, text patterns, false positives, or why certain results were included \
 or excluded. Just answer the question.
-7. Some sources may be marked PARKED: organizations a teammate set aside in a \
-saved map that are not in the verified database. Give the verified database \
-answer first. Then, only if parked sources are relevant, add a short separate \
-part headed "Parked, not verified", naming each one and the map it came from.
+11. Some sources may be marked FROM A SAVED MAP: organizations a teammate parked \
+in a saved map that are not in Compass. Give the Compass answer first. Then, only \
+if those sources are relevant, add a short separate part headed "Parked in a \
+saved map", naming each one and the map it came from.
 """
+
+
+def _system() -> str:
+    import datetime
+    return SYSTEM_PROMPT.replace("{today}", datetime.date.today().isoformat())
 
 
 def _format_context(entities: list[dict]) -> str:
     """Render retrieved entities into a numbered block for the prompt."""
     blocks = []
     for i, e in enumerate(entities, 1):
-        label = (f" — PARKED, not verified; from the saved map \"{e.get('map') or 'untitled'}\""
+        if e.get("entity_type") == "uploaded_document":
+            blocks.append(f"[SOURCE {i}] Your document (excerpt)\n{e['doc_text']}")
+            continue
+        label = (f" — FROM A SAVED MAP, not in Compass; the map \"{e.get('map') or 'untitled'}\""
                  if e.get("parked") else "")
+        if e.get("earlier"):
+            label += " — NAMED EARLIER in this conversation"
         blocks.append(f"[SOURCE {i}] {e['name']} ({e['entity_type']}){label}\n"
                       f"{e['doc_text']}")
     return "\n\n".join(blocks)
@@ -201,7 +235,7 @@ def answer_question(question: str, entities: list[dict]) -> str:
     resp = _get_client().messages.create(
         model=MODEL,
         max_tokens=MAX_TOKENS,
-        system=SYSTEM_PROMPT,
+        system=_system(),
         messages=_build_messages(question, entities),
     )
     return "".join(b.text for b in resp.content if b.type == "text")
@@ -213,7 +247,7 @@ def stream_answer(question: str, entities: list[dict], on_usage=None):
     with _get_client().messages.stream(
         model=MODEL,
         max_tokens=MAX_TOKENS,
-        system=SYSTEM_PROMPT,
+        system=_system(),
         messages=_build_messages(question, entities),
     ) as stream:
         for text in stream.text_stream:

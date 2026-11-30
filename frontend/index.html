@@ -972,7 +972,9 @@ function Ask({onCarryOver,onExplore}){
     if(esRef.current) esRef.current.close();
     // recent completed turns become the conversation memory sent to the server
     const hist=turns.filter(t=>t.done&&t.answer).slice(-3)
-      .map(t=>({q:t.q, a:(t.answer||"").slice(0,600)}));
+      .map(t=>({q:t.q, a:(t.answer||"").slice(0,600),
+        // the Compass records it cited, found again for the follow-up (30 Nov 2026)
+        s:(t.sources||[]).filter(s=>!s.parked&&!fromDocument(s)).map(s=>s.name).slice(0,8)}));
     const id=(crypto.randomUUID&&crypto.randomUUID())||String(Math.random());
     setTurns(ts=>[...ts,{id,q:text,mode:null,sql:null,answer:"",sources:[],rewritten:null,done:false}]);
     setQ(""); setBusy(true);
@@ -1016,19 +1018,21 @@ function Ask({onCarryOver,onExplore}){
 
   const fromDocument=s=>s.entity_type==="uploaded_document";
   const sourceOrigin=s=> s.parked
-    ? html`<span class="chip violet" title=${"From the saved map: "+(s.map||"untitled")}>Parked — not verified</span>`
+    ? html`<span class="chip violet" title=${"From the saved map: "+(s.map||"untitled")}>Parked in a saved map</span>`
     : fromDocument(s) ? html`<span class="chip slate">Your document</span>`
-    : html`<span class="chip teal">Verified database</span>`;
+    : s.status==="verified" ? html`<span class="chip teal">Verified</span>`
+    : s.status ? html`<span class="chip">In Compass · not yet verified</span>`
+    : html`<span class="chip teal">Compass</span>`;
   const sourceSummary=sources=>{
     const parked=sources.filter(s=>s.parked).length, doc=sources.filter(fromDocument).length;
     const db=sources.length-parked-doc;
-    return [db&&`${db} from the verified database`, doc&&`${doc} from your document`,
-            parked&&`${parked} parked, not verified`].filter(Boolean).join(" · ");
+    return [db&&`${db} from Compass`, doc&&"your document",
+            parked&&`${parked} from saved maps`].filter(Boolean).join(" · ");
   };
   const modeChip=(m,sources)=> m==="sql"
-    ? html`<span class="chip accent">⚡ Exact · verified database</span>`
-    : m==="doc" ? html`<span class="chip accent">📎 Your document + verified database · cited</span>`
-    : m==="semantic" ? html`<span class="chip accent">◎ Verified database search${(sources||[]).some(s=>s.parked)?" + parked organizations":""} · cited</span>` : null;
+    ? html`<span class="chip accent">⚡ Exact · Compass database</span>`
+    : m==="doc" ? html`<span class="chip accent">📎 Your document + Compass database · cited</span>`
+    : m==="semantic" ? html`<span class="chip accent">◎ Compass database search${(sources||[]).some(s=>s.parked)?" + saved maps":""} · cited</span>` : null;
 
   const empty=turns.length===0;
   return html`
@@ -1071,7 +1075,7 @@ function Ask({onCarryOver,onExplore}){
                 ${/* The follow-up's rewritten form is used for the search but no longer shown (GHUS, 27 Nov 2026). */""}
                 <div class="answer" ...${md(t.answer)}></div>
                 ${!t.done&&t.answer&&html`<span class="cursor"></span>`}
-                ${t.sql&&html`<div class="hint" style=${{marginTop:"18px",borderTop:"1px solid var(--line)",paddingTop:"14px"}}>Source — verified database</div>`}
+                ${t.sql&&html`<div class="hint" style=${{marginTop:"18px",borderTop:"1px solid var(--line)",paddingTop:"14px"}}>Source — Compass database</div>`}
                 ${t.sources.length>0&&html`
                   <details class="sources">
                     <summary>Sources — ${sourceSummary(t.sources)}</summary>
