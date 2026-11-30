@@ -233,7 +233,9 @@ def _adopt_edition(event, newer):
     left empty ("Not found"). Details about the event itself (description,
     organizer, website, attendance) keep the old value when the newer edition
     has none."""
-    previous = event.get("next_date") or "date not recorded"
+    # Only a dated edition is a previous one: a card with no confirmed date had none
+    # (30 Nov 2026: "Previous Edition: date not recorded" on the Louisiana summit).
+    previous = (event.get("next_date") if event.get("date_status") != "date unconfirmed" else None)
     for field in ("next_date", "end_date", "location", "event_format"):
         if newer.get(field):
             event[field] = newer[field]
@@ -248,7 +250,8 @@ def _adopt_edition(event, newer):
     event.pop("edition_note", None)     # a note about the dates no longer found
     sources = {s.get("url"): s for s in (event.get("sources") or []) + (newer.get("sources") or [])}
     event["sources"] = list(sources.values())
-    event["previous_edition"] = previous
+    if previous:
+        event["previous_edition"] = previous
 
 
 def _ordinal(n):
@@ -354,10 +357,18 @@ def check_event_editions(state, run, sources, client=None):
                     break
             if newer:
                 _adopt_edition(event, newer)
-            elif was_past and _no_newer_edition(event):
-                state["gaps"].append(f"The next edition of {event.get('name')} was not found; "
-                                     "kept with its date not found.")
-            else:
+            # Past with no newer edition: either it was past already, or it had no
+            # confirmed date and the search found only its last, past edition
+            # (30 Nov 2026: the Maryland Precision Agriculture Technology Conference,
+            # found to be Feb 2026, was left out as past).
+            past_now = event.get("date_status") == "past"
+            if (was_past and not newer) or (newer and not was_past and past_now):
+                if _no_newer_edition(event):
+                    state["gaps"].append(f"The next edition of {event.get('name')} was not found; "
+                                         "kept with its date not found.")
+                elif not newer:
+                    state["gaps"].append(f"No newer edition found for {event.get('name')} in a targeted search.")
+            elif not newer:
                 state["gaps"].append(f"No newer edition found for {event.get('name')} in a targeted search.")
             event["_edition_checked"] = True
         state["edition_index"] += 1

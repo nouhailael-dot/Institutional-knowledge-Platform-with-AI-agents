@@ -127,6 +127,27 @@ class EditionTests(unittest.TestCase):
                                                           "next_date": soon, "location": "Alexandria, LA"}])
         self.assertEqual((undated["next_date"], undated["date_status"]), (soon, "upcoming"))
 
+    def test_an_undated_card_that_takes_a_date_has_no_previous_edition(self):
+        # 30 Nov 2026: "Previous Edition: date not recorded" on the Louisiana summit.
+        undated = event("2026 Louisiana Precision Agriculture Summit", None, status="date unconfirmed")
+        soon = (TODAY + timedelta(days=2)).isoformat()
+        self.run_checks([undated], lambda q: [{"name": "Louisiana Precision Agriculture Summit",
+                                               "next_date": soon}])
+        self.assertEqual(undated["next_date"], soon)
+        self.assertNotIn("previous_edition", undated)
+
+    def test_an_undated_card_found_to_be_past_is_kept_like_other_past_annual_events(self):
+        # 30 Nov 2026: the Maryland conference, undated, was found to be Feb 2026.
+        undated = event("Precision Agriculture Technology Conference", None, status="date unconfirmed")
+        last = (TODAY - timedelta(days=280)).isoformat()
+        state, _ = self.run_checks([undated], lambda q: [{"name": "Precision Agriculture Technology Conference",
+                                                          "next_date": last, "location": "Annapolis, MD"}])
+        self.assertEqual(undated["date_status"], "date unconfirmed")
+        self.assertEqual(undated["previous_edition"], last)
+        self.assertIn("last held", undated["edition_note"])
+        self.assertIn("Annapolis, MD", undated["edition_note"])
+        self.assertIn("kept with its date not found", state["gaps"][0])
+
     def test_an_undated_event_not_found_is_not_called_last_held(self):
         year_only = event("Precision Agriculture Technology Conference", None, status="date unconfirmed")
         year_only["next_date"] = str(TODAY.year)
