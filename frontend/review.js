@@ -733,7 +733,7 @@ export function partChanges(previous, current) {
 const UPDATE_WORDS = {
   new: "New", changed: "Updated", additional: "More detail", confirmed: "Confirmed",
   no_change: "No change",
-  not_found: "Not Found on Its Pages", conflict: "Change to review",
+  not_found: "Not Found on Its Pages", conflict: "Change to review", proposed: "Change to review",
   protected: "GHUS value kept", not_yet_collected: "Not read",
 };
 
@@ -1824,6 +1824,8 @@ function lightLine(html, row) {
       ${row.state ? html`<span class="review-missing">${missingWithPages(row)}</span>`
         : row.kept ? html`<span class="review-missing">The value in the Directory was kept (see Fact History)</span>`
         : formatFactValue(row.value)}
+      ${row.update && row.update.outcome === "new" && !row.state && html`<small class="review-added">Added by the
+        update of ${shortDate(row.update.date)}${row.update.run_title ? ` (${row.update.run_title})` : ""}.</small>`}
       ${row.fromSector && html`<small>From its ${row.fromSector} facts.</small>`}
       ${row.fromRecord && html`<small>From the ${row.fromRecord} (not re-read from its pages).</small>`}
       ${row.recordValue != null && html`<small>On the earlier GHUS profile: ${formatFactValue(row.recordValue)}</small>`}
@@ -3380,6 +3382,10 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
           </section>`}
 
           <footer class="review-footer">
+            ${selected.agent_metadata?.review_kind === "actor_profile" ? html`<p class="review-hint" role="status">${
+              (selected.agent_metadata?.changes || []).length
+                ? "Empty boxes were filled directly. Answer each proposed change above (Use New Value or Keep Current Value); this card closes when every change is answered."
+                : "The update filled its empty boxes directly; nothing to decide."}</p>` : html`
             ${pending && blockedReason(draftErrors) && html`<p class="review-blocked" role="status">
               To save or verify, fix: ${blockedReason(draftErrors)}</p>`}
             ${/* 12 Nov 2026: Save Edits, Reject, Park, then Verify in orange; each asks once. */ ""}
@@ -3398,7 +3404,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
             <button class="review-act primary" onClick=${() => decide()} disabled=${!canSubmitReview({
               candidate: selected, reviewer, decisionKind: verifyKind(decisionKind),
               targetId, busy, admissionConfigured: data.admission_configured, draftErrors,
-            })}>${twoWayKind(selected) ? TWO_WAY_ANSWERS[twoWayKind(selected)][0] : BUTTONS.verify}</button>
+            })}>${twoWayKind(selected) ? TWO_WAY_ANSWERS[twoWayKind(selected)][0] : BUTTONS.verify}</button>`}
           </footer>`}`}
         </article>`}
         </div>

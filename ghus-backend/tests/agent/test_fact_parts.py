@@ -169,8 +169,8 @@ def _evidence(value):
 
 
 @pytest.mark.parametrize(("before", "after", "outcome"), [
-    ({"employees": 500, "places": ["Texas"]}, {"employees": 600, "places": ["Texas"]}, "changed"),
-    ({"employees": 500}, {"employees": 500, "customers": 2000}, "additional"),
+    ({"employees": 500, "places": ["Texas"]}, {"employees": 600, "places": ["Texas"]}, "proposed"),
+    ({"employees": 500}, {"employees": 500, "customers": 2000}, "proposed"),
     ({"employees": 500, "customers": 2000}, {"employees": 500}, "corroborated"),
 ])
 def test_an_update_classifies_each_box_by_its_facts(before, after, outcome):
@@ -187,7 +187,7 @@ def test_a_weaker_reading_with_more_details_is_a_conflict_and_ghus_values_stay()
                       _recorded({"employees": 500}, confidence="high",
                                 when="2026-10-25T00:00:00+00:00"),
                       _evidence({"employees": 600}), None, read_at=NOW, topic_name="Energy")
-    assert weaker["outcome"] == "conflict"
+    assert weaker["outcome"] == "proposed"          # asked, whatever its strength
     ghus = classify("ownership_and_size", _recorded({"employees": 500}, by="ghus_human"),
                     _evidence({"employees": 500, "customers": 10}), None,
                     read_at=NOW, topic_name="Energy")

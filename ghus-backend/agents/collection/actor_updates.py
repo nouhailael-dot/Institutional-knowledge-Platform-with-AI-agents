@@ -149,7 +149,8 @@ TIME_SENSITIVE = frozenset({
 
 GROUPS = {
     "new": "new", "changed": "changed", "additional": "additional", "corroborated": "confirmed",
-    "conflict": "conflicts", "protected": "conflicts", "unchanged": "no_change",
+    "conflict": "conflicts", "protected": "conflicts", "proposed": "conflicts",
+    "unchanged": "no_change",
     "not_found": "missing", "not_yet_collected": "missing",
 }
 # What the Phase 11 writer does with each finding when it is applied.
@@ -160,20 +161,24 @@ RESOLUTION = {
                    "the history."),
     "corroborated": "The current value is kept and this source is added as corroboration.",
     "conflict": "The current value is kept; the difference goes to Review.",
+    "proposed": ("Proposed in Review: the current value stays until a person accepts the "
+                 "new one."),
     "protected": "Set by GHUS, so never overwritten; a pending update goes to Review.",
     "unchanged": "Nothing is written; the recorded value is kept.",
     "not_found": "Recorded as not found on the organization's pages.",
     "not_yet_collected": "Not read in this update.",
 }
 WRITTEN = frozenset({"new", "changed", "additional", "corroborated", "conflict", "protected",
-                     "not_found"})
+                     "proposed", "not_found"})
 
 DEFAULT_SETTINGS = {
     # 25 Nov 2026: an update reads up to ten pages (update_reader) and may write a
     # better description, so the per-actor cap rises (GHUS: updates did too little).
     # A run stays within the database bound for a request: 5.00 (migration 570,
     # subscriptions.MAX_USD_PER_RUN); 10.00 was refused when a request was saved.
-    "max_usd_per_actor": 0.75,
+    # 29 Nov 2026: every missing box is looked for in its own site, the registers and
+    # the web (update_reader) - GHUS: "a higher cost is fine; I need the data".
+    "max_usd_per_actor": 1.50,
     "max_actors_per_request": 20,
     "max_usd_per_request_run": 5.00,
     "stale_after_days": 365,
@@ -345,9 +350,27 @@ def prioritise(fields: list[str], categories) -> list[str]:
     return [f for f in fields if f in wanted] + [f for f in fields if f not in wanted]
 
 
+def untried_sources(key: str, tried: dict[str, list[str]] | None) -> list[str]:
+    """The kinds of source a box can be found in that were not tried for it last time:
+    "own_site", "register:<name>", "search" (field_specs)."""
+    from agents.collection import field_specs
+
+    spec = field_specs.spec(key)
+    if spec is None or not spec.sought:
+        return []
+    kinds = ["own_site", *(f"register:{r}" for r in spec.registries)]
+    if spec.searches:
+        kinds.append("search")
+    # An update from before 29 Nov 2026 kept no record: it read the organization's own
+    # pages (every read does), so the registers and the searches are what is untried.
+    done = set((tried or {}).get(key) or ("own_site",))
+    done |= {"search"} if any(t.startswith("search:") for t in done) else set()
+    return [k for k in kinds if k not in done]
+
+
 def plan_fields(scope: str, schema: list[str], current: dict[str, dict], *, fields=(),
-                categories=(), category_fields=(), today: datetime, limits: dict
-                ) -> tuple[list[str], list[dict]]:
+                categories=(), category_fields=(), today: datetime, limits: dict,
+                tried: dict[str, list[str]] | None = None) -> tuple[list[str], list[dict]]:
     """Which boxes to read, and why each other box in the schema is skipped.
 
     Gap-aware: "missing" reads only what is empty (or was not found long
@@ -395,10 +418,11 @@ def plan_fields(scope: str, schema: list[str], current: dict[str, dict], *, fiel
         if scope == "missing":
             if has_value:
                 skipped.append({"field": key, "reason": "Already has a value."})
-            elif fact and age is not None and age < recheck_days:
+            elif fact and age is not None and age < recheck_days \
+                    and not untried_sources(key, tried):
                 skipped.append({"field": key, "reason": (
-                    f"Checked {age} days ago and not stated; looked at again after "
-                    f"{recheck_days} days.")})
+                    f"Checked {age} days ago in every source it can be found in and not "
+                    f"stated; looked at again after {recheck_days} days.")})
             else:
                 read.append(key)
             continue
@@ -453,6 +477,22 @@ def cost_estimate(session, limits: dict, *, runs_dir: Path = RUNS_DIR) -> dict:
             "typical_usd": round(statistics.median(spent), 4),
             "high_usd": round(max(spent), 4),
             "basis": f"From the last {len(spent)} organization update read(s); capped at ${cap:.2f}."}
+
+
+def last_tried(session, actor_id: str) -> dict[str, list[str]]:
+    """Where each box was looked for in this organization's latest update run that
+    recorded it (collection_run.config_snapshot.actor_results[].tried). Read only."""
+    try:
+        row = session.execute(text(
+            "SELECT r.elem->'tried' AS tried FROM collection_run c, "
+            "LATERAL jsonb_array_elements(COALESCE(c.config_snapshot->'actor_results', '[]'::jsonb)) "
+            "AS r(elem) WHERE r.elem->>'actor_id' = :id AND r.elem ? 'tried' "
+            "ORDER BY c.started_at DESC NULLS LAST LIMIT 1"), {"id": str(actor_id)}).first()
+    except Exception:  # noqa: BLE001 - no record of earlier tries: everything is untried
+        session.rollback()
+        return {}
+    tried = row[0] if row else None
+    return tried if isinstance(tried, dict) else {}
 
 
 def last_update(session, actor_id: str) -> dict | None:
@@ -571,7 +611,7 @@ def plan_update(session, *, actor_id: str, topic_code: str | None = None, scope:
     to_read, skipped = plan_fields(
         scope, schema, current, fields=fields, categories=categories,
         category_fields=CATEGORY_LIGHT_FIELDS.get(actor["actor_category"] or "", ()),
-        today=today, limits=limits)
+        today=today, limits=limits, tried=last_tried(session, actor["actor_id"]))
     deep = deep_eligibility(session, actor_id=actor["actor_id"], topic=topic)
     from agents.collection.site_access import BLOCKED_SITES, BlockedSites
 
@@ -658,7 +698,7 @@ def _signature(value) -> tuple[set[str], set[str]]:
 
 
 def _what_changed(outcome: str, before, after) -> str:
-    if outcome == "changed" or outcome in {"conflict", "protected"}:
+    if outcome == "changed" or outcome in {"conflict", "protected", "proposed"}:
         numbers_a, _ = _signature(before)
         numbers_b, _ = _signature(after)
         if numbers_a != numbers_b and (numbers_a or numbers_b):
@@ -684,8 +724,6 @@ def classify(field: str, before: dict | None, evidence: dict | None, rejected: s
     same value -> corroborate; nothing current -> new; current set by GHUS ->
     protected; at least as confident and newer -> changed; else conflict.
     """
-    from agents.enrichment.decisions import _confidence_rank
-
     from agents.common.fact_parts import ENTRY_BOXES, compare_values, parts_line
 
     had = bool(before) and before.get("collection_state") == "found"
@@ -703,23 +741,12 @@ def classify(field: str, before: dict | None, evidence: dict | None, rejected: s
         outcome = "corroborated"
     elif before.get("creator_class") == "ghus_human":
         outcome = "protected"
-    elif field in ENTRY_BOXES:
-        # A new grant, activity or project is added beside the recorded ones,
-        # whatever the confidence: it contradicts nothing (4 Nov 2026).
-        outcome = "additional"
     else:
-        previous_read = before.get("retrieved_at")
-        if isinstance(previous_read, str):
-            previous_read = datetime.fromisoformat(previous_read)
-        if previous_read is not None and previous_read.tzinfo is None:
-            previous_read = previous_read.replace(tzinfo=UTC)
-        stronger = (_confidence_rank(evidence.get("confidence") or "medium")
-                    >= _confidence_rank(before.get("confidence") or "low"))
-        newer = previous_read is None or read_at > previous_read
-        if not (stronger and newer):
-            outcome = "conflict"
-        else:
-            outcome = "additional" if comparison["outcome"] == "additional" else "changed"
+        # 29 Nov 2026 (GHUS): an update fills an empty box directly, and never changes
+        # a value already recorded without asking - a different value, or more
+        # details (a new grant beside the recorded ones), is proposed in Review and
+        # the current value stays until a person accepts it.
+        outcome = "proposed"
     previous = None
     if before:
         previous = {"value": before.get("fact_value") if had else None,
@@ -735,7 +762,7 @@ def classify(field: str, before: dict | None, evidence: dict | None, rejected: s
                     "confidence": evidence.get("confidence")}
     parts = (comparison or {}).get("parts") or []
     write_value = (comparison or {}).get("merged") if outcome in {
-        "additional", "changed", "conflict", "protected"} else None
+        "additional", "changed", "conflict", "protected", "proposed"} else None
     if outcome == "new" and field in ENTRY_BOXES:
         # The first value of an entry box is stored as its list from the start.
         from agents.common.fact_parts import entries_of, entry_value
@@ -764,6 +791,27 @@ def classify(field: str, before: dict | None, evidence: dict | None, rejected: s
         "_current_value": before.get("fact_value") if had else None,
         "_write_value": write_value,
     }
+
+
+def tried_sources(steps) -> dict[str, list[str]]:
+    """{box: the sources it was looked for in beyond the first pages}: "own_site",
+    "register:<name>" (each register consulted), "search:<query>"."""
+    tried: dict[str, list[str]] = {}
+    for step in steps or ():
+        kind = step.get("step")
+        if kind == "own_site" and step.get("pages"):
+            labels = ["own_site"]
+        elif kind == "registers":
+            labels = [f"register:{n['register']}" for n in step.get("registers") or []]
+        elif kind == "search" and step.get("query"):
+            labels = [f"search:{step['query']}"]
+        else:
+            continue
+        for box in step.get("boxes") or ():
+            for label in labels:
+                if label not in tried.setdefault(box, []):
+                    tried[box].append(label)
+    return tried
 
 
 def counts_of(findings) -> dict[str, int]:
@@ -876,10 +924,15 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
     before = current_values(session, actor["actor_id"], topic["topic_id"], plan["fields"])
     read_at = datetime.now(UTC)
     try:
+        extra = {}
+        import inspect
+
+        if "state" in inspect.signature(reader.read).parameters:
+            extra["state"] = str(actor.get("state") or "")   # for the registers' exact-name match
         read = reader.read(name=actor["name"], website=actor["website"],
                            actor_category=actor["actor_category"],
                            category_type=str(actor.get("category_type") or ""),
-                           topic_terms=terms, read_at=read_at, fields=plan["fields"])
+                           topic_terms=terms, read_at=read_at, fields=plan["fields"], **extra)
     except Exception as exc:  # noqa: BLE001 - a stalled call or the cost cap; say what was spent
         from agents.collection.site_access import failure_of
 
@@ -949,6 +1002,10 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
         "improve_description": bool(improve_description),
         "description_proposal": description if description and description.get("text") else None,
         "description_written": False,
+        # Where each box was looked for beyond the first pages (own site, registers,
+        # web searches), so the next update can try what was not tried (29 Nov 2026).
+        "steps": list(getattr(read, "followups", []) or []),
+        "tried": tried_sources(getattr(read, "followups", []) or []),
     }
     Path(runs_dir).mkdir(parents=True, exist_ok=True)
     _check_path(runs_dir, check_id).write_text(json.dumps(record, default=str, indent=1),
@@ -958,6 +1015,7 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
             # was closed - shown on the page, in plain words.
             "sources": record["sources"], "attempts": attempts,
             "findings": [public(f) for f in findings], "unread": [public(f) for f in unread],
+            "tried": record["tried"],
             "counts": counts_of(findings), "cost_usd": spent, "model": model,
             "related": related, "related_error": related_error,
             "type_proposal": proposed_type, "type_error": type_error,
@@ -1228,7 +1286,7 @@ def apply_check(session, check_id: str, *, runs_dir: Path = RUNS_DIR, config: di
                     source_url=evidence.get("source_url") or record["pages_read"][0],
                     date_read=read_at, source_origin="newly_found", created_by=CREATED_BY,
                     request_id=request_id,
-                ), live=True)
+                ), live=True, ask_before_replacing=True)
             savepoint.commit()
         except Exception as exc:  # noqa: BLE001 - one box must not stop the others
             savepoint.rollback()
@@ -1237,6 +1295,8 @@ def apply_check(session, check_id: str, *, runs_dir: Path = RUNS_DIR, config: di
             continue
         actual = _actual(session, fact_id,
                          now_current.get("actor_fact_id") if now_current else None)
+        if actual == "protected" and finding["outcome"] != "protected":
+            actual = "proposed"                     # the agent's own value: asked, not kept
         if finding["outcome"] == "not_found":
             actual = "not_found"
         elif finding["outcome"] == "additional" and actual == "changed":
@@ -1270,7 +1330,7 @@ def apply_check(session, check_id: str, *, runs_dir: Path = RUNS_DIR, config: di
             "proposals": proposals, "location": location,
             "review_items": proposed + sum(1 for r in results
                                            if r.get("written")
-                                           and r["actual"] in {"conflict", "protected"})}
+                                           and r["actual"] in {"conflict", "protected", "proposed"})}
 
 
 def _write_deep(session, record: dict, field: str, evidence: dict, value, *,
@@ -1717,7 +1777,8 @@ def run_request(session, subscription, *, ledger: tuple[str, str], config: dict 
         entry.update(ok=bool(applied.get("ok")), error=applied.get("error"),
                      counts=applied.get("counts") or {},
                      review_items=int(applied.get("review_items") or 0),
-                     spent_usd=round(float(check.get("cost_usd") or 0), 4))
+                     spent_usd=round(float(check.get("cost_usd") or 0), 4),
+                     tried=check.get("tried") or {})
         results.append(entry)
     written = [r for r in results if r.get("counts")]
     return {

@@ -51,10 +51,11 @@ def test_a_box_that_was_empty_and_is_now_stated_is_new():
 
 def test_stronger_newer_evidence_changes_the_value_and_keeps_the_old_one():
     box = _outcome(_recorded("$1M grant."), _read("$2M grant."), field="published_fund_size")
-    assert (box["outcome"], box["group"]) == ("changed", "changed")
+    # 29 Nov 2026 (GHUS): a recorded value is never replaced without asking.
+    assert (box["outcome"], box["group"]) == ("proposed", "conflicts")
     assert box["previous"]["value"] == "$1M grant."
     assert box["proposed"]["value"] == "$2M grant."
-    assert "history" in box["resolution"]
+    assert "until a person accepts" in box["resolution"]
     assert "was: 1M" in box["what_changed"] or "1" in box["what_changed"]
 
 
@@ -62,7 +63,7 @@ def test_weaker_or_older_evidence_is_a_conflict_for_review():
     later = (NOW + timedelta(days=30)).isoformat()
     box = _outcome(_recorded("$1M grant.", confidence="high", when=later), _read("$2M grant."),
                    field="published_fund_size")
-    assert (box["outcome"], box["group"]) == ("conflict", "conflicts")
+    assert (box["outcome"], box["group"]) == ("proposed", "conflicts")
     assert "Review" in box["resolution"]
 
 
@@ -94,13 +95,13 @@ def test_a_reading_that_only_says_less_corroborates_instead_of_replacing():
     assert _outcome(before, after, field="ownership_and_size")["outcome"] == "corroborated"
     # Saying more - a new figure - is still a change.
     more = _read("CPower Energy is an NRG company with 5,200 customers.")
-    assert _outcome(before, more, field="ownership_and_size")["outcome"] == "changed"
+    assert _outcome(before, more, field="ownership_and_size")["outcome"] == "proposed"
 
 
 def test_a_different_number_is_a_different_fact():
     before = _recorded("Paid customers over $1.5 billion from demand response.")
     after = _read("Paid customers over $2 billion from demand response.")
-    assert _outcome(before, after, field="scale_indicator")["outcome"] == "changed"
+    assert _outcome(before, after, field="scale_indicator")["outcome"] == "proposed"
 
 
 def test_a_silent_page_never_erases_what_is_recorded():
@@ -156,11 +157,19 @@ def test_missing_reads_only_empty_boxes_and_waits_before_rechecking_not_found():
         "recent_activity": {"collection_state": "not_found", "fact_value": None,
                             "retrieved_at": (NOW - timedelta(days=200)).isoformat()},
     }
-    read, skipped = plan_fields("missing", SCHEMA, current, today=NOW, limits=LIMITS)
+    # Every source funding can be found in was tried 10 days ago: it waits.
+    everywhere = {"funding_signal": ["own_site", "register:nsf_awards", "register:usaspending",
+                                     "search:\"X\" grant"]}
+    read, skipped = plan_fields("missing", SCHEMA, current, today=NOW, limits=LIMITS,
+                                tried=everywhere)
     assert read == ["recent_activity", "ownership_and_size"]
     reasons = {s["field"]: s["reason"] for s in skipped}
     assert reasons["location"] == "Already has a value."
     assert "10 days ago" in reasons["funding_signal"]
+    # 29 Nov 2026: with no record of what was tried (an earlier update read only its own
+    # pages), the registers and searches are untried, so it is looked for again now.
+    read, _ = plan_fields("missing", SCHEMA, current, today=NOW, limits=LIMITS)
+    assert read == ["funding_signal", "recent_activity", "ownership_and_size"]
 
 
 def test_outdated_reads_only_stale_values_and_time_sensitive_ones_sooner():
@@ -373,7 +382,8 @@ def test_a_new_grant_is_added_beside_the_recorded_one_never_replacing_it():
                        when=later)
     box = _outcome(before, _read({"amount": "$2M", "funder": "Texas Energy Fund", "date": "2026"}))
     # Added even from weaker or older evidence: it contradicts nothing.
-    assert (box["outcome"], box["group"]) == ("additional", "additional")
+    # More entries beside the recorded ones: proposed, never added without asking.
+    assert (box["outcome"], box["group"]) == ("proposed", "conflicts")
     # Each grant is labelled from its own dates (6 Nov 2026).
     assert box["proposed"]["value"] == {"entries": [
             {"amount": "$2M", "funder": "Texas Energy Fund", "date": "2026", "status": "active"},

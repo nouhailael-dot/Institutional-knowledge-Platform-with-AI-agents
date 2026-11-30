@@ -39,6 +39,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
+from agents.collection import field_specs as _field_specs
 from agents.collection.light_pull import (
     CATEGORY_LIGHT_FIELDS,
     MAX_LIGHT_PULL_FETCHES,
@@ -88,117 +89,9 @@ COMMON_READ_FIELDS = (
     "international_connection", "um6p_ocp_connection",
 )
 
-FIELD_CRITERIA: dict[str, str] = {
-    # ---- common
-    "location": "Where the organisation is headquartered, as a page states it - often in "
-                "the footer or contact details: give {\"city\": ..., \"state\": ...} (and "
-                "\"country\" if outside the US). Not stated when no page gives a city or "
-                "state; a country alone, or the places it works in, is not its location.",
-    "why_matched": "Why this organisation fits the requested topic, in 1-2 sentences that "
-                   "cite what a page says it does on that topic. 'strong' only when the "
-                   "topic is its main work; 'moderate' when it is one part of its work.",
-    "recent_activity": "Each dated, specific thing it did recently (programme launched, "
-                       "facility opened, project started, report published, award made), "
-                       "with the date the page gives - up to five, newest first. Undated or "
-                       "generic activity is not recent activity.",
-    # Build the Map's funding rules (4 Nov 2026): the award, its funder, purpose, amount
-    # and years, exactly as documented; never an inferred amount or an opportunity.
-    # 6 Nov 2026: past funding is reported too - an older grant is documented
-    # funding, labelled historical from its dates by the code, never "not found".
-    "funding_signal": "Every documented award, grant, investment or budget THIS "
-                      "organisation received, current or past (up to five: ongoing and most "
-                      "recent first, those related to the topic first among them). "
-                      "Give the funder, what it is for (program), the amount exactly as "
-                      "written with its currency and qualifiers such as 'up to' or "
-                      "'approximately' - or 'amount not disclosed' when the page gives none - "
-                      "and in date its timeline as the page states it: the award year and "
-                      "the end year when stated ('2022-2026', 'awarded 2019'), or 'ongoing' "
-                      "when the page says so; leave date empty when the page gives no date. "
-                      "A total "
-                      "consortium award is labelled as the consortium's; this organisation's "
-                      "share is unknown unless stated. Never infer, convert or add up "
-                      "amounts. A funding opportunity, a call for proposals, a donation "
-                      "button or 'supported by partners' is not a funding signal. Give each "
-                      "entry's role; only funding this organisation RECEIVED counts - the "
-                      "quotes must show it as the recipient. Grants it gives to others, "
-                      "programmes it administers or advocates for, funding announced for "
-                      "other organisations and opportunities it offers are not its funding.",
-    "international_connection": "A named partner, office, programme or project outside the "
-                                "United States that a page states this organisation has.",
-    "um6p_ocp_connection": "Any link a page states with UM6P (Mohammed VI Polytechnic "
-                           "University), OCP Group, or Morocco: partnership, project, "
-                           "member, office.",
-    # ---- university_academic
-    "topic_unit_and_work": "The school, department or centre of the university that works on "
-                           "the topic, and what it does on it.",
-    "institution_control": "Public or private, as a page states it.",
-    "land_grant_designation": "Whether a page states it is a land-grant institution.",
-    "rankings": "Only QS, THE, U.S. News or ARWU rankings a page states, each with "
-                "publisher, ranking name, year, ranked entity and position.",
-    "relevant_centers_programs": "Named centres, institutes or programmes relevant to the "
-                                 "topic.",
-    # ---- research_center
-    "parent_and_center_type": "The parent institution and the kind of centre "
-                              "(e.g. 'NSF Engineering Research Center at Texas A&M').",
-    "topic_research_focus": "What it researches on the topic.",
-    "active_recent_projects": "Named current or recent projects.",
-    "main_funders": "Funders a page names (agencies, foundations, companies).",
-    # ---- national_laboratory
-    "sponsoring_agency": "The federal agency that sponsors it (e.g. DOE, NASA, NIST).",
-    "formal_national_designation": "Its formal designation as a page states it "
-                                   "(e.g. 'DOE national laboratory', 'FFRDC').",
-    "topic_program_area": "Its programme area on the topic.",
-    # ---- applied_facility
-    "facility_type_operator": "What kind of facility it is and who operates it.",
-    "testing_demonstration_scope": "What can be tested or demonstrated there.",
-    "current_project": "A named current project at the facility.",
-    # ---- hospital_clinical
-    "clinical_research_focus": "Its clinical research focus.",
-    "parent_academic_link": "Its parent health system or academic link.",
-    "hospital_type_scale": "Hospital type and scale a page states (beds, sites, patients).",
-    "current_initiative": "A named current initiative.",
-    # ---- company
-    "ownership_and_size": "Ownership (public, private, subsidiary of ...) and size a page "
-                          "states (employees, revenue, sites).",
-    "topic_business_segment_product": "Its business segment or product on the topic.",
-    "mapped_geography_operations": "Where it operates in the US, as a page states.",
-    # ---- startup
-    "technology_and_problem": "Its technology and the problem it addresses.",
-    "founding_year_location": "Founding year and place, as a page states.",
-    "published_stage_or_trl": "Its development stage or TRL exactly as a page publishes it, "
-                              "with the sentence that says so.",
-    "funding_stage": "Its funding stage or latest round as a page states.",
-    "pilot_customer_evidence": "A named pilot, customer or deployment.",
-    # ---- innovation_platform
-    "platform_type_operator": "What kind of platform it is (accelerator, incubator, "
-                              "consortium...) and who runs it.",
-    "sector_focus": "The sectors it focuses on.",
-    "platform_offerings": "What it offers participants (funding, mentoring, lab space, "
-                          "pilots...).",
-    "scale_indicator": "A number a page gives for its scale (startups supported, members, "
-                       "capital deployed, cohorts).",
-    # ---- investor
-    "investor_type_headquarters": "Investor type and headquarters.",
-    "sector_stage_focus": "The sectors and stages it invests in.",
-    "geographic_focus": "Where it works or invests, as a page states.",
-    "published_fund_size": "A fund size a page publishes.",
-    "topic_investment_thesis": "Its investment thesis on the topic.",
-    # ---- government
-    "jurisdiction_parent_agency": "Its jurisdiction and parent agency.",
-    "topic_mandate_program": "Its mandate or programme on the topic.",
-    "visible_funding_programs": "Funding programmes a page lists (grants, rebates, loans).",
-    # ---- foundation_nonprofit
-    "mission_sector_focus": "Its mission and sector focus.",
-    "relevant_program": "A named programme relevant to the topic.",
-    "programs_grant_themes": "Its programme or grant themes.",
-    # ---- association_network
-    "association_type": "What kind of association or network it is.",
-    "sector_geographic_scope": "The sectors and geography it covers.",
-    "member_types": "The kinds of members it has.",
-    "current_initiative_working_group": "A named current initiative or working group.",
-    "linked_members": "Members a page names.",
-    "network_scope_locations": "Locations or chapters of the network.",
-}
+# Each box's instruction is its definition in field_specs (29 Nov 2026): what to bring,
+# what never counts and what a good answer looks like.
+FIELD_CRITERIA: dict[str, str] = _field_specs.criteria()
 
 # Pages most likely to state a category's boxes, by link path or label.
 _CATEGORY_PAGE_HINTS: dict[str, tuple[str, ...]] = {
@@ -759,12 +652,12 @@ def _normal_location(value: Mapping) -> dict:
 # that name the organisation - its news, a funder's or agency's announcement -
 # and those pages are judged by the same quote and evidence rules. Still not
 # stated after that means: its own pages and the search results were read.
-EVIDENCE_SEARCHES: dict[str, str] = {
-    "funding_signal": '{name} grant OR award OR funding OR funded OR raised',
-    "recent_activity": '{name} {year} OR {last_year} announces OR launched OR opened OR new',
-}
-# The headquarters, when no page read states it: one search, pages naming it in full.
-EVIDENCE_SEARCHES["location"] = '{name} headquarters OR "located in" OR "based in"'
+# The Light Pull's searches when a box is still missing: its first search, for these
+# three boxes only (discovery keeps its bound). An update searches every missing box
+# with each of its searches in turn (update_reader, field_specs).
+EVIDENCE_SEARCHES: dict[str, tuple[str, ...]] = {
+    key: _field_specs.FIELDS[key].searches[:1]
+    for key in ("funding_signal", "recent_activity", "location")}
 
 # Boxes a record is not useful without (GHUS, 6 Nov 2026): where it is, why it
 # fits, and what makes it this kind of organisation. When the first read leaves
@@ -772,41 +665,14 @@ EVIDENCE_SEARCHES["location"] = '{name} headquarters OR "located in" OR "based i
 # on the organisation's own site (the pages most likely to state the missing
 # boxes, one call for all of them), then by the evidence searches above. It
 # stops when the boxes are filled, the pages run out, or the budget is reached.
-ESSENTIAL_COMMON = ("location", "why_matched")
+ESSENTIAL_COMMON = _field_specs.essential(None)
 ESSENTIAL_BOXES: dict[str, tuple[str, ...]] = {
-    "university_academic": ("topic_unit_and_work", "relevant_centers_programs"),
-    "research_center": ("parent_and_center_type", "topic_research_focus",
-                        "active_recent_projects"),
-    "national_laboratory": ("sponsoring_agency", "topic_program_area"),
-    "applied_facility": ("facility_type_operator", "testing_demonstration_scope"),
-    "hospital_clinical": ("clinical_research_focus", "hospital_type_scale"),
-    "company": ("ownership_and_size", "topic_business_segment_product"),
-    "startup": ("technology_and_problem", "founding_year_location"),
-    "innovation_platform": ("platform_type_operator", "platform_offerings"),
-    "investor": ("investor_type_headquarters", "sector_stage_focus"),
-    "government": ("jurisdiction_parent_agency", "topic_mandate_program"),
-    "foundation_nonprofit": ("mission_sector_focus", "relevant_program"),
-    "association_network": ("association_type", "member_types"),
-}
+    category: _field_specs.essential(category)[len(ESSENTIAL_COMMON):]
+    for category in CATEGORY_LIGHT_FIELDS}
 # Looked for too when missing, though a record can be useful without them.
 SOUGHT_WHEN_MISSING = ("funding_signal", "recent_activity")
 # Own-site pages likely to state a box, by link path or label.
-_BOX_PAGE_HINTS: dict[str, tuple[str, ...]] = {
-    "location": _CONTACT_HINTS,
-    "funding_signal": ("funding", "grants", "awards", "sponsors", "supporters", "annual-report",
-                       "press", "news"),
-    "recent_activity": ("news", "press", "announcements", "stories", "media", "updates"),
-    "parent_and_center_type": ("about", "history", "who-we-are", "overview", "mission"),
-    "ownership_and_size": ("about", "company", "leadership", "history", "careers"),
-    "founding_year_location": ("about", "history", "story", "company", "team"),
-    "jurisdiction_parent_agency": ("about", "organization", "divisions", "leadership"),
-    "investor_type_headquarters": ("about", "firm", "team", "contact"),
-    "sponsoring_agency": ("about", "history", "sponsors", "governance"),
-    "active_recent_projects": ("projects", "research", "initiatives", "programs"),
-    "relevant_centers_programs": ("centers", "institutes", "research", "programs"),
-    "member_types": ("members", "membership", "join"),
-    "platform_offerings": ("programs", "services", "offerings", "apply", "benefits"),
-}
+_BOX_PAGE_HINTS: dict[str, tuple[str, ...]] = _field_specs.page_hints()
 _GENERIC_BOX_HINTS = ("about", "research", "projects", "programs", "overview", "what-we-do")
 FOLLOWUP_PAGES = 2            # extra own-site pages, read once for every missing box
 # A follow-up is made only while this much of the run's budget is left, so the
@@ -854,6 +720,50 @@ def followup_targets(home, site: str, seen: set[str], missing: Sequence[str], *,
     return picked
 
 
+_LOC = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.I)
+
+
+def sitemap_targets(fetch, home_url: str, site: str, seen: set[str], missing: Sequence[str], *,
+                    limit: int) -> list[str]:
+    """Pages of its sitemap whose address best matches the missing boxes' page hints.
+
+    One request for /sitemap.xml (and, when it is an index, one for its first
+    sitemap); nothing when the site has none. Only pages of the same site.
+    """
+    if limit <= 0:
+        return []
+    hints: list[str] = []
+    for key in missing:
+        hints += [h for h in _BOX_PAGE_HINTS.get(key, _GENERIC_BOX_HINTS) if h not in hints]
+    root = f"{urlsplit(home_url).scheme or 'https'}://{urlsplit(home_url).netloc}"
+    try:
+        xml = getattr(fetch(f"{root}/sitemap.xml"), "content", "") or ""
+        locs = _LOC.findall(xml)
+        if locs and all(u.lower().endswith(".xml") for u in locs[:5]):
+            xml = getattr(fetch(locs[0]), "content", "") or ""
+            locs = _LOC.findall(xml)
+    except Exception:  # noqa: BLE001 - no sitemap is the usual case
+        return []
+    scored = []
+    for url in locs[:5000]:
+        url = url.split("#", 1)[0]
+        if (registrable_domain(url) != site or url.rstrip("/") in seen
+                or re.search(r"\.(pdf|jpg|png|zip|xml|docx?)$", url, re.I)):
+            continue
+        path = urlsplit(url).path.casefold()
+        depth = path.strip("/").count("/")
+        score = sum(len(hints) - i for i, h in enumerate(hints) if h in path)
+        if score:
+            scored.append((score * 10 - depth, url))       # shallower pages first on a tie
+    picked: list[str] = []
+    for _score, url in sorted(scored, key=lambda pair: -pair[0]):
+        if url.rstrip("/") not in {p.rstrip("/") for p in picked}:
+            picked.append(url)
+        if len(picked) >= limit:
+            break
+    return picked
+
+
 MAX_EVIDENCE_PAGES = 2   # read per searched box
 # Page requests per searched box, its own allowance (4 Nov 2026: two results not
 # naming the company used the whole run's allowance before a news story about
@@ -884,6 +794,14 @@ def names_in_full(name: str, website: str, html: str, text: str) -> bool:
     return bool(full and f" {full} " in f" {norm(text)} ") or bool(
         domain and domain.casefold() in (html or "").casefold())
 
+_REGISTERS = (
+    " These pages are public registers' records about this organisation (Wikidata, ROR, "
+    "NSF, USAspending, IRS filings, SEC), each already matched to it by its website or its "
+    "exact name. Answer from what a record states, quoting it exactly. When records "
+    "disagree, give the most recent dated value; when none is dated, prefer the official "
+    "register (SEC, IRS, ROR, NSF, USAspending) over Wikidata. A tax-exemption or IRS "
+    "ruling date is not a founding year."
+)
 _OTHER_SOURCES = (
     " Some pages are not the organisation's own website (each page says which source it "
     "is). Report only what a page states about THIS organisation by name - never a fact "
@@ -908,7 +826,13 @@ class LightPullReader:
     tool_name = "fill_light_pull_boxes"
     tool_description = "Answer every Light Pull box from these pages only."
 
-    evidence_searches: Mapping[str, str] = EVIDENCE_SEARCHES
+    evidence_searches: Mapping[str, tuple[str, ...]] = EVIDENCE_SEARCHES
+    # An update looks for EVERY missing box it was asked, not only the essential ones,
+    # consults the public registers, and makes more than one search per box
+    # (update_reader, 29 Nov 2026). Discovery's Light Pull keeps its bound.
+    seek_all_missing: bool = False
+    use_registries: bool = False
+    searches_per_box: int = 1
     # How much is read: the Light Pull bound. An organization update reads more
     # (update_reader.UpdateReader).
     max_pages: int = MAX_LIGHT_PULL_FETCHES
@@ -926,6 +850,7 @@ class LightPullReader:
         # and the answer reused, so repeated reads of identical sources give the
         # same facts (and cost nothing). Off unless a folder is given.
         self.answer_cache = answer_cache
+        self.registries = None               # registries.Registries, made when first used
 
     def _ask(self, **kwargs) -> dict:
         """The model's answer, from the cache when this exact question was asked."""
@@ -951,10 +876,12 @@ class LightPullReader:
 
     def read(self, *, name: str, website: str, actor_category: str | None,
              category_type: str = "", topic_terms: Sequence[str] = (),
-             read_at: datetime | None = None, fields: Sequence[str] | None = None) -> LightRead:
+             read_at: datetime | None = None, fields: Sequence[str] | None = None,
+             state: str = "") -> LightRead:
         read_at = read_at or datetime.now(UTC)
         website = first_address(website)
         result = LightRead()
+        self._topic_terms = [t for t in topic_terms if t]
         wanted = list(fields) if fields is not None else [
             *COMMON_READ_FIELDS, *CATEGORY_LIGHT_FIELDS.get(actor_category or "", ())]
         spent = float(getattr(getattr(self.client, "cost_meter", None), "spent_usd", 0.0) or 0.0)
@@ -1095,6 +1022,10 @@ class LightPullReader:
         self._follow_up_own_site(result, wanted, home, name=name, partial=partial,
                                  topic_terms=topic_terms, read_at=read_at,
                                  actor_category=actor_category, category_type=category_type)
+        if self.use_registries:
+            self._registry_evidence(result, wanted, name=name, website=website, state=state,
+                                    partial=partial, topic_terms=topic_terms, read_at=read_at,
+                                    actor_category=actor_category, category_type=category_type)
         self._search_evidence(result, wanted, name=name, website=website, partial=partial,
                               read_at=read_at, actor_category=actor_category,
                               category_type=category_type)
@@ -1115,6 +1046,9 @@ class LightPullReader:
     def _missing(self, result: LightRead, wanted: Sequence[str],
                  actor_category: str | None) -> list[str]:
         sought = [*essential_boxes(actor_category), *SOUGHT_WHEN_MISSING]
+        if self.seek_all_missing:
+            # Every box asked that can be looked for, essential ones first.
+            sought += [k for k in wanted if _field_specs.sought(k)]
         return [k for k in dict.fromkeys(sought) if k in wanted
                 and (result.evidence.get(k) or {}).get("collection_state") != "found"]
 
@@ -1139,7 +1073,11 @@ class LightPullReader:
         site = registrable_domain(home.url)
         seen = {u.rstrip("/") for u in result.pages} | {home.url.rstrip("/")}
         targets = followup_targets(home, site, seen, missing, limit=self.followup_pages)
-        fetch = BoundedFetch(self.fetch, self.followup_pages + 1)
+        fetch = BoundedFetch(self.fetch, self.followup_pages + 2)
+        if self.seek_all_missing and len(targets) < self.followup_pages:
+            # Pages its home page does not link to, from its sitemap (29 Nov 2026).
+            targets += sitemap_targets(fetch, home.url, site, seen | {t.rstrip("/") for t in targets},
+                                       missing, limit=self.followup_pages - len(targets))
         docs = []
         for target in targets:
             try:
@@ -1323,7 +1261,7 @@ class LightPullReader:
                      "date_read": read_at.isoformat(),
                      # Its own or its parent's official page naming it: high;
                      # a page naming it in part, or anyone else's: medium.
-                     "confidence": "high" if kind in ("official", "official_parent")
+                     "confidence": "high" if kind in ("official", "official_parent", "registry")
                      and page not in partial else "medium",
                      "source_origin": "newly_found", "quotes": quotes[:4],
                      "source_type": kind}
@@ -1346,8 +1284,8 @@ class LightPullReader:
                        category_type: str, refuse) -> None:
         """An entry box: each entry is judged on its own; the ones that pass are kept."""
         kind = result.sources.get(page, "official")
-        confidence = ("high" if kind in ("official", "official_parent") and page not in partial
-                      else "medium")
+        confidence = ("high" if kind in ("official", "official_parent", "registry")
+                      and page not in partial else "medium")
         quotes_text = " ".join(quotes)
         items = entries_of(value)[:MAX_ENTRIES_PER_READ]
         kept, reasons = [], []
@@ -1425,6 +1363,70 @@ class LightPullReader:
             "source_origin": "newly_found", "quotes": quotes[:8], "source_type": kind,
             **({"dropped_entries": reasons} if reasons else {})}
 
+    def _registry_evidence(self, result: LightRead, wanted: Sequence[str], *, name: str,
+                           website: str, state: str, partial: set[str],
+                           topic_terms: Sequence[str], read_at: datetime,
+                           actor_category: str | None, category_type: str) -> None:
+        """The public registers' records for the boxes still missing (29 Nov 2026).
+
+        Wikidata, ROR, NSF, USAspending, the IRS filings ProPublica publishes and the
+        SEC state some boxes exactly and for free (field_specs says which). Only a
+        record that is provably this organization is used (registries.py); it is
+        read like a page: the model answers those boxes from it, with quotes, and
+        every answer is judged exactly as the first read's.
+        """
+        missing = self._missing(result, wanted, actor_category)
+        by_register = _field_specs.registries_for(missing)
+        if not by_register:
+            return
+        if not self._can_spend():
+            result.followups.append({"step": "registers", "boxes": missing, "pages": [],
+                                     "found": [], "stopped": "budget"})
+            return
+        if self.registries is None:
+            from agents.collection.registries import Registries
+
+            self.registries = Registries(today=read_at)
+        words = [w for t in topic_terms for w in re.findall(r"[A-Za-z]{4,}", str(t))]
+        looked = self.registries.lookup(list(by_register), name=name, website=website,
+                                        category=actor_category, state=state, topic_words=words)
+        boxes = list(dict.fromkeys(k for doc in looked.docs for k in by_register.get(doc.register, ())
+                                   if (result.evidence.get(k) or {}).get("collection_state") != "found"))
+        step = {"step": "registers", "boxes": missing, "registers": looked.notes,
+                "pages": [d.url for d in looked.docs], "found": []}
+        result.followups.append(step)
+        if not looked.docs or not boxes:
+            return
+        from agents.collection.registries import REGISTER_NAMES
+
+        for doc in looked.docs:
+            if doc.url not in result.texts:
+                result.pages.append(doc.url)
+            result.sources[doc.url] = "registry"
+            result.texts[doc.url] = doc.text
+        urls = list(dict.fromkeys(d.url for d in looked.docs))
+        user = json.dumps({
+            "organisation": name, "category": actor_category, "topic": list(topic_terms),
+            "pages": [{"url": d.url, "source": f"the public register {REGISTER_NAMES[d.register]}",
+                       "text": d.text} for d in looked.docs],
+        }, ensure_ascii=False)
+        answers = self._ask(
+            system=self.system + _REGISTERS, user=user, tool_name=self.tool_name,
+            tool_description=self.tool_description,
+            input_schema=_answer_schema(boxes, urls, self.criteria),
+            max_tokens=min(self.max_tokens, 600 + 350 * len(boxes)),
+        )
+        for key in boxes:
+            answer = answers.get(key) if isinstance(answers.get(key), Mapping) else {}
+            before = result.rejected.pop(key, None)
+            self._judge(result, key, answer, {u: result.texts[u] for u in urls}, partial,
+                        first=result.pages[0], read_at=read_at,
+                        actor_category=actor_category, category_type=category_type)
+            if (result.evidence.get(key) or {}).get("collection_state") == "found":
+                step["found"].append(key)
+            elif before and key not in result.rejected:
+                result.rejected[key] = before
+
     def _search_evidence(self, result: LightRead, wanted: Sequence[str], *, name: str,
                          website: str, partial: set[str], read_at: datetime,
                          actor_category: str | None, category_type: str) -> None:
@@ -1441,19 +1443,28 @@ class LightPullReader:
         if "official" not in result.sources.values():
             # Its own site was closed: the fallback has already searched for it.
             return
-        missing = [key for key in self.evidence_searches if key in wanted
+        order = (self._missing(result, wanted, actor_category) if self.seek_all_missing
+                 else list(self.evidence_searches))
+        missing = [key for key in order if key in wanted and self.evidence_searches.get(key)
                    and (result.evidence.get(key) or {}).get("collection_state") != "found"]
         if not missing:
             return
         own = host_of(website)
+        topic = " ".join(self._topic_terms[:1]) if getattr(self, "_topic_terms", None) else ""
+        search_name = re.sub(r"\s*\([^)]*\)", "", name).strip() or name
+        plan = [(key, query) for key in missing
+                for query in tuple(self.evidence_searches[key])[:self.searches_per_box]]
 
-        for key in missing:
+        for key, template in plan:
+            if (result.evidence.get(key) or {}).get("collection_state") == "found":
+                continue                          # an earlier search found it
             if not self._can_spend():
                 result.followups.append({"step": "search", "boxes": [key], "pages": [],
                                          "found": [], "stopped": "budget"})
                 break
-            query = self.evidence_searches[key].format(
-                name=f'"{name}"', year=read_at.year, last_year=read_at.year - 1)
+            query = template.format(
+                name=f'"{search_name}"', year=read_at.year, last_year=read_at.year - 1,
+                topic=topic).replace("  ", " ").strip()
             try:
                 hits = fallback.search(query) or []
             except Exception as exc:  # noqa: BLE001 - the box stays not stated
@@ -1524,6 +1535,6 @@ class LightPullReader:
                     result.evidence[key]["collection_state"] != "found":
                 result.rejected[key] = before
             result.followups.append({
-                "step": "search", "boxes": [key], "pages": urls,
+                "step": "search", "boxes": [key], "pages": urls, "query": query,
                 "found": [key] if result.evidence[key]["collection_state"] == "found" else []})
         result.attempts = list(fallback.attempts)

@@ -65,6 +65,7 @@ SOURCE_TYPES = {
     "official_parent": "its parent organisation's official website",
     "government": "a government website",
     "third_party": "another credible website",
+    "registry": "a public register (Wikidata, ROR, NSF, USAspending, IRS filings, SEC)",
 }
 
 # Words that name a kind of organisation, not this one.
