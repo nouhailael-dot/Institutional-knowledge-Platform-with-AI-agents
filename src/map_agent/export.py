@@ -64,7 +64,7 @@ FIELDS = {
         ("description", "Description"),
         ("event_type", "Event Type"), ("event_format", "Format"), ("sector", "Sector"),
         ("next_date", "Date"), ("date_status", "Date Status"), ("recurring_pattern", "Frequency"),
-        ("previous_edition", "Previous Edition"),
+        ("previous_edition", "Previous Edition"), ("edition_note", "Next Edition"),
         ("location", "Location"), ("_event_region", "Region"),
         ("organizer", "Organizer"), ("thematic_focus", "Topic"),
         ("expected_attendance", "Scale"), ("audience", "Audience"),

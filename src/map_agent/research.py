@@ -137,7 +137,8 @@ def _event_fields(event, sectors=None):
 
 
 # --- Event editions and time window (asked for on 20 Oct 2026) -----------------
-EDITION_CHECKS = 5        # targeted "newest edition" searches per map, at most
+EDITION_CHECKS = 10       # past events given a targeted "newest edition" search per map, at most
+EDITION_PAGES = 4         # pages read per edition search (2 missed the 50th phosphate conference)
 WINDOW_DAYS = 365         # with no period in the request, older past editions are left out
 _PERIOD = re.compile(r"\b(19|20)\d{2}\b|\b(day|week|month|quarter|year|upcoming|past|"
                      r"previous|recent|soon|next|last|since|until|before|after|"
@@ -157,9 +158,36 @@ def _event_last_day(event):
 
 
 def _needs_edition_check(event):
-    """A past edition of an event that recurs may have a newer one we missed."""
-    return (event.get("_entity_type") == "event" and event.get("date_status") == "past"
+    """A past edition of an event that recurs may have a newer one we missed; one
+    with no confirmed date may have it published (30 Nov 2026: the LSU AgCenter
+    Precision Agriculture Summit, annual, was left out undated, never searched)."""
+    return (event.get("_entity_type") == "event"
+            and event.get("date_status") in ("past", "date unconfirmed")
             and event.get("recurring_pattern") != "One-time" and not event.get("_edition_checked"))
+
+
+def _years_in_name(name):
+    return {int(y) for y in re.findall(r"\b((?:19|20)\d{2})\b", str(name or ""))}
+
+
+def clear_conflicting_dates(found):
+    """A card whose name carries a year its date does not is two editions mixed:
+    the 30 Nov 2026 rerun read "49th ... Conference 2026" with a June 2027 date.
+    Neither is trusted: the date is cleared, so the edition search looks it up.
+    Returns the names of the cards cleared."""
+    cleared = []
+    for e in found:
+        years, when = _years_in_name(e.get("name")), _event_date(e)
+        if e.get("_entity_type") != "event" or not years or when is None or when.year in years:
+            continue
+        found_date = e.get("next_date")
+        for field in ("next_date", "end_date"):
+            e.pop(field, None)
+        e["date_status"] = date_status(None)
+        e["edition_note"] = (f"The name says {', '.join(str(y) for y in sorted(years))} but the date "
+                             f"found was {found_date}; that date was not kept.")
+        cleared.append(e.get("name"))
+    return cleared
 
 
 def _event_core(name):
@@ -185,8 +213,9 @@ _MIN_GAP_DAYS = {"Annual": 180, "Every two years": 180, "Twice a year": 60}
 
 
 def _newer_edition(event, rows):
-    """The extracted row that is the same event with a later date, if any."""
-    known = _event_date(event)
+    """The extracted row that is the same event with a later date, if any. With no
+    confirmed date ("2026" alone), any dated row of the event is newer news."""
+    known = None if event.get("date_status") == "date unconfirmed" else _event_date(event)
     least = timedelta(days=_MIN_GAP_DAYS.get(event.get("recurring_pattern"), 1))
     best = None
     for row in rows:
@@ -204,7 +233,9 @@ def _adopt_edition(event, newer):
     left empty ("Not found"). Details about the event itself (description,
     organizer, website, attendance) keep the old value when the newer edition
     has none."""
-    previous = event.get("next_date") or "date not recorded"
+    # Only a dated edition is a previous one: a card with no confirmed date had none
+    # (30 Nov 2026: "Previous Edition: date not recorded" on the Louisiana summit).
+    previous = (event.get("next_date") if event.get("date_status") != "date unconfirmed" else None)
     for field in ("next_date", "end_date", "location", "event_format"):
         if newer.get(field):
             event[field] = newer[field]
@@ -216,9 +247,11 @@ def _adopt_edition(event, newer):
         if newer.get(field):
             event[field] = newer[field]
     event["date_status"] = date_status(event.get("next_date"), event.get("end_date"))
+    event.pop("edition_note", None)     # a note about the dates no longer found
     sources = {s.get("url"): s for s in (event.get("sources") or []) + (newer.get("sources") or [])}
     event["sources"] = list(sources.values())
-    event["previous_edition"] = previous
+    if previous:
+        event["previous_edition"] = previous
 
 
 def _ordinal(n):
@@ -247,11 +280,65 @@ def edition_query(event, today=None):
     return f'{edition}"{" ".join(core.split())}" {years}'
 
 
+def edition_queries(event, today=None):
+    """The searches for an event's next edition: by its name, then by its organizer
+    (30 Nov 2026: the 49th phosphate conference is also the "AIChE Clearwater
+    Conference", run by AIChE Central Florida; its name alone found only 2023)."""
+    queries = [edition_query(event, today)]
+    organizer = " ".join(str(event.get("organizer") or "").split())
+    if organizer and organizer.casefold() not in str(event.get("name") or "").casefold():
+        year = edition_query(event, today).rsplit('"', 1)[-1].strip()
+        kind = str(event.get("event_type") or "conference").strip().lower()
+        queries.append(f'"{organizer}" {kind} {year}')
+    return queries
+
+
+_EVERY_YEARS = {"Annual": 1, "Every two years": 2}
+
+
+def _months(day):
+    return f"{day:%b} {day.year}"
+
+
+def _no_newer_edition(event, today=None):
+    """A recurring event whose next edition the targeted searches did not find
+    (30 Nov 2026, GHUS decision). Last held in the past 12 months and held every
+    year: its next edition is due in the next 12 months, so it stays, its date
+    "not found", the last edition kept as Previous Edition - nothing is guessed,
+    not even the place, which can change between editions. Held less often: the
+    card says why it is left out. Returns True when the card was kept."""
+    today = today or date.today()
+    last = _event_last_day(event)
+    years = _EVERY_YEARS.get(event.get("recurring_pattern"))
+    if not last or not years or last < today - timedelta(days=WINDOW_DAYS):
+        return False
+    if years == 1:
+        place = str(event.get("location") or "").strip()
+        event["previous_edition"] = event.get("next_date")
+        event["edition_note"] = (f"Held every year; last held {_months(last)}"
+                                 + (f" in {place}" if place else "")
+                                 + ". The next edition's date was not found.")
+        for field in ("next_date", "end_date", "location"):
+            event.pop(field, None)
+        event["date_status"] = date_status(None)
+        return True
+    due = date(last.year + years, last.month, 1)
+    if due > today + timedelta(days=WINDOW_DAYS):
+        event["_edition_reason"] = (f"Held every {years} years and last held {_months(last)}, "
+                                    "so its next edition falls after the next 12 months.")
+    return False
+
+
 def check_event_editions(state, run, sources, client=None):
-    """One targeted search per past, recurring event (at most EDITION_CHECKS per
+    """Targeted searches per past, recurring event (at most EDITION_CHECKS per
     map), so a 2025 edition is not shown when the 2026 one exists. Resumable."""
     if state.get("edition_queue") is None:
-        state["edition_queue"] = [entity_key(e) for e in state["found"] if _needs_edition_check(e)][:EDITION_CHECKS]
+        for name in clear_conflicting_dates(state["found"]):
+            state["gaps"].append(f"{name}: its date did not match the year in its name and was not kept.")
+        # Past editions first, then the ones with no confirmed date.
+        waiting = sorted((e for e in state["found"] if _needs_edition_check(e)),
+                         key=lambda e: e.get("date_status") != "past")
+        state["edition_queue"] = [entity_key(e) for e in waiting][:EDITION_CHECKS]
         state["edition_index"] = 0
     request = state.get("round_description") or state["description"]
     while state["edition_index"] < len(state["edition_queue"]):
@@ -259,19 +346,40 @@ def check_event_editions(state, run, sources, client=None):
         key = state["edition_queue"][state["edition_index"]]
         event = next((e for e in state["found"] if entity_key(e) == key), None)
         if event is not None:
-            query = edition_query(event)
-            evidence = _collect(sources, query, state["gaps"], max_pages=2)
-            rows, _ = extract(run, request, {"entity_type": "event", "query": query,
-                                             "focus": f"Only the newest edition of {event.get('name')}."},
-                              evidence, client=client)
-            newer = _newer_edition(event, rows)
+            newer, was_past = None, event.get("date_status") == "past"
+            for query in edition_queries(event):
+                evidence = _collect(sources, query, state["gaps"], max_pages=EDITION_PAGES)
+                rows, _ = extract(run, request, {"entity_type": "event", "query": query,
+                                                 "focus": f"Only the newest edition of {event.get('name')}."},
+                                  evidence, client=client)
+                newer = _newer_edition(event, rows)
+                if newer:
+                    break
             if newer:
                 _adopt_edition(event, newer)
-            else:
+            # Past with no newer edition: either it was past already, or it had no
+            # confirmed date and the search found only its last, past edition
+            # (30 Nov 2026: the Maryland Precision Agriculture Technology Conference,
+            # found to be Feb 2026, was left out as past).
+            past_now = event.get("date_status") == "past"
+            if (was_past and not newer) or (newer and not was_past and past_now):
+                if _no_newer_edition(event):
+                    state["gaps"].append(f"The next edition of {event.get('name')} was not found; "
+                                         "kept with its date not found.")
+                elif not newer:
+                    state["gaps"].append(f"No newer edition found for {event.get('name')} in a targeted search.")
+            elif not newer:
                 state["gaps"].append(f"No newer edition found for {event.get('name')} in a targeted search.")
             event["_edition_checked"] = True
         state["edition_index"] += 1
         yield
+
+
+def edition_reasons(found):
+    """An event left out because of how often it is held says so, not just "past"."""
+    for e in found:
+        if e.get("_edition_reason") and e.get("_selected") is False and not e.get("_beyond_limit"):
+            e["_why_not"] = e["_edition_reason"]
 
 
 # A requirement about when, in the planner's words ("2026-2027 timeframe", "must
@@ -941,6 +1049,7 @@ def build_controlled_map(description, plan, run, sources=None, client=None):
                 f" {len(too_old)} older event(s), last held more than 12 months ago, are shown "
                 "as left out." if too_old else "")).strip()
             state["selection_outcome"] = selection["outcome"]
+        edition_reasons(state["found"])
         state["found"] = sort_events(state["found"])
         state["phase"] = "websites"
         state["profile_queue"] = None

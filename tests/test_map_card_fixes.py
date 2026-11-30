@@ -179,5 +179,15 @@ class WebsiteFollowUpTests(unittest.TestCase):
         self.assertEqual(card["website"], "https://www.sensoterra.com/")
 
 
+class ResultLimitSectionTests(unittest.TestCase):
+    def test_cards_cut_by_the_limit_are_not_listed_as_not_matching(self):
+        # 30 Nov 2026: Bonsai Robotics, AIFS and others fitted but were below the top 10,
+        # and sat under "results that don't match your request".
+        from pathlib import Path
+        page = Path(__file__).resolve().parents[1].joinpath("frontend", "index.html").read_text(encoding="utf-8")
+        self.assertIn("unmatched=others.filter(e=>!e._beyond_limit)", page)
+        self.assertIn("beyond the ${top?\"top \"+top:\"number\"} you asked for", page)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -855,6 +855,10 @@ def directory_decision(batch: Mapping[str, Any], batch_key: str, row: Mapping[st
     return decision, verification
 
 
+HELD_FOR_A_PERSON = ("It may already be in the directory, so it was not added twice; it "
+                     "waits for a person to confirm which record it is.")
+
+
 def admit_directory(session, batch: Mapping[str, Any], result: Mapping[str, Any]) -> list[dict]:
     """Store every staged record of a "directory" import, one at a time.
 
@@ -874,6 +878,14 @@ def admit_directory(session, batch: Mapping[str, Any], result: Mapping[str, Any]
         item = {"row_number": row.get("row_number"), "source_id": row.get("source_id")}
         try:
             done = apply_review_decision(session, decision, import_verification=verification)
+            if done.get("promotion_action") == "queued_for_review":
+                # The writer held it for a person: nothing was stored or updated. Its id is
+                # the record it may match, not this one (30 Nov 2026: the Everglades REC,
+                # held as a possible duplicate of University of Florida, was reported as
+                # matched and its map card said "In the directory").
+                outcomes.append({**item, "outcome": "possible_duplicate",
+                                 "reason": HELD_FOR_A_PERSON})
+                continue
             outcomes.append({**item, "outcome": "matched_existing"
                              if decision["decision_kind"] == "same_existing" else "stored",
                              "entity_id": done.get("canonical_entity_id"),
@@ -886,9 +898,7 @@ def admit_directory(session, batch: Mapping[str, Any], result: Mapping[str, Any]
                 # Never merged by guess: a person decides which record it is (the one case
                 # that still waits, so the directory gets no second copy).
                 outcomes.append({**item, "outcome": "possible_duplicate",
-                                 "reason": "It may already be in the directory, so it was not "
-                                           "added twice; it waits for a person to confirm which "
-                                           "record it is."})
+                                 "reason": HELD_FOR_A_PERSON})
             else:
                 outcomes.append({**item, "outcome": "not_stored",
                                  "reason": f"The directory writer refused it: {exc}"[:300]})
