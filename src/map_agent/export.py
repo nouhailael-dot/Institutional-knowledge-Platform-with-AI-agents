@@ -158,6 +158,8 @@ def _sources_text(e: dict) -> str:
     return "\n".join(s.get("url", "") for s in (e.get("sources") or []) if s.get("url"))
 
 
+STRENGTH = {"strong": "Strong match", "moderate": "Moderate match"}
+
 CAPITALIZED_FIELDS = frozenset({
     "event_type", "date_status", "event_format", "recurring_pattern", "audience", "access_type",
     "expected_attendance", "thematic_focus", "sector", "actor_type", "category_type",
@@ -167,6 +169,12 @@ CAPITALIZED_FIELDS = frozenset({
 def _field_value(entity: dict, field: str):
     """Human-readable value for scalar and relationship fields."""
     value = entity.get(field)
+    # An event's date and place say "Not Found" when missing, as on the card (30 Nov 2026).
+    if field in ("next_date", "location") and not value and entity.get("_entity_type") == "event":
+        return "Not Found"
+    # The words the card uses: "Strong match", not "strong" (30 Nov 2026).
+    if field == "match_strength" and value:
+        return STRENGTH.get(str(value).lower(), value)
     if field in ("next_date", "previous_edition"):
         end = entity.get("end_date") if field == "next_date" else None
         return dates_text(value, end) if value else value
@@ -248,7 +256,9 @@ def to_xlsx(result: dict, request: str = "") -> bytes:
         if not rows:
             continue
         ws = wb.create_sheet(title=label)
-        cols = FIELDS[key]
+        # "Found By" only on a map with follow-ups; empty on every other one (30 Nov 2026).
+        cols = [(f, h) for f, h in FIELDS[key]
+                if f != "_found_by" or any(e.get("_found_by") for e in rows)]
         headers = ["#"] + [h for _, h in cols] + ["Why relevant", "Sources"]
 
         for c, head in enumerate(headers, 1):
