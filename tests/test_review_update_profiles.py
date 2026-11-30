@@ -416,3 +416,24 @@ def test_the_page_puts_results_in_their_boxes_and_asks_only_changes():
     assert "Added by the" in page and 'row.update.outcome === "new"' in page
     assert "The update filled its empty boxes directly; nothing to decide." in page
     assert 'proposed: "Change to review"' in page
+
+
+def test_an_update_card_carries_the_sector_it_was_read_under():
+    # 30 Nov 2026: the Sector selector showed "Not Applicable" on update cards.
+    source = (Path(__file__).resolve().parents[1] / "src" / "review" / "postgres_source.py").read_text(
+        encoding="utf-8")
+    assert 'payload["primary_sector"] = sector_codes[0]' in source
+    assert '"sector_codes": sector_codes,' in source
+    page = (Path(__file__).resolve().parents[1] / "frontend" / "review.js").read_text(encoding="utf-8")
+    # One sentence, no line break inside it: the value column keeps line breaks.
+    assert "`Added by the update of ${shortDate(row.update.date)}" in page
+
+
+def test_rejected_records_are_shown_nowhere():
+    # 30 Nov 2026: aggregates are rejected, kept in the database and shown nowhere.
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "src" / "review" / "postgres_source.py").read_text(encoding="utf-8")
+    assert 'retired[card["source_key"]] = "rejected_record"' in source
+    assert "<> 'rejected'" in (root / "src" / "browse.py").read_text(encoding="utf-8").split(
+        "def load_hubs")[1].split("def ")[0]
+    assert "<> 'rejected'" in (root / "src" / "dashboard.py").read_text(encoding="utf-8")

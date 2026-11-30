@@ -1824,8 +1824,8 @@ function lightLine(html, row) {
       ${row.state ? html`<span class="review-missing">${missingWithPages(row)}</span>`
         : row.kept ? html`<span class="review-missing">The value in the Directory was kept (see Fact History)</span>`
         : formatFactValue(row.value)}
-      ${row.update && row.update.outcome === "new" && !row.state && html`<small class="review-added">Added by the
-        update of ${shortDate(row.update.date)}${row.update.run_title ? ` (${row.update.run_title})` : ""}.</small>`}
+      ${row.update && row.update.outcome === "new" && !row.state && html`<small class="review-added">${
+        `Added by the update of ${shortDate(row.update.date)}${row.update.run_title ? ` (${row.update.run_title})` : ""}.`}</small>`}
       ${row.fromSector && html`<small>From its ${row.fromSector} facts.</small>`}
       ${row.fromRecord && html`<small>From the ${row.fromRecord} (not re-read from its pages).</small>`}
       ${row.recordValue != null && html`<small>On the earlier GHUS profile: ${formatFactValue(row.recordValue)}</small>`}
