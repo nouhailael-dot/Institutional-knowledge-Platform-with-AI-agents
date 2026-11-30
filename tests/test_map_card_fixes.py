@@ -154,6 +154,21 @@ class MoreCardFixTests(unittest.TestCase):
         self.assertIn("never ask which to start with", planner.FIRST_MESSAGE_RULE)
 
 
+class SavedEventPlaceTests(unittest.TestCase):
+    def test_a_venue_after_the_place_is_saved_with_city_and_state(self):
+        # 29 Nov 2026: a verified event saved no place: maps now write "City, ST - venue".
+        from src.map_agent.save import _place_parts
+        cases = [
+            ("Palm Desert, CA - JW Marriott Desert Springs", ("JW Marriott Desert Springs", "Palm Desert", "CA", "USA")),
+            ("Las Vegas, NV (Caesars Palace)", ("Caesars Palace", "Las Vegas", "NV", "USA")),
+            ("Oregon Convention Center, Portland, Oregon", ("Oregon Convention Center", "Portland", "Oregon", "USA")),
+            ("Honolulu, HI", ("", "Honolulu", "HI", "USA")),
+        ]
+        for text, parts in cases:
+            with self.subTest(text=text):
+                self.assertEqual(_place_parts(text), parts)
+
+
 class WebsiteFollowUpTests(unittest.TestCase):
     def test_shortened_initials_and_the_front_page(self):
         self.assertTrue(website_matches("https://kare.ucanr.edu/",

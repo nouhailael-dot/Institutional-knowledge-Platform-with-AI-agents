@@ -134,7 +134,24 @@ The agent is `src/map_agent/`; the page is `frontend/index.html`.
 - [ ] Four UF units got blogs.ifas.ufl.edu: refuse a blog or news sub-site as a website.
 - [ ] Mosaic got no website: the cheaper search returned nothing; then run the regular one.
 
+## Verify, Park and Reject tested (29 Nov 2026)
+
+- [x] Park, Unpark and Reject work (events map).
+- [x] Verify failed on every card with a topic: the backend still read the topic table
+      removed by migration 820 — fixed (cf6b266, Ismail's file).
+- [x] A startup without a published development stage could not be verified (AgWaterAI):
+      information not found no longer stops a record — fixed (84c1ae6, platform and backend).
+- [x] A verified event saved no place ("City, ST - venue"): the save reads it now.
+- [x] UF/IFAS Southwest Florida REC said "In the directory" but the writer held it as a
+      possible duplicate of University of Florida (UF): the card says "Not saved" with the
+      reason now.
+- [ ] Why the writer matched a UF center with University of Florida (UF) at score 1.0
+      (its website is a faculty page): Ismail's duplicate check or that record's data.
+- [ ] WateReuse California Annual Conference 2027 is in the Directory without its place
+      (saved before the fix): add Palm Desert, California with Edit.
+- In the Directory after the test: WateReuse California Annual Conference 2027, Next
+  Generation Water Summit 2027, AgWaterAI.
+
 ## Not tested yet
 
-- Verify, Park and Reject (they write to the live database), Excel and PowerPoint
-  downloads, "Monitor this topic", "Find relevant people" (paid).
+- Excel and PowerPoint downloads, "Monitor this topic", "Find relevant people" (paid).

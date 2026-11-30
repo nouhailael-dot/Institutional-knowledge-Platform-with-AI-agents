@@ -219,6 +219,25 @@ class SaveTests(unittest.TestCase):
         self.assertEqual(actor_call["uploaded_by"], "Nouhaila El Hail")
         self.assertEqual(actor_call["import_name"], "Explore and Map: phosphate in Florida")
 
+    def test_a_record_held_without_an_id_is_not_called_in_the_directory(self):
+        # 29 Nov 2026: the writer held UF/IFAS Southwest Florida REC as a possible duplicate
+        # of University of Florida; the save reported "stored" with no id, and the card
+        # said "In the directory".
+        class Held(FakeService):
+            def confirm(self, preview_id, **kwargs):
+                answer = super().confirm(preview_id, **kwargs)
+                answer["placed"] = [{"row_number": 1, "outcome": "stored", "entity_id": None}]
+                return answer
+        out = save.save(Held(), [("actor", ORG, "Mining")], uploader="N", map_name="m")
+        self.assertEqual(out[0]["outcome"], NOT_SAVED)
+        self.assertIn("Review Results", out[0]["reason"])
+        stored = FakeService()
+        stored.confirm = lambda pid, **kw: {"rows": [{"row_number": 1, "outcome": "staged"}],
+                                            "not_stored": [], "placed": [
+                                                {"row_number": 1, "outcome": "stored", "entity_id": "a1"}]}
+        self.assertEqual(save.save(stored, [("actor", ORG, "Mining")], uploader="N", map_name="m")[0]["outcome"],
+                         DIRECTORY)
+
     def test_a_record_that_needs_correction_is_not_sent(self):
         service = FakeService(statuses={"FIPR Institute": "invalid"})
         out = save.save(service, [("actor", ORG, "")], uploader="N", map_name="m")
