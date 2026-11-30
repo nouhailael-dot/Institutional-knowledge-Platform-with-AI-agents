@@ -269,18 +269,20 @@ class RowChecker:
             warnings.append("No Category Type: it stays Pending Classification. A new record "
                             "needs one, so the reviewer chooses it in Review before adding it.")
         stage = cells.get("development_stage", "")
+        # Information not found does not stop a record (GHUS, 29 Nov 2026): it is saved
+        # with the box empty, read as Not Found. Only wrong information is refused.
         if category and category["code"] == "startup":
             if not stage:
-                errors.append("A startup needs its published development stage "
-                              "(Startup: development stage).")
+                warnings.append("No published development stage found: saved as Not Found "
+                                "(Startup: development stage).")
         elif stage:
             errors.append("'Startup: development stage' is only for Startup / Emerging "
                           "Technology Company.")
         if stage:
             payload["development_stage"] = stage
         if category and category["code"] == "national_laboratory"                 and not cells.get("formal_national_designation"):
-            errors.append("A national laboratory needs its formal designation "
-                          "(National lab: formal designation).")
+            warnings.append("No formal designation found: saved as Not Found "
+                            "(National lab: formal designation).")
         payload["category_note"] = note or None
         if note and not type_code:
             payload["category_needs_review"] = True
@@ -333,7 +335,10 @@ class RowChecker:
         activity, activity_date = cells.get("recent_activity"), payload.pop(
             "recent_activity_date", None)
         if activity and not activity_date:
-            errors.append("Recent activity needs its date (Recent activity date).")
+            # The record is saved; an activity without its date is not (the backend's
+            # facts need one).
+            warnings.append("Recent activity has no date, so it is not saved; the record is "
+                            "(Recent activity date).")
         elif activity_date and not activity:
             errors.append("Recent activity date is given without the activity.")
         elif activity:

@@ -178,7 +178,9 @@ class CategoryFactTests(unittest.TestCase):
                        {"key": "development_stage", "label": "Stage", "value": "Pilot deployment"}]}
         self.assertEqual(checked("actor", save.to_record("actor", startup, "Agriculture"))["errors"], [])
         bare = checked("actor", save.to_record("actor", {**startup, "category_details": []}, "Agriculture"))
-        self.assertTrue(any("development stage" in e for e in bare["errors"]))
+        # Saved without it (GHUS, 29 Nov 2026), with a warning that it was not found.
+        self.assertEqual(bare["errors"], [])
+        self.assertTrue(any("development stage" in w for w in bare["warnings"]))
 
     def test_a_card_from_before_the_keys_saves_as_it_did(self):
         old = {**UNIVERSITY, "category_details": [{"label": "Land-grant", "value": "1862 land-grant"}]}

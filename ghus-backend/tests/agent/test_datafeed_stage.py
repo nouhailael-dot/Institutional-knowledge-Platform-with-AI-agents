@@ -116,14 +116,13 @@ def test_classification_evidence_is_what_the_person_supplied_and_is_checked_now(
     ok = actor_row()["payload"]
     assert feed.classification_evidence(ok) == {"main_job": ok["description"]}
     startup = {**ok, "actor_category": "startup", "category_type": "university_spinout"}
-    assert any("startup requires development-stage evidence" in p
-               for p in feed.check_actor(startup, method="upload", submitted_at=NOW))
+    # Information not found does not stop a record (GHUS, 29 Nov 2026).
+    assert feed.check_actor(startup, method="upload", submitted_at=NOW) == []
     staged = {**startup, "development_stage": "Pilot deployments with two utilities"}
     assert feed.check_actor(staged, method="upload", submitted_at=NOW) == []
     assert feed.classification_evidence(staged)["startup_origin"] == "university_spinout"
     lab = {**ok, "actor_category": "national_laboratory", "category_type": "government_direct"}
-    assert any("requires formal designation evidence" in p
-               for p in feed.check_actor(lab, method="upload", submitted_at=NOW))
+    assert feed.check_actor(lab, method="upload", submitted_at=NOW) == []
     designated = {**lab, "light_pull_values": {"formal_national_designation":
                                                "DOE national laboratory"}}
     assert feed.check_actor(designated, method="upload", submitted_at=NOW) == []

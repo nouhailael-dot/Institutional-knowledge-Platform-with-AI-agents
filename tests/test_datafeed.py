@@ -233,8 +233,10 @@ def test_geography_is_normalised_and_the_region_is_never_trusted():
 def test_light_pull_boxes_belong_to_their_category_and_activity_needs_a_date():
     result = check("actor", {**ACTOR, "University: public or private": "Public"})
     assert any("is only for University / Academic Institution" in e for e in result["errors"])
+    # The record is saved without the undated activity (GHUS, 29 Nov 2026).
     result = check("actor", {**ACTOR, "Recent activity": "Opened a lab"})
-    assert any("needs its date" in e for e in result["errors"])
+    assert result["errors"] == [] and any("no date" in w for w in result["warnings"])
+    assert "recent_activity" not in (result["payload"].get("light_pull_values") or {})
     long = " ".join(["One sentence."] * 4)
     assert any("1-3 sentences" in e for e in check("actor", {**ACTOR, "Description": long})["errors"])
 
@@ -244,13 +246,16 @@ def test_classification_evidence_columns_are_required_where_the_rules_need_them(
                for e in check("actor", {**ACTOR, "Description": ""})["errors"])
     startup = {**ACTOR, "Organization Category": "Startup / Emerging Technology Company",
                "Category Type": "University Spinout"}
-    assert any("published development stage" in e for e in check("actor", startup)["errors"])
+    # Information not found does not stop a record (GHUS, 29 Nov 2026): a warning, not an error.
+    bare = check("actor", startup)
+    assert bare["errors"] == [] and any("development stage" in w for w in bare["warnings"])
     ok = check("actor", {**startup, "Startup: development stage": "Pilot with two utilities"})
     assert ok["errors"] == [] and ok["payload"]["development_stage"] == "Pilot with two utilities"
     assert any("only for Startup" in e for e in check(
         "actor", {**ACTOR, "Startup: development stage": "Seed"})["errors"])
     lab = {**ACTOR, "Organization Category": "National Laboratory", "Category Type": "Government-Direct"}
-    assert any("formal designation" in e for e in check("actor", lab)["errors"])
+    lab_checked = check("actor", lab)
+    assert lab_checked["errors"] == [] and any("formal designation" in w for w in lab_checked["warnings"])
 
 
 def test_parent_needs_its_relationship_and_example_rows_are_refused():
