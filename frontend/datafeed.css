@@ -127,6 +127,8 @@
 .df-form .discovery-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 .df-panel-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
 .df-panel-foot.end{justify-content:flex-end}
+/* Submit Import: the same size as the main buttons on Ask, Explore and Map and Monitor and Update */
+.df-panel-foot .btn{min-height:44px;padding:0 26px;font-size:15px;display:inline-flex;align-items:center;justify-content:center}
 .df-add-another{border:0;background:transparent;color:var(--accent-ink);font:inherit;font-weight:600;cursor:pointer;padding:6px 2px;text-decoration:underline;text-underline-offset:3px}
 .df-add-another span{text-decoration:none;display:inline-block;margin-right:6px;font-size:18px;line-height:1}
 .df-add-another:disabled{color:var(--muted);cursor:default}
