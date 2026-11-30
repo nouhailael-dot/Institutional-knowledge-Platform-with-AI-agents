@@ -243,8 +243,11 @@ test('Light Pull rows follow the actor category and separate the kinds of missin
     ]},
   });
   const startupKeys = startup.map(row => row.key);
-  // 25 Nov 2026 (6599c27): the TRL is removed from every page, startups included.
-  assert.ok(!startupKeys.includes('published_stage_or_trl'), 'no record shows a TRL row');
+  // Architecture V2 5.2 (back on 30 Nov 2026, migration 860): a startup shows its
+  // published Stage or TRL; no other category does.
+  assert.ok(startupKeys.includes('published_stage_or_trl'), 'startups show the Stage or TRL row');
+  assert.equal(startup.find(row => row.key === 'published_stage_or_trl').state, MISSING.notFound,
+    'a TRL no page published is Not Found, never estimated');
   assert.ok(!startupKeys.includes('rankings'), 'startups never show rankings');
   const stage = startup.find(row => row.key === 'funding_stage');
   assert.equal(stage.value, 'Seed');
@@ -835,8 +838,8 @@ test('Light Pull fills information boxes, and the category drives which ones', (
   // Category-specific ones do, and follow Architecture V2 Sept 5.2.
   assert.ok(university.specific.some(r => r.key === 'rankings'));
   assert.ok(!startup.specific.some(r => r.key === 'rankings'));
-  // 25 Nov 2026 (6599c27): no category shows a TRL box any more.
-  assert.ok(!startup.specific.some(r => r.key === 'published_stage_or_trl'));
+  // Architecture V2 5.2 (back on 30 Nov 2026): Stage or TRL is a startup box only.
+  assert.ok(startup.specific.some(r => r.key === 'published_stage_or_trl'));
   assert.ok(!university.specific.some(r => r.key === 'published_stage_or_trl'));
 
   // A field already shown as an editable control is not repeated as a box.

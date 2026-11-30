@@ -1,5 +1,5 @@
--- Read-only preflight for migration 860 (six duplicate box columns off actor). Run in the
--- Supabase SQL editor BEFORE applying it; every row must say ok = true. Changes nothing.
+-- Read-only preflight for migration 860 (six duplicate box columns out of actor, the startup's
+-- Stage or TRL back). Run BEFORE applying it; every row must say ok = true. Changes nothing.
 
 BEGIN READ ONLY;
 
@@ -31,6 +31,17 @@ SELECT check_name, ok, detail FROM (
     UNION ALL
     SELECT 5, 'the automatic copy exists (it is replaced)',
            EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'ghus_actor_details_refresh'), NULL
+    UNION ALL
+    SELECT 6, 'actor has no published_stage_or_trl yet',
+           NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
+                        AND table_name = 'actor' AND column_name = 'published_stage_or_trl'),
+           (SELECT count(*)::text FROM public.actor_fact WHERE fact_key = 'published_stage_or_trl') || ' TRL facts to copy'
+    UNION ALL
+    SELECT 7, 'actor_template has the founding year column and nothing depends on it',
+           position('o.founding_year_location,' IN pg_get_viewdef('public.actor_template'::regclass)) > 0
+           AND NOT EXISTS (SELECT 1 FROM pg_depend d JOIN pg_rewrite w ON w.oid = d.objid
+                            WHERE d.refobjid = 'public.actor_template'::regclass
+                              AND w.ev_class <> 'public.actor_template'::regclass), NULL
 ) checks ORDER BY n;
 
 ROLLBACK;

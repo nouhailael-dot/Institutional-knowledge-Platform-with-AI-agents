@@ -44,8 +44,8 @@ actor_read(actor_id uuid, name text, actor_category text, description text,
     'midwest_great_lakes', 'south_central_texas_gulf', 'mountain_west',
     'west_coast_pacific'.
   - status is 'verified', 'imported', 'parked' or 'rejected'.
-  - There is no TRL column (migration 750, 24 Nov 2026): a TRL question is
-    SEMANTIC. country is free text and inconsistent ('USA' vs 'United States')
+  - actor_read has no TRL column: a startup's published stage or TRL is a box
+    fact (migration 860), so a TRL question is SEMANTIC. country is free text and inconsistent ('USA' vs 'United States')
     — match with ILIKE/IN when needed.
 
 hub(hub_id uuid PK, name text, primary_city text, state text, country text, region text)

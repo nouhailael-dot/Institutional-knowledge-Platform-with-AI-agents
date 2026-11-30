@@ -395,7 +395,13 @@ SPECS: tuple[FieldSpec, ...] = (
         "published_stage_or_trl", "Stage or TRL",
         "Its development stage or TRL exactly as a page publishes it, with the sentence "
         "that says so.",
-        sought=False,
+        # Architecture V2 5.2 (back on 30 Nov 2026, migration 860): "stage or TRL, only if
+        # published". A startup never gets an assumed TRL: no published stage, not found.
+        excludes="an estimate or a TRL inferred from what the company does, a funding round "
+                 "(that is the funding stage), or a stage of another company's product.",
+        example='"TRL 6: our pilot system has been demonstrated at a partner plant (2025)."',
+        page_hints=("technology", "how-it-works", "product", "solution", "pilot", "news"),
+        searches=('{name} "TRL"', '{name} pilot demonstration stage'),
     ),
     FieldSpec(
         "funding_stage", "Funding Stage",

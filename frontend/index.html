@@ -883,10 +883,10 @@ import React,{useState,useEffect,useRef} from "react";
 import {createRoot} from "react-dom/client";
 import htm from "htm";
 import {marked} from "marked";
-import {createReviewPage} from "./review.js?v=20261130b";
+import {createReviewPage} from "./review.js?v=20261130c";
 import {createDiscoveryPage} from "./discovery.js?v=20261130b";
 import {createDateInput, usDate} from "./dates.js?v=20261110b";
-import {createDataFeedPage} from "./datafeed.js?v=20261130b";
+import {createDataFeedPage} from "./datafeed.js?v=20261130c";
 import {createAccountPages} from "./accounts.js?v=20261129d";
 import {createDashboardPage, DASHBOARD_UNSEEN, NAVIGATE} from "./dashboard.js?v=20261130a";
 import {askConfirm, showMessage} from "./dialog.js?v=20261123a";
@@ -2304,7 +2304,7 @@ function PeopleSearch({actor,jobId,disabled}){
 const FOCUS_LIKE=/focus|program area/i;
 const PUBLIC_PRIVATE=/^public\s*\/?\s*(or\s*)?private$/i;
 // The category-specific light facts named in actor_profile.LIGHT_GUIDANCE.
-const LISTED_FACT=/^(land.grant|relevant cent|program|key program|operator|type|.*\btype$|recent project|projects?$|main funders?|funders?|sponsor|formal designation|facility|what it tests|current project|clinical|academic link|scale|initiative|size|company size|products?|key products?|relevant products?|segment|operating location|current activity|technology|problem|found|stage|funding stage|pilot|customer|offerings?|headquarters|fund size|thesis|jurisdiction|parent|mandate|funding programs?|mission|geography|grant themes?|member|documented members|institution type|governance)/i;
+const LISTED_FACT=/^(land.grant|relevant cent|program|key program|operator|type|.*\btype$|recent project|projects?$|main funders?|funders?|sponsor|formal designation|facility|what it tests|current project|clinical|academic link|scale|initiative|size|company size|products?|key products?|relevant products?|segment|operating location|current activity|technology|problem|found|stage|trl|funding stage|pilot|customer|offerings?|headquarters|fund size|thesis|jurisdiction|parent|mandate|funding programs?|mission|geography|grant themes?|member|documented members|institution type|governance)/i;
 // Words only, lower case, for comparing names ("U.S. Department of Energy (DOE)").
 const plainWords=t=>String(t||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
 // A fact that only restates a relationship ("Sponsor: U.S. Department of Energy (DOE)"
