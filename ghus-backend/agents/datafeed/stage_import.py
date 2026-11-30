@@ -67,6 +67,8 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import text
 
+from agents.common.topics import topic_rows
+
 ROOT = Path(__file__).resolve().parents[2]
 
 CONTRACT = "ghus-datafeed-batch/1"
@@ -508,8 +510,11 @@ def known_ids(session, table: str, ids: list[str]) -> set[str]:
     ids = [i for i in ids if UUID_RE.match(i)]
     if not ids:
         return set()
+    # Migration 820 removed the topic table; its ids are the sectors' now (29 Nov
+    # 2026: every Verify with a topic failed on "relation topic does not exist").
+    source = f"{topic_rows(session)} t" if table == "topic" else table
     return {str(v) for v in session.execute(text(
-        f"SELECT {column}::text FROM {table} WHERE {column}::text = ANY(:ids)"), {"ids": ids}
+        f"SELECT {column}::text FROM {source} WHERE {column}::text = ANY(:ids)"), {"ids": ids}
     ).scalars()}
 
 

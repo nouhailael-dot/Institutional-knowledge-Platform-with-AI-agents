@@ -707,3 +707,41 @@ def test_an_organization_a_ghus_person_approves_as_new_is_verified_not_parked(se
         "SELECT decided_by FROM actor_verification_event WHERE actor_id = CAST(:id AS uuid) "
         "ORDER BY recorded_at DESC LIMIT 1"), {"id": before}).scalar()
     assert decided_by == "zahra@ghus.example"
+
+
+class _FakeSession:
+    """Answers the two queries known_ids makes, as the live database does after 820."""
+
+    def __init__(self, topic_table_exists):
+        self.topic_table_exists, self.sql = topic_table_exists, []
+
+    def execute(self, statement, params=None):
+        sql = str(statement)
+        self.sql.append(sql)
+
+        class Result:
+            def __init__(self, rows):
+                self.rows = rows
+
+            def scalar(self):
+                return self.rows[0]
+
+            def scalars(self):
+                return self.rows
+        if "to_regclass" in sql:
+            return Result([self.topic_table_exists])
+        return Result(list(params["ids"]))
+
+
+def test_topic_ids_are_checked_against_the_sectors_after_migration_820():
+    # 29 Nov 2026: every Verify with a topic failed on 'relation "topic" does not exist'.
+    water = "63471230-55f6-4c65-820f-d6d9d90abd2c"
+    after = _FakeSession(topic_table_exists=False)
+    assert feed.known_ids(after, "topic", [water]) == {water}
+    assert "FROM topic " not in after.sql[-1] and "FROM sector" in after.sql[-1]
+    before = _FakeSession(topic_table_exists=True)
+    feed.known_ids(before, "topic", [water])
+    assert "FROM topic t" in before.sql[-1]
+    actors = _FakeSession(topic_table_exists=False)
+    feed.known_ids(actors, "actor", [water])
+    assert "FROM actor WHERE" in actors.sql[-1]
