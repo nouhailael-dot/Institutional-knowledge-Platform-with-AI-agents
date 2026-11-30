@@ -177,12 +177,12 @@ def test_a_decided_change_moves_to_decided_and_cannot_be_decided_twice(store):
     assert meta["changes"] == []
     assert [(d["field_key"], d["choice"], d["reviewer"]) for d in meta["decided_changes"]] == [
         ("funding_signal", "use_new", "R")]
-    with pytest.raises(ReviewConflict, match="already been decided"):
+    # 29 Nov 2026: its only change answered, the profile closes by itself - nothing is
+    # left to decide, and the same change cannot be decided twice.
+    assert updated["status"] == "approved" and updated["decision_kind"] == "changes_answered"
+    with pytest.raises(ReviewConflict, match="already been (decided|reviewed)"):
         store.change_request(profile_id, CHANGE, choice="keep_current", reviewer="R",
                              idempotency_key="k2", confirmed=True)
-    # With its changes decided, the profile can be marked reviewed.
-    assert store.admission_request(profile_id, decision_kind="new", reviewer="R",
-                                   idempotency_key="k3", confirmed=True)["looks_right"] is True
 
 
 def test_the_change_route_applies_through_the_bridge_and_returns_the_profile(store, monkeypatch):
@@ -384,3 +384,35 @@ def test_a_sync_sets_aside_older_items_in_its_own_transaction(store):
                                     _card(new, "r1", kind="review_item", created=3_000.0)])
     assert _listed(store) == [new]
     assert store.get(_external_candidate_id(old))["folded_into"] == "set_aside:before_trial_2026-11"
+
+
+# ----------------------------------- filled directly; only changes are asked (29 Nov 2026)
+def test_an_update_that_only_filled_empty_boxes_asks_nothing(store):
+    profile = _profile("r9")
+    profile["agent_metadata"]["filled_only"] = True
+    store.sync_external_candidates([profile])
+    row = store.get(_external_candidate_id(profile["source_key"]))
+    assert row["status"] == "approved" and row["decision_kind"] == "filled_directly"
+    assert row["reviewer"].startswith("Compass update")
+    assert store.list(status="all")["counts"].get("pending_review", 0) == 0
+    # Still shown under its run, with what it filled in its boxes.
+    assert _listed(store) == [profile["source_key"]]
+
+
+def test_a_profile_closes_when_every_proposed_change_is_answered(store):
+    profile = _profile("r10", changes=[FACT_CHANGE, LOCATION])
+    store.sync_external_candidates([profile])
+    pid = _external_candidate_id(profile["source_key"])
+    first = store.record_change_decision(pid, CHANGE, choice="use_new", reviewer="R",
+                                         idempotency_key="k-1", notes=None, outcome={})
+    assert first["status"] == "pending_review"                    # one change still asked
+    last = store.record_change_decision(pid, LOCATION_CHANGE, choice="keep_current", reviewer="R",
+                                        idempotency_key="k-2", notes=None, outcome={})
+    assert last["status"] == "approved" and last["decision_kind"] == "changes_answered"
+
+
+def test_the_page_puts_results_in_their_boxes_and_asks_only_changes():
+    page = (Path(__file__).resolve().parents[1] / "frontend" / "review.js").read_text(encoding="utf-8")
+    assert "Added by the" in page and 'row.update.outcome === "new"' in page
+    assert "The update filled its empty boxes directly; nothing to decide." in page
+    assert 'proposed: "Change to review"' in page

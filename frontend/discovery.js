@@ -999,6 +999,7 @@ export const OUTCOME_LABELS = {
   additional: "More detail",
   corroborated: "Confirmed",
   conflict: "Conflict",
+  proposed: "Change to review",            // a filled box is never changed without asking
   protected: "GHUS value kept",
   unchanged: "No change",
   not_found: "Not Found",

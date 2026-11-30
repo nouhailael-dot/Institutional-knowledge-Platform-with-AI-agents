@@ -742,6 +742,10 @@ class PostgresReviewSource:
                     "facts": facts, "fact_history": history,
                     "relationships": self._actor_relationships(db, columns, actor_id),
                     "update_runs": run_rows, "changes": changes,
+                    # 29 Nov 2026 (GHUS): empty boxes are filled directly; only a change
+                    # to a filled box is asked. A profile with nothing to ask is filed
+                    # as done when it arrives (review store), still shown under its run.
+                    "filled_only": not changes,
                     "hub_memberships": hubs.get("current", []),
                     "hub_suggestions": hubs.get("suggestions", []),
                     "hubs": hubs.get("available", []),
@@ -776,7 +780,8 @@ class PostgresReviewSource:
         if fact.get("lifecycle_state") == "conflict_flagged":
             return "conflict"
         if fact.get("lifecycle_state") == "pending_update":
-            return "protected"
+            # A recorded value the update would change: asked in Review (29 Nov 2026).
+            return "proposed"
         if fact.get("collection_state") != "found":
             return "not_found"
         return "changed" if fact.get("previous_value") is not None else "new"

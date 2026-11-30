@@ -661,6 +661,17 @@ def _normalized_entities(result: dict[str, Any]) -> list[tuple[str, str, dict[st
     return rows
 
 
+# Who files an update profile that asked nothing: its empty boxes were filled directly.
+FILLED_BY = "Compass update (empty boxes filled)"
+
+
+def _filled_only(metadata: dict | None) -> bool:
+    """An organization update's profile with no change to ask (29 Nov 2026)."""
+    meta = metadata or {}
+    return meta.get("review_kind") == "actor_profile" and meta.get("filled_only") is True \
+        and not meta.get("changes")
+
+
 class ReviewStore:
     """SQLite review repository with an explicitly test-only canonical mirror."""
 
@@ -986,6 +997,13 @@ class ReviewStore:
                      _json(_editable_payload(entity_type, payload)), _json(evidence),
                      _json(metadata), duplicate_state, "pending_review", float(created_at)),
                 )
+                if _filled_only(metadata):
+                    # An update that only filled empty boxes asks nothing (29 Nov 2026).
+                    db.execute(
+                        "UPDATE review_candidate SET status='approved',reviewed_at=?,reviewer=?,"
+                        "decision_kind='filled_directly' WHERE candidate_id=? "
+                        "AND status='pending_review'",
+                        (_now(), FILLED_BY, candidate_id))
                 inserted += cursor.rowcount
                 if not cursor.rowcount:
                     # The run label is refreshed too (e.g. once a run is known to
@@ -1885,6 +1903,19 @@ class ReviewStore:
                  _clean_text(reviewer, required=True, max_length=120),
                  _clean_text(notes, max_length=5000), _now(), _json(outcome)),
             )
+            # Every change the profile asked is answered: nothing is left to decide,
+            # so the card closes, decided by the person who answered (29 Nov 2026).
+            asked = {c.get("review_item_id") for c in metadata.get("changes") or []
+                     if c.get("review_item_id")}
+            answered = {row[0] for row in db.execute(
+                "SELECT review_item_id FROM review_change_decision WHERE candidate_id=?",
+                (candidate_id,))}
+            if asked and asked <= answered:
+                db.execute(
+                    "UPDATE review_candidate SET status='approved',reviewed_at=?,reviewer=?,"
+                    "decision_kind='changes_answered' WHERE candidate_id=? "
+                    "AND status='pending_review'",
+                    (_now(), _clean_text(reviewer, required=True, max_length=120), candidate_id))
         return self.get(candidate_id)
 
     def pending_by_run(self, run_ids: list[str]) -> dict[str, int]:

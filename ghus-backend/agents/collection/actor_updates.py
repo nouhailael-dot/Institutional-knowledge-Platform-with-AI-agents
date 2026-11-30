@@ -149,7 +149,8 @@ TIME_SENSITIVE = frozenset({
 
 GROUPS = {
     "new": "new", "changed": "changed", "additional": "additional", "corroborated": "confirmed",
-    "conflict": "conflicts", "protected": "conflicts", "unchanged": "no_change",
+    "conflict": "conflicts", "protected": "conflicts", "proposed": "conflicts",
+    "unchanged": "no_change",
     "not_found": "missing", "not_yet_collected": "missing",
 }
 # What the Phase 11 writer does with each finding when it is applied.
@@ -160,13 +161,15 @@ RESOLUTION = {
                    "the history."),
     "corroborated": "The current value is kept and this source is added as corroboration.",
     "conflict": "The current value is kept; the difference goes to Review.",
+    "proposed": ("Proposed in Review: the current value stays until a person accepts the "
+                 "new one."),
     "protected": "Set by GHUS, so never overwritten; a pending update goes to Review.",
     "unchanged": "Nothing is written; the recorded value is kept.",
     "not_found": "Recorded as not found on the organization's pages.",
     "not_yet_collected": "Not read in this update.",
 }
 WRITTEN = frozenset({"new", "changed", "additional", "corroborated", "conflict", "protected",
-                     "not_found"})
+                     "proposed", "not_found"})
 
 DEFAULT_SETTINGS = {
     # 25 Nov 2026: an update reads up to ten pages (update_reader) and may write a
@@ -695,7 +698,7 @@ def _signature(value) -> tuple[set[str], set[str]]:
 
 
 def _what_changed(outcome: str, before, after) -> str:
-    if outcome == "changed" or outcome in {"conflict", "protected"}:
+    if outcome == "changed" or outcome in {"conflict", "protected", "proposed"}:
         numbers_a, _ = _signature(before)
         numbers_b, _ = _signature(after)
         if numbers_a != numbers_b and (numbers_a or numbers_b):
@@ -721,8 +724,6 @@ def classify(field: str, before: dict | None, evidence: dict | None, rejected: s
     same value -> corroborate; nothing current -> new; current set by GHUS ->
     protected; at least as confident and newer -> changed; else conflict.
     """
-    from agents.enrichment.decisions import _confidence_rank
-
     from agents.common.fact_parts import ENTRY_BOXES, compare_values, parts_line
 
     had = bool(before) and before.get("collection_state") == "found"
@@ -740,23 +741,12 @@ def classify(field: str, before: dict | None, evidence: dict | None, rejected: s
         outcome = "corroborated"
     elif before.get("creator_class") == "ghus_human":
         outcome = "protected"
-    elif field in ENTRY_BOXES:
-        # A new grant, activity or project is added beside the recorded ones,
-        # whatever the confidence: it contradicts nothing (4 Nov 2026).
-        outcome = "additional"
     else:
-        previous_read = before.get("retrieved_at")
-        if isinstance(previous_read, str):
-            previous_read = datetime.fromisoformat(previous_read)
-        if previous_read is not None and previous_read.tzinfo is None:
-            previous_read = previous_read.replace(tzinfo=UTC)
-        stronger = (_confidence_rank(evidence.get("confidence") or "medium")
-                    >= _confidence_rank(before.get("confidence") or "low"))
-        newer = previous_read is None or read_at > previous_read
-        if not (stronger and newer):
-            outcome = "conflict"
-        else:
-            outcome = "additional" if comparison["outcome"] == "additional" else "changed"
+        # 29 Nov 2026 (GHUS): an update fills an empty box directly, and never changes
+        # a value already recorded without asking - a different value, or more
+        # details (a new grant beside the recorded ones), is proposed in Review and
+        # the current value stays until a person accepts it.
+        outcome = "proposed"
     previous = None
     if before:
         previous = {"value": before.get("fact_value") if had else None,
@@ -772,7 +762,7 @@ def classify(field: str, before: dict | None, evidence: dict | None, rejected: s
                     "confidence": evidence.get("confidence")}
     parts = (comparison or {}).get("parts") or []
     write_value = (comparison or {}).get("merged") if outcome in {
-        "additional", "changed", "conflict", "protected"} else None
+        "additional", "changed", "conflict", "protected", "proposed"} else None
     if outcome == "new" and field in ENTRY_BOXES:
         # The first value of an entry box is stored as its list from the start.
         from agents.common.fact_parts import entries_of, entry_value
@@ -1296,7 +1286,7 @@ def apply_check(session, check_id: str, *, runs_dir: Path = RUNS_DIR, config: di
                     source_url=evidence.get("source_url") or record["pages_read"][0],
                     date_read=read_at, source_origin="newly_found", created_by=CREATED_BY,
                     request_id=request_id,
-                ), live=True)
+                ), live=True, ask_before_replacing=True)
             savepoint.commit()
         except Exception as exc:  # noqa: BLE001 - one box must not stop the others
             savepoint.rollback()
@@ -1305,6 +1295,8 @@ def apply_check(session, check_id: str, *, runs_dir: Path = RUNS_DIR, config: di
             continue
         actual = _actual(session, fact_id,
                          now_current.get("actor_fact_id") if now_current else None)
+        if actual == "protected" and finding["outcome"] != "protected":
+            actual = "proposed"                     # the agent's own value: asked, not kept
         if finding["outcome"] == "not_found":
             actual = "not_found"
         elif finding["outcome"] == "additional" and actual == "changed":
@@ -1338,7 +1330,7 @@ def apply_check(session, check_id: str, *, runs_dir: Path = RUNS_DIR, config: di
             "proposals": proposals, "location": location,
             "review_items": proposed + sum(1 for r in results
                                            if r.get("written")
-                                           and r["actual"] in {"conflict", "protected"})}
+                                           and r["actual"] in {"conflict", "protected", "proposed"})}
 
 
 def _write_deep(session, record: dict, field: str, evidence: dict, value, *,

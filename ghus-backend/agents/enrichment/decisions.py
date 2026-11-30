@@ -173,12 +173,19 @@ def append_actor_fact(
     write: ActorFactWrite,
     *,
     live: bool = False,
+    ask_before_replacing: bool = False,
 ) -> str:
     """Resolve one immutable topic fact; dry-run is the default.
 
     Historical fact values are never updated. A mutable pointer identifies the
     single current value; corroboration, supersession, conflict and pending
     human update are recorded as new rows.
+
+    An empty box - no current value, or only "not found" - takes the value at once.
+    With ``ask_before_replacing`` (organization updates, GHUS 29 Nov 2026) a box that
+    holds a value is never changed by the writer: a different value, or more
+    details, is recorded as a pending update and raised in Review, and the current
+    value stays until a person accepts it.
     """
     fact = validate_actor_fact(write)
     if not live:
@@ -221,7 +228,13 @@ def append_actor_fact(
     creator_class = _fact_creator_class(fact)
     if current is None:
         state, supersedes = "accepted", None
+    elif current["collection_state"] != "found" and fact.collection_state == "found":
+        # The box was empty ("not found" earlier): the value goes in directly.
+        state, supersedes = "accepted", str(current["actor_fact_id"])
     elif current["creator_class"] == "ghus_human":
+        state, supersedes = "pending_update", None
+    elif ask_before_replacing and current["collection_state"] == "found":
+        # A value is recorded: changing it, or adding to it, is a person's decision.
         state, supersedes = "pending_update", None
     elif _adds_entries(fact, current):
         # An entry box (4 Nov 2026): the new value keeps every recorded entry and
