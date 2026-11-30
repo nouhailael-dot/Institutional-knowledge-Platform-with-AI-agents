@@ -3268,11 +3268,21 @@ function BuildMap({carried,onCarriedChange,onDiscovery}){
         ${p.items.length>0&&html`<div class="mgroup-h"><span class=${"chip "+p.tone}>${p.label}</span>
           <span class="n">${p.items.length}</span></div>`}
         ${p.items.filter(e=>e._selected!==false).map(card)}
-        ${(()=>{const others=p.items.filter(e=>e._selected===false), key=r+"-"+p.k, open=!!othersOpen[key];
-          return others.length>0&&html`<button class="example mothers" type="button" aria-expanded=${open}
-              onClick=${()=>setOthersOpen(o=>({...o,[key]:!open}))}>
-              ${open?"▾ Hide":"▸ Show"} ${others.length} ${others.length===1?"result that doesn't":"results that don't"} match your request</button>
-            ${open&&others.map(card)}`;})()}
+        ${(()=>{
+          // Cut only by the number of results asked for is not a mismatch (30 Nov 2026):
+          // those cards fit and get their own list, apart from the ones that don't match.
+          const others=p.items.filter(e=>e._selected===false);
+          const beyond=others.filter(e=>e._beyond_limit), unmatched=others.filter(e=>!e._beyond_limit);
+          const top=(String((beyond[0]||{})._why_not||"").match(/top (\d+)/)||[])[1];
+          const fold=(list,key,words)=>{const open=!!othersOpen[key];
+            return list.length>0&&html`<button class="example mothers" type="button" aria-expanded=${open}
+                onClick=${()=>setOthersOpen(o=>({...o,[key]:!open}))}>
+                ${open?"▾ Hide":"▸ Show"} ${list.length} ${words}</button>
+              ${open&&list.map(card)}`;};
+          return html`${fold(beyond,r+"-"+p.k+"-beyond",
+              `more that ${beyond.length===1?"fits":"fit"}, beyond the ${top?"top "+top:"number"} you asked for`)}
+            ${fold(unmatched,r+"-"+p.k,
+              unmatched.length===1?"result that doesn't match your request":"results that don't match your request")}`;})()}
         ${p.again.length>0&&html`<div class="hint">${"Also found again, shown above: "+p.again.map(ename).join(", ")+"."}</div>`}
       </div>`)}
       ${r>1&&!parts.length&&html`<div class="hint">This search found nothing new.</div>`}
