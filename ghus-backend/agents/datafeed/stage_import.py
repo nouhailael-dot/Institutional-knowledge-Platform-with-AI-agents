@@ -93,10 +93,12 @@ EVENT_FORMATS = ("in_person", "online", "hybrid")
 PARENT_LINKS = ("unit_of", "operated_by")
 SECTOR_CODE = re.compile(r"^[A-Z][A-Z0-9_]{1,19}$")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-# Light Pull boxes a person may supply as plain text. Rankings and a startup's
-# stage/TRL need structured, published evidence and stay with the Light Pull
-# reader; who/where/what boxes are the record's own columns.
+# Light Pull boxes a person may supply. Rankings need structured, published
+# evidence and stay with the Light Pull reader; who/where/what boxes are the
+# record's own columns. A startup's Stage or TRL (migration 860) comes as its
+# published words with them as evidence, and the Light Pull rules check it.
 SUPPLIED_LIGHT_BOXES = frozenset({
+    "published_stage_or_trl",
     "recent_activity", "funding_signal", "international_connection", "um6p_ocp_connection",
     "topic_unit_and_work", "institution_control", "land_grant_designation",
     "relevant_centers_programs", "parent_and_center_type", "topic_research_focus",

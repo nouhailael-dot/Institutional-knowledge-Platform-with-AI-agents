@@ -18,13 +18,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-TEMPLATE_VERSION = "2026-11-29.1"
+TEMPLATE_VERSION = "2026-12-01.1"
 # 12 Nov 2026: the columns the Ecosystem Directory shows and GHUS Notes were
 # added; a file from the 2 Nov template has a subset of them and still reads.
 # 29 Nov 2026: the headers use the platform's own names (Title Case), and the
 # columns with no place in the database are gone. Older files still read: their
 # old headers are recognised (OLD_HEADERS) and their retired columns are ignored.
-ACCEPTED_TEMPLATE_VERSIONS = (TEMPLATE_VERSION, "2026-11-12.1", "2026-11-02.1")
+# 1 Dec 2026: each template matches its table (actor, person, event). The
+# startup's column is the table's Stage or TRL (published_stage_or_trl, back since
+# migration 860); people gain Email (person.email) and lose Sector, which no
+# person table keeps.
+ACCEPTED_TEMPLATE_VERSIONS = (TEMPLATE_VERSION, "2026-11-29.1", "2026-11-12.1", "2026-11-02.1")
 RECORD_TYPES = ("actor", "person", "event")
 TYPE_LABELS = {"actor": "Organizations", "person": "People", "event": "Events"}
 # Templates made before 2026-11-01 keep their old sheet, column and label names.
@@ -58,6 +62,7 @@ OLD_HEADERS = {
         "company: segment or product on the topic": "company: relevant business segment or product",
         "company: where it operates in the us": "company: where it operates in the mapped geography",
         "startup: technology and problem": "startup: technology and problem addressed",
+        "startup: development stage": "startup: stage or trl",
         "startup: founded (year and place)": "startup: founding year and location",
         "startup: pilot or customer": "startup: pilot or customer evidence",
         "platform: offerings": "platform: what it offers",
@@ -90,9 +95,12 @@ OLD_HEADERS = {
 # Columns an older template had that no longer exist: ignored when present.
 RETIRED_HEADERS = {
     "actor": {"technology and ip", "key constraints", "lifecycle role"},
-    "person": {"department", "orcid"},
+    "person": {"department", "orcid", "sector"},
     "event": set(),
 }
+# Columns added after an accepted older template: a file from that template has
+# none of them and still reads (1 Dec 2026).
+ADDED_COLUMNS = {"actor": set(), "person": {"email"}, "event": set()}
 SHEET_NAMES = {"actor": "Organizations", "person": "People", "event": "Events"}
 FILE_STEMS = {"actor": "GHUS_Organizations_Template", "person": "GHUS_People_Template",
               "event": "GHUS_Events_Template"}
@@ -210,8 +218,9 @@ ACTOR_FIELDS: tuple[Field, ...] = (
     Field("um6p_ocp_connection", "UM6P/OCP Connection", "long_text",
           "A documented link with UM6P, OCP Group or INNOVX, with its source.", "",
           max_length=1000, target="actor_fact (Light Pull): um6p_ocp_connection"),
-    # Category-specific Light Pull boxes. Rankings and a startup's stage or TRL
-    # need structured, published evidence and are left to the Light Pull reader.
+    # Category-specific Light Pull boxes, in the actor table's order. Rankings need
+    # structured, published evidence (publisher, ranking, year, position) and are
+    # left to the Light Pull reader.
     _box("topic_unit_and_work", "University: Relevant School / Department / Lab on the Topic",
          "university_academic", "The school, department or centre working on the topic."),
     _box("institution_control", "University: Public or Private", "university_academic",
@@ -254,15 +263,18 @@ ACTOR_FIELDS: tuple[Field, ...] = (
          "company", "Its business segment or product on the topic."),
     _box("mapped_geography_operations", "Company: Where It Operates in the Mapped Geography", "company",
          "Where it operates in the US, as stated."),
-    Field("development_stage", "Startup: Development Stage", "text",
-          "For a startup: its development stage exactly as it publishes it "
-          "(e.g. 'pilot deployments with two utilities'). Never estimated.", "",
-          category="startup", max_length=300, target="classification evidence (startup)",
-          hint="For a startup, exactly as it publishes it; empty when not found."),
     _box("technology_and_problem", "Startup: Technology and Problem Addressed", "startup",
          "Its technology and the problem it addresses."),
     _box("founding_year_location", "Startup: Founding Year and Location", "startup",
          "Founding year and place, as stated.", "2021, Lawrence KS"),
+    # The table's published_stage_or_trl (migration 860). The key stays
+    # development_stage: the backend's classification check reads it under that name.
+    Field("development_stage", "Startup: Stage or TRL", "text",
+          "For a startup: its development stage or TRL exactly as it publishes it "
+          "(e.g. 'pilot deployments with two utilities', 'TRL 6'). Never estimated.", "",
+          category="startup", max_length=300,
+          target="actor.published_stage_or_trl (Light Pull fact); classification evidence (startup)",
+          hint="For a startup, exactly as it publishes it; empty when not found."),
     _box("funding_stage", "Startup: Funding Stage", "startup",
          "Its funding stage or latest round, as stated.", "Seed"),
     _box("pilot_customer_evidence", "Startup: Pilot or Customer Evidence", "startup",
@@ -330,10 +342,14 @@ PERSON_FIELDS: tuple[Field, ...] = (
           target="person.public_profile_url"),
     Field("linkedin_url", "LinkedIn", "url", "Their public LinkedIn profile.",
           "https://www.linkedin.com/in/ana-ruiz", max_length=500, target="person.linkedin_url"),
+    Field("email", "Email", "text",
+          "Their professional email, only as their organization publishes it. Never a "
+          "private address.", "a.ruiz@arizona.edu", max_length=255, target="person.email",
+          hint="Only a published professional address."),
     Field("bio", "Bio", "long_text",
           "Up to three sentences of professional biography. Never private details.",
           "Hydrologist working on groundwater recharge in arid regions.", max_length=800,
-          target="Review profile fact", hint="Never private details."),
+          target="person.bio", hint="Never private details."),
     Field("ghus_notes", "GHUS Notes", "long_text",
           "GHUS's own notes: meetings, contacts, who attended, links to reports. Kept on the "
           "record in the Ecosystem Directory once it is added.",
@@ -342,13 +358,11 @@ PERSON_FIELDS: tuple[Field, ...] = (
           "groundwater; aquifer recharge", max_length=500,
           target="person.research_area"),
     Field("city", "City", "text", "Where they work (office or campus city).", "Tucson",
-          max_length=120, target="Review profile fact (work location)"),
+          max_length=120, target="person_fact: work_location"),
     Field("state_code", "State", "enum", "US state of their workplace.", "Arizona",
-          vocab="states", target="Review profile fact (work location)"),
+          vocab="states", target="person_fact: work_location"),
     Field("country", "Country", "enum", "Country of their workplace.", "USA",
-          vocab="countries", strict=False, max_length=80, target="Review profile fact"),
-    Field("sectors", "Sector", "multi_enum", "GHUS sectors of their work, separated by ';'.",
-          "Water", vocab="sectors", max_length=200, target="staged_record.sector_codes"),
+          vocab="countries", strict=False, max_length=80, target="person_fact: work_location"),
     Field("source_url", "Source URL", "url",
           "Where this information can be checked. A Source URL, a Public Profile or a "
           "LinkedIn is required.", "https://www.arizona.edu/people/ana-ruiz",
@@ -363,7 +377,7 @@ EVENT_FIELDS: tuple[Field, ...] = (
           required=True, vocab="event_types", target="event.event_type"),
     Field("organizer", "Organizer", "text",
           "Who organizes it, as stated. Leave empty when no host is confirmed.",
-          "Kansas Water Office", target="event.sponsoring_orgs",
+          "Kansas Water Office", target="event.organizer",
           hint="Leave empty when no host is confirmed."),
     # 12 Nov 2026: not required. An event whose exact date is not yet known
     # (Explore and Map found only "2026") was refused and never reached Review.
@@ -374,18 +388,18 @@ EVENT_FIELDS: tuple[Field, ...] = (
           "04/03/2027", max_length=None, target="event.end_date",
           hint="Empty for a one-day event."),
     Field("event_format", "Format", "enum", "In person, online or hybrid.", "Hybrid",
-          vocab="event_formats", target="event.location / Review"),
+          vocab="event_formats", target="event.event_format"),
     Field("venue", "Venue", "text", "Venue name, if any.", "Century II Convention Hall",
-          max_length=200, target="event.location"),
+          max_length=200, target="event.venue"),
     Field("city", "City", "text", "City where it takes place.", "Wichita", max_length=120,
-          target="event.location"),
+          target="event.city"),
     Field("state_code", "State", "enum", "US state where it takes place.", "Kansas",
-          vocab="states", target="event.location"),
+          vocab="states", target="event.state_code (event.region_code from it)"),
     Field("country", "Country", "enum", "Country where it takes place.", "USA",
-          vocab="countries", strict=False, max_length=80, target="event.location"),
+          vocab="countries", strict=False, max_length=80, target="event.country"),
     Field("sectors", "Sector", "multi_enum", "GHUS sectors it covers, separated by ';'.",
           "Water; Agriculture", vocab="sectors", max_length=200,
-          target="staged_record.sector_codes"),
+          target="event_sector"),
     Field("themes", "Topic", "text", "Relevant themes or sessions, as stated.",
           "groundwater policy; irrigation technology", max_length=500,
           target="event.thematic_focus"),
@@ -395,7 +409,7 @@ EVENT_FIELDS: tuple[Field, ...] = (
     Field("website", "Website", "url", "The event's own page.",
           "https://greatplainswatersummit.org", max_length=500, target="event.website"),
     Field("registration_url", "Registration URL", "url", "Where to register.", "",
-          max_length=500, target="Review (kept with the record)"),
+          max_length=500, target="event.registration_url"),
     Field("recurring_pattern", "Frequency", "enum", "How often it takes place: annual, "
           "recurring or one-time.",
           "Annual", vocab="recurrence", target="event.recurring_pattern"),

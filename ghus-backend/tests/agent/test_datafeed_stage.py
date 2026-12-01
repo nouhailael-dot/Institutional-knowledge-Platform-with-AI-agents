@@ -763,3 +763,20 @@ def test_topic_ids_are_checked_against_the_sectors_after_migration_820():
     actors = _FakeSession(topic_table_exists=False)
     feed.known_ids(actors, "actor", [water])
     assert "FROM actor WHERE" in actors.sql[-1]
+
+
+def test_a_startups_stage_or_trl_is_supplied_as_its_published_words():
+    """The actor table's Stage or TRL (migration 860), from the template (1 Dec 2026)."""
+    ok = actor_row()["payload"]
+    startup = {**ok, "actor_category": "startup", "category_type": "university_spinout",
+               "development_stage": "TRL 6",
+               "light_pull_values": {"published_stage_or_trl": {"stage": "TRL 6",
+                                                                "evidence": "TRL 6"}}}
+    assert feed.check_actor(startup, method="upload", submitted_at=NOW) == []
+    company = {**ok, "light_pull_values": {"published_stage_or_trl": {"stage": "TRL 6",
+                                                                      "evidence": "TRL 6"}}}
+    assert any("startup" in p for p in feed.check_actor(company, method="upload",
+                                                         submitted_at=NOW))
+    estimated = {**startup, "light_pull_values": {"published_stage_or_trl": {"stage": "TRL 6"}}}
+    assert any("published evidence" in p for p in feed.check_actor(
+        estimated, method="upload", submitted_at=NOW))

@@ -288,8 +288,11 @@ def check_headers(parsed: ParsedFile, record_type: str) -> list[str]:
         if key in seen:
             problems.append(f"The column '{header}' appears twice.")
         seen[key] = header
+    # A column added since an older template (1 Dec 2026: People's Email) may be
+    # absent: that file simply has no value for it.
     missing = [f.template_header for f in contract.fields(record_type)
-               if contract.header_key(f.header) not in seen]
+               if contract.header_key(f.header) not in seen
+               and f.key not in contract.ADDED_COLUMNS.get(record_type, set())]
     if missing:
         problems.append("Missing columns: " + ", ".join(missing) + ".")
     return problems

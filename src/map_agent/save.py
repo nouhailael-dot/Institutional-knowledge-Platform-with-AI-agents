@@ -204,7 +204,6 @@ def _contract_record(kind: str, entity: dict, sector: str) -> dict:
         "bio_url": _clean(entity.get("profile_url")),
         "linkedin_url": _clean(entity.get("linkedin_url")),
         "expertise": _clean(entity.get("expertise")),
-        "sectors": sector,
         "source_url": _source(entity),
     }.items() if v}
 

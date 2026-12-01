@@ -1038,8 +1038,9 @@ def test_the_sheets_use_the_platforms_names_and_older_files_still_read():
                  "Current Activities", "International / Africa / Morocco Connection",
                  "Association: Member Types"):
         assert name in actor, name
-    assert [f.header for f in contract.fields("person")][:7] == [
-        "First Name", "Last Name", "Title", "Organization", "Public Profile", "LinkedIn", "Bio"]
+    assert [f.header for f in contract.fields("person")][:8] == [
+        "First Name", "Last Name", "Title", "Organization", "Public Profile", "LinkedIn", "Email",
+        "Bio"]
     event = [f.header for f in contract.fields("event")]
     assert {"Name", "Event Type", "Start Date", "Topic", "Website", "Scale"} <= set(event)
     assert not any("," in f.header for t in contract.RECORD_TYPES for f in contract.fields(t))
@@ -1064,3 +1065,68 @@ def test_an_old_template_with_retired_columns_is_accepted_with_a_note():
     assert any("ORCID" in n and "ignored" in n for n in parsed.notes)
     result = validate.RowChecker("person", VOCAB).check(2, parsed.rows[0]["values"])
     assert result["errors"] == [] and "orcid" not in result["payload"]
+
+
+# ------------------------- each template matches its table (1 Dec 2026)
+
+# The tables' own columns on Supabase after migration 860 (read on 1 Dec 2026).
+TABLE_COLUMNS = {
+    "actor": {"name", "alt_names", "website", "actor_category", "category_type", "category_note",
+              "description", "city", "state_code", "region_code", "country", "ghus_notes",
+              "primary_technical_focus", "technical_approach", "current_activities",
+              "funding_summary", "published_stage_or_trl"},
+    "person": {"full_name", "title", "email", "bio", "linkedin_url", "ghus_notes",
+               "research_area", "public_profile_url"},
+    "event": {"name", "event_type", "website", "recurring_pattern", "sponsoring_orgs",
+              "description", "thematic_focus", "expected_attendance", "access_type",
+              "start_date", "end_date", "ghus_notes", "venue", "city", "state_code", "country",
+              "event_format", "registration_url", "organizer"},
+}
+
+
+def test_every_column_a_template_names_is_a_column_of_its_table():
+    for record_type, table in (("actor", "actor"), ("person", "person"), ("event", "event")):
+        for field in contract.fields(record_type):
+            if field.target.startswith(table + "."):
+                column = field.target.split(".", 1)[1].split()[0].split(";")[0]
+                assert column in TABLE_COLUMNS[record_type], (record_type, field.header, column)
+    # Every person and event column a person can fill has its template column.
+    named = {r: {f.target.split(".", 1)[1].split()[0] for f in contract.fields(r)
+                 if f.target.startswith(r + ".")} for r in ("person", "event")}
+    assert TABLE_COLUMNS["event"] - named["event"] == set()
+    assert TABLE_COLUMNS["person"] - named["person"] == set()
+
+
+def test_a_startups_stage_or_trl_is_the_tables_column():
+    headers = [f.header for f in contract.fields("actor")]
+    assert "Startup: Stage or TRL" in headers and "Startup: Development Stage" not in headers
+    assert headers.index("Startup: Stage or TRL") == headers.index(
+        "Startup: Founding Year and Location") + 1
+    # A 29 Nov file's header still reads.
+    assert contract.header_key("Startup: Development Stage", "actor") == contract.header_key(
+        "Startup: Stage or TRL")
+    startup = {**ACTOR, "Organization Category": "Startup / Emerging Technology Company",
+               "Category Type": "University Spinout", "Startup: Stage or TRL": "TRL 6"}
+    result = check("actor", startup)
+    assert result["errors"] == []
+    assert result["payload"]["development_stage"] == "TRL 6"
+    assert result["payload"]["light_pull_values"]["published_stage_or_trl"] == {
+        "stage": "TRL 6", "evidence": "TRL 6"}
+    assert "published_stage_or_trl" not in (check("actor", ACTOR)["payload"].get(
+        "light_pull_values") or {})
+
+
+PERSON = {"First Name": "Ana", "Last Name": "Ruiz", "Organization": "University of Arizona",
+          "LinkedIn": "https://www.linkedin.com/in/ana-test"}
+
+
+def test_people_have_email_and_no_sector():
+    headers = [f.header for f in contract.fields("person")]
+    assert "Email" in headers and "Sector" not in headers
+    ok = check("person", {**PERSON, "Email": "a.ruiz@arizona.edu"})
+    assert ok["errors"] == [] and ok["payload"]["email"] == "a.ruiz@arizona.edu"
+    assert "sector_codes" not in ok["payload"]
+    assert any("not an email address" in e
+               for e in check("person", {**PERSON, "Email": "ana at arizona"})["errors"])
+    assert contract.is_retired("Sector", "person") and not contract.is_retired("Sector", "event")
+    assert "2026-11-29.1" in contract.ACCEPTED_TEMPLATE_VERSIONS

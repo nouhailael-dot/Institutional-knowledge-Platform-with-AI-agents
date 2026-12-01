@@ -2160,15 +2160,17 @@ def _insert_person_affiliation(
 
 
 def _record_person_profile(session, *, staged: StagedRecord, person_id: str) -> None:
-    """The research area and public profile page, as columns of the person (820).
+    """The research area, public profile page and professional email, as columns of
+    the person (820; email from the Data Feed's People template, 1 Dec 2026).
 
     Only an empty column is filled: a value a person entered or verified stays.
     Before 820 the columns do not exist yet and nothing is written.
     """
     columns = _table_columns(session, "person")
     payload = staged.normalized_payload
-    values = {key: str(payload.get(key) or "").strip()[:1000]
-              for key in ("research_area", "public_profile_url") if key in columns}
+    limits = {"research_area": 1000, "public_profile_url": 1000, "email": 255}
+    values = {key: str(payload.get(key) or "").strip()[:limit]
+              for key, limit in limits.items() if key in columns}
     values = {key: value for key, value in values.items() if value}
     if not values:
         return

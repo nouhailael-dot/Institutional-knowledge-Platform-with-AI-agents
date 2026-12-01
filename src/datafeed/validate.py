@@ -20,6 +20,7 @@ from src.datafeed.reference import US, lookup, region_for
 from src.review import taxonomy
 
 _URL_SPACE = re.compile(r"\s")
+EMAIL = re.compile(r"[^@\s;,]+@[^@\s;,]+\.[a-z]{2,}", re.IGNORECASE)
 # The backend Light Pull rule (agents/collection/light_pull.py _sentence_count).
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 NOT_APPLICABLE = taxonomy.NOT_APPLICABLE
@@ -273,9 +274,9 @@ class RowChecker:
         if category and category["code"] == "startup":
             if not stage:
                 warnings.append("No published development stage found: saved as Not Found "
-                                "(Startup: Development Stage).")
+                                "(Startup: Stage or TRL).")
         elif stage:
-            errors.append("'Startup: Development Stage' is only for Startup / Emerging "
+            errors.append("'Startup: Stage or TRL' is only for Startup / Emerging "
                           "Technology Company.")
         if stage:
             payload["development_stage"] = stage
@@ -353,6 +354,10 @@ class RowChecker:
                                   f" not {category['label']}.")
                     continue
                 boxes[field.key] = cells[field.key]
+        if stage and category and category["code"] == "startup":
+            # The actor table's Stage or TRL (migration 860): the startup's own published
+            # words are both the stage and its evidence; never estimated (1 Dec 2026).
+            boxes["published_stage_or_trl"] = {"stage": stage, "evidence": stage}
         if boxes:
             payload["light_pull_values"] = boxes
 
@@ -371,6 +376,10 @@ class RowChecker:
         linkedin = payload.get("linkedin_url") or ""
         if linkedin and "linkedin.com/" not in linkedin.casefold():
             errors.append("LinkedIn is not a linkedin.com address.")
+        email = cells.get("email", "")
+        if email and not EMAIL.fullmatch(email):
+            errors.append(f"Email '{email}' is not an email address.")
+        payload["email"] = email or None
         if not (payload.get("source_url") or payload.get("bio_url") or linkedin):
             errors.append("Give a Source URL, a Public Profile or a LinkedIn address, "
                           "so the record can be checked.")
@@ -381,10 +390,8 @@ class RowChecker:
         place = ", ".join(p for p in (cells.get("city"), state or None,
                                       country if country and country != US else None) if p)
         payload["work_location"] = place or None
-        payload["sector_codes"] = self._sectors("sectors", cells, errors)
-        topic = self._topic(cells, errors, (payload["sector_codes"] or [None])[0])
-        if topic:
-            payload["topic_id"], payload["topic_code"] = topic["topic_id"], topic["code"]
+        # No Sector for people (1 Dec 2026): no person table keeps one, so the column
+        # is gone and an older file's Sector is ignored.
 
     # ---------------------------------------------------------------- events
     def _event(self, cells, payload, errors, warnings):
