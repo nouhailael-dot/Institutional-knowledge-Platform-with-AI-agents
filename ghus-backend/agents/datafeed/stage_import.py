@@ -958,12 +958,17 @@ def staged_run(session, run_id: str) -> tuple[dict, dict]:
 # What an import's Complete and Update may spend, per record (GHUS, 2 Dec 2026: "very
 # good and reliable data"; an organization is read like an update - own site,
 # registers, searches - so it costs more than an event or a person).
-COMPLETION_USD = {"actor": 0.60, "event": 0.15, "person": 0.15}
+# Raised the same day (GHUS: "upgrade the cost ceiling"): an organization gets the
+# update agent's whole per-organization budget (max_usd_per_actor), so its read is
+# never cut short; an event or a person, eight pages and two searches.
+COMPLETION_USD = {"actor": 1.50, "event": 0.40, "person": 0.40}
+COMPLETION_MAX_USD = 60.0
 
 
 def completion_cap(record_type: str, count: int) -> float:
-    """The ceiling for one import's Complete and Update: at least $0.50, at most $30."""
-    return round(min(30.0, max(0.5, count * COMPLETION_USD.get(record_type, 0.15))), 2)
+    """The ceiling for one import's Complete and Update: at least $0.50, at most $60."""
+    return round(min(COMPLETION_MAX_USD,
+                     max(0.5, count * COMPLETION_USD.get(record_type, 0.40))), 2)
 
 
 def _record_reader(config: dict, max_usd: float):

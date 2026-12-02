@@ -50,12 +50,16 @@ ATTESTATIONS = {
 # Complete and Update's ceiling per record (GHUS, 2 Dec 2026): an organization is read
 # like an update (own site, public registers, searches); an event or a person reads
 # its own pages and, when they are silent, one search.
-COMPLETION_USD = {"actor": 0.60, "event": 0.15, "person": 0.15}
+# Raised the same day (GHUS: "upgrade the cost ceiling"); the same figures as the
+# backend's stage_import.COMPLETION_USD (tests/test_datafeed.py checks they agree).
+COMPLETION_USD = {"actor": 1.50, "event": 0.40, "person": 0.40}
+COMPLETION_MAX_USD = 60.0
 
 
 def enrichment_cap(count: int, record_type: str = "actor") -> float:
-    """Complete and Update's ceiling for an import: at least $0.50, at most $30."""
-    return round(min(30.0, max(0.5, count * COMPLETION_USD.get(record_type, 0.15))), 2)
+    """Complete and Update's ceiling for an import: at least $0.50, at most $60."""
+    return round(min(COMPLETION_MAX_USD,
+                     max(0.5, count * COMPLETION_USD.get(record_type, 0.40))), 2)
 # The Excel file behind Import history's example card (page: EXAMPLE_IMPORT).
 # Every name starts with "Example", so the file is refused if it is uploaded.
 EXAMPLE_IMPORT_NAME = "Kansas water organizations"

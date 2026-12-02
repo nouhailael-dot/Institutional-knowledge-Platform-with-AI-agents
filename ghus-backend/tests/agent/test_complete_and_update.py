@@ -125,10 +125,13 @@ def test_linkedin_is_never_fetched_and_a_search_finds_official_pages():
     hits = [SimpleNamespace(url="https://uni.edu/people/ana", title="Ana Ruiz | University",
                             snippet="Ana Ruiz, professor"),
             SimpleNamespace(url="https://other.org/x", title="Someone else", snippet="")]
-    reader = cu.RecordReader(Client({}), fetch, search=lambda q: hits)
+    queries = []
+    reader = cu.RecordReader(Client({}), fetch, search=lambda q: queries.append(q) or hits)
     reader.read("person", {"first_name": "Ana", "last_name": "Ruiz",
                            "linkedin_url": "https://www.linkedin.com/in/ana"}, fd.criteria("person"))
     assert fetch.asked == ["https://uni.edu/people/ana"]
+    # Two searches, after the own pages: the record, then the details pages leave out.
+    assert len(queries) == 2 and all('"Ana Ruiz"' in q for q in queries)
 
 
 def test_a_record_is_completed_and_updated_with_a_report():
@@ -215,9 +218,10 @@ def test_the_organization_reader_reads_the_document_wording():
 def test_every_record_type_waits_for_complete_and_update_and_the_cap_grows():
     from agents.datafeed import stage_import
 
-    assert stage_import.completion_cap("actor", 10) == 6.0
-    assert stage_import.completion_cap("event", 2) == 0.5
-    assert stage_import.completion_cap("actor", 1000) == 30.0
+    assert stage_import.completion_cap("actor", 10) == 15.0
+    assert stage_import.completion_cap("event", 2) == 0.8
+    assert stage_import.completion_cap("person", 1) == 0.5
+    assert stage_import.completion_cap("actor", 1000) == 60.0
     source = (stage_import.__file__ and open(stage_import.__file__, encoding="utf-8").read())
     assert 'if batch.get("ai_enrichment", True):' in source
     assert '"--complete-and-update", "--enrich-then-admit"' in source

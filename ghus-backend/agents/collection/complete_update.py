@@ -46,9 +46,17 @@ WRITES = frozenset({FILLED, APPENDED, REPLACED})
 # Where a current value came from.
 FROM_FILE, FROM_RECORD, FROM_GHUS = "file", "record", "ghus"
 
-MAX_PAGES = 4
-PAGE_CHARS = 12000
-MAX_TOKENS = 4000
+# Read wide (GHUS, 2 Dec 2026: a higher ceiling for more and better data): up to
+# eight pages - the record's own, then what two searches find naming it in full.
+MAX_PAGES = 8
+PAGE_CHARS = 16000
+MAX_TOKENS = 6000
+# The searches, after the record's own pages: one for the record, one for the
+# details its own pages often leave out.
+SEARCHES = {
+    "event": ('"{title}" {context}', '"{title}" speakers agenda registration sponsors'),
+    "person": ('"{title}" {context}', '"{title}" profile biography research'),
+}
 
 
 # ------------------------------------------------------------------ the rule
@@ -214,20 +222,23 @@ class RecordReader:
         urls = [str(payload.get(k) or "").strip() for k in PAGE_FIELDS[record_type]]
         urls = [u for u in dict.fromkeys(urls) if u.startswith("http")]
         title = _title(record_type, payload)
-        if self.search is not None and len(urls) < 2 and title:
-            try:
-                hits = self.search(f'"{title}" {_context(record_type, payload)}'.strip()) or []
-            except Exception:  # noqa: BLE001 - a failed search leaves the own pages
-                hits = []
-            for hit in hits:
-                url = str(getattr(hit, "url", None) or (hit.get("url") if isinstance(hit, dict) else "") or "")
-                text = " ".join(str(getattr(hit, k, "") or "") for k in ("title", "snippet"))
-                if url.startswith("http") and title.casefold() in text.casefold():
-                    urls.append(url)
+        if self.search is not None and title:
+            for query in SEARCHES[record_type]:
+                try:
+                    hits = self.search(query.format(
+                        title=title, context=_context(record_type, payload)).strip()) or []
+                except Exception:  # noqa: BLE001 - a failed search leaves the own pages
+                    hits = []
+                for hit in hits:
+                    url = str(getattr(hit, "url", None)
+                              or (hit.get("url") if isinstance(hit, dict) else "") or "")
+                    text = " ".join(str(getattr(hit, k, "") or "") for k in ("title", "snippet"))
+                    if url.startswith("http") and title.casefold() in text.casefold():
+                        urls.append(url)
+        # LinkedIn is not readable without signing in: never fetched, never counted.
+        urls = [u for u in dict.fromkeys(urls) if "linkedin.com" not in u]
         pages = []
-        for url in list(dict.fromkeys(urls))[: self.max_pages]:
-            if "linkedin.com" in url:          # not readable without signing in
-                continue
+        for url in urls[: self.max_pages]:
             try:
                 doc = self.fetch(url)
             except Exception:  # noqa: BLE001 - one page must not stop the others

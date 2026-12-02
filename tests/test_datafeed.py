@@ -690,9 +690,26 @@ def test_a_directory_import_is_stored_and_organizations_are_completed_first(serv
     assert batch["admission"] == "directory" and batch["attestation"]["authorized"] is True
     assert "stored in the Ecosystem Directory" in batch["attestation"]["text"]
     # Complete and Update (2 Dec 2026): stored, then each organization is read like an
-    # update, within a capped spend ($0.60 per organization).
-    assert done["enriching"] == {"started": True, "max_usd": 0.6}
-    assert service.bridge.enriched == ("00000000-0000-0000-0000-00000000abcd", 0.6)
+    # update, within a capped spend ($1.50 per organization).
+    assert done["enriching"] == {"started": True, "max_usd": 1.5}
+    assert service.bridge.enriched == ("00000000-0000-0000-0000-00000000abcd", 1.5)
+
+
+def test_the_completion_ceiling_is_the_same_in_the_platform_and_the_backend():
+    import ast
+    from pathlib import Path
+
+    from src.datafeed import service as module
+
+    backend = (Path(__file__).resolve().parents[1] / "ghus-backend" / "agents" / "datafeed"
+               / "stage_import.py").read_text(encoding="utf-8")
+    values = {node.targets[0].id: ast.literal_eval(node.value)
+              for node in ast.parse(backend).body
+              if isinstance(node, ast.Assign) and len(node.targets) == 1
+              and getattr(node.targets[0], "id", "") in ("COMPLETION_USD", "COMPLETION_MAX_USD")}
+    assert values == {"COMPLETION_USD": module.COMPLETION_USD,
+                      "COMPLETION_MAX_USD": module.COMPLETION_MAX_USD}
+    assert module.enrichment_cap(10, "actor") == 15.0 and module.enrichment_cap(1000, "event") == 60.0
     people = service.validate_manual("person", [{"first_name": "Ana", "last_name": "Ruiz",
                                                  "affiliation": "University of Arizona",
                                                  "linkedin_url": "https://www.linkedin.com/in/ana-t"}])
