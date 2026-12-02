@@ -716,8 +716,11 @@ def _what_changed(outcome: str, before, after) -> str:
     }.get(outcome, "")
 
 
+REPLACE_POLICIES = ("ask", "overwrite")
+
+
 def classify(field: str, before: dict | None, evidence: dict | None, rejected: str | None,
-             *, read_at: datetime, topic_name: str) -> dict:
+             *, read_at: datetime, topic_name: str, replace_policy: str = "ask") -> dict:
     """One box: what is recorded, what the pages say, and what the writer will do.
 
     Mirrors ``decisions.append_actor_fact`` so the preview is the outcome:
@@ -725,6 +728,7 @@ def classify(field: str, before: dict | None, evidence: dict | None, rejected: s
     protected; at least as confident and newer -> changed; else conflict.
     """
     from agents.common.fact_parts import ENTRY_BOXES, compare_values, parts_line
+    from agents.enrichment.decisions import _confidence_rank
 
     had = bool(before) and before.get("collection_state") == "found"
     found = bool(evidence) and evidence.get("collection_state") == "found"
@@ -741,6 +745,24 @@ def classify(field: str, before: dict | None, evidence: dict | None, rejected: s
         outcome = "corroborated"
     elif before.get("creator_class") == "ghus_human":
         outcome = "protected"
+    elif replace_policy == "overwrite":
+        # Complete and Update (GHUS, 2 Dec 2026): old or outside data is replaced by a
+        # newer, at least as confident value read from a page, and new entries are
+        # added - the writer's own rule (decisions.append_actor_fact without asking).
+        previous_read = before.get("retrieved_at")
+        if isinstance(previous_read, str):
+            previous_read = datetime.fromisoformat(previous_read)
+        if previous_read is not None and previous_read.tzinfo is None:
+            previous_read = previous_read.replace(tzinfo=UTC)
+        stronger = (_confidence_rank(evidence.get("confidence") or "medium")
+                    >= _confidence_rank(before.get("confidence") or "low"))
+        newer = previous_read is None or read_at > previous_read
+        if field in ENTRY_BOXES or comparison["outcome"] == "additional":
+            outcome = "additional"
+        elif stronger and newer:
+            outcome = "changed"
+        else:
+            outcome = "conflict"
     else:
         # 29 Nov 2026 (GHUS): an update fills an empty box directly, and never changes
         # a value already recorded without asking - a different value, or more
@@ -876,7 +898,8 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
                  scope: str = "general", depth: str = "light", fields=(), categories=(),
                  focus: str = "", max_usd: float | None = None, config: dict | None = None,
                  reader_factory=None, runs_dir: Path = RUNS_DIR,
-                 today: datetime | None = None, improve_description: bool = True) -> dict:
+                 today: datetime | None = None, improve_description: bool = True,
+                 replace_policy: str = "ask") -> dict:
     """Read the actor's pages once and compare every box. Writes no database row.
 
     ``improve_description`` (on for every update since 27 Nov 2026): when the
@@ -884,6 +907,8 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
     (``description_upgrade``); the apply step raises it in Review, never over the
     record. A description that is not weak is never sent to the model.
     """
+    if replace_policy not in REPLACE_POLICIES:
+        raise ActorUpdateError(f"Unknown replace policy {replace_policy!r}.")
     if config is None:
         from agents.discovery.search.run import load_open_web_config
 
@@ -954,7 +979,8 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
                 "error": f"Nothing could be read about {actor['name']}. "
                          f"{read.error or ''} Nothing was compared or written.".replace("  ", " ")}
     findings = [classify(f, before.get(f), read.evidence.get(f), read.rejected.get(f),
-                         read_at=read_at, topic_name=topic["name"]) for f in plan["fields"]]
+                         read_at=read_at, topic_name=topic["name"],
+                         replace_policy=replace_policy) for f in plan["fields"]]
     from agents.collection import related_actors
 
     related, related_error = [], None
@@ -993,6 +1019,7 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
         "actor_id": actor["actor_id"], "actor_name": actor["name"],
         "actor_category": actor["actor_category"], "topic_id": topic["topic_id"], "topic_code": topic["code"], "topic_name": topic["name"],
         "scope": scope, "depth": depth, "categories": plan["categories"], "focus": plan["focus"],
+        "replace_policy": replace_policy,
         "fields": plan["fields"], "pages_read": read.pages, "cost_usd": spent, "cap_usd": cap,
         "sources": dict(getattr(read, "sources", {}) or {}), "attempts": attempts,
         "model": model, "summary": plan["summary"], "findings": findings,
@@ -1286,7 +1313,7 @@ def apply_check(session, check_id: str, *, runs_dir: Path = RUNS_DIR, config: di
                     source_url=evidence.get("source_url") or record["pages_read"][0],
                     date_read=read_at, source_origin="newly_found", created_by=CREATED_BY,
                     request_id=request_id,
-                ), live=True, ask_before_replacing=True)
+                ), live=True, ask_before_replacing=record.get("replace_policy") != "overwrite")
             savepoint.commit()
         except Exception as exc:  # noqa: BLE001 - one box must not stop the others
             savepoint.rollback()
@@ -1295,7 +1322,8 @@ def apply_check(session, check_id: str, *, runs_dir: Path = RUNS_DIR, config: di
             continue
         actual = _actual(session, fact_id,
                          now_current.get("actor_fact_id") if now_current else None)
-        if actual == "protected" and finding["outcome"] != "protected":
+        if (actual == "protected" and finding["outcome"] != "protected"
+                and record.get("replace_policy") != "overwrite"):
             actual = "proposed"                     # the agent's own value: asked, not kept
         if finding["outcome"] == "not_found":
             actual = "not_found"

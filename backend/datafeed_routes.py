@@ -52,7 +52,7 @@ class Confirmation(BaseModel):
     attest_source: bool = False
     admission: str = "directory"
     attest_authorized: bool = False
-    # "Complete information with AI enrichment" (5 Nov 2026): the uploader's choice.
+    # "Complete and Update" (2 Dec 2026; "AI enrichment" since 5 Nov): the uploader's choice.
     ai_enrichment: bool = False
 
 

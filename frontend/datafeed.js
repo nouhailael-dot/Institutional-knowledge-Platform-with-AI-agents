@@ -795,20 +795,14 @@ export function createDataFeedPage({html, useState, useEffect, Fragment = global
     </div>`;
   }
 
-  /** "Complete information with AI enrichment" (GHUS, 5 Nov 2026): the uploader's
-   *  choice, off until ticked; the Light Pull exists for organizations only. */
-  // Shown for every record type (GHUS, 5 Nov 2026); for people and events the
-  // choice is recorded with the import and the completion itself comes later.
-  function AiEnrichmentCheck({recordType, checked, onChange, cap = null}) {
-    const organizations = recordType === "actor";
+  /** "Complete and Update" (GHUS, 2 Dec 2026; "Complete information with AI
+   *  enrichment" since 5 Nov): the uploader's choice, off until ticked, for every
+   *  record type. COMPASS reads each record against the approved field definitions,
+   *  fills what is empty and updates what is old (agents.collection.complete_update). */
+  function AiEnrichmentCheck({checked, onChange}) {
     return html`<label class="df-check df-ai">
       <input type="checkbox" checked=${checked} onChange=${e => onChange(e.target.checked)}/>
-      <span><strong>Complete information with AI enrichment</strong>
-        <small class="df-muted">COMPASS reads each record's own pages and fills only the empty fields
-          before storing; your values are never replaced${organizations
-            ? html` (about $0.05 per organization${cap === null ? ""
-              : html`, at most $${cap.toFixed(2)} for this import`})` : ""}. Unticked, the records are
-          stored as given.</small></span>
+      <span><strong>Complete and Update</strong></span>
     </label>`;
   }
 

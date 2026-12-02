@@ -689,9 +689,10 @@ def test_a_directory_import_is_stored_and_organizations_are_completed_first(serv
     batch = service.bridge.staged[-1]
     assert batch["admission"] == "directory" and batch["attestation"]["authorized"] is True
     assert "stored in the Ecosystem Directory" in batch["attestation"]["text"]
-    # Organizations: completed from their pages first, then stored, within a capped spend.
-    assert done["enriching"] == {"started": True, "max_usd": 0.5}
-    assert service.bridge.enriched == ("00000000-0000-0000-0000-00000000abcd", 0.5)
+    # Complete and Update (2 Dec 2026): stored, then each organization is read like an
+    # update, within a capped spend ($0.60 per organization).
+    assert done["enriching"] == {"started": True, "max_usd": 0.6}
+    assert service.bridge.enriched == ("00000000-0000-0000-0000-00000000abcd", 0.6)
     people = service.validate_manual("person", [{"first_name": "Ana", "last_name": "Ruiz",
                                                  "affiliation": "University of Arizona",
                                                  "linkedin_url": "https://www.linkedin.com/in/ana-t"}])

@@ -907,65 +907,233 @@ def admit_directory(session, batch: Mapping[str, Any], result: Mapping[str, Any]
     return outcomes
 
 
+QUEUES = {"event": ("event_review_queue", "event_review_id"),
+          "person": ("person_review_queue", "person_review_id")}
+
+
 def staged_run(session, run_id: str) -> tuple[dict, dict]:
-    """A staged organization import, read back as (batch, result) to admit it later."""
+    """A staged import, read back as (batch, result) to complete and store it later.
+
+    Organizations wait as search candidates; events and people as staged records
+    behind their review queue. Each batch row carries its working payload.
+    """
     meta = session.execute(text(
         "SELECT config->'datafeed' FROM scrape_run WHERE run_id = CAST(:id AS uuid) "
         "AND source_name = :source"), {"id": run_id, "source": SOURCE_NAME}).scalar_one_or_none()
     if not meta:
         raise DataFeedRefused("unknown Data Feed import")
     meta = json.loads(meta) if isinstance(meta, str) else dict(meta)
-    rows = session.execute(text(
-        "SELECT candidate_id::text, record_preview->'data_feed' FROM search_candidate "
-        "WHERE run_id = CAST(:id AS uuid) AND entity_type = 'actor' "
-        "AND COALESCE(review_status, 'pending') = 'pending' ORDER BY candidate_id"),
-        {"id": run_id}).all()
+    record_type = meta.get("record_type") or "actor"
+    if record_type == "actor":
+        rows = session.execute(text(
+            "SELECT candidate_id::text, record_preview->'data_feed', NULL::text, NULL::jsonb "
+            "FROM search_candidate WHERE run_id = CAST(:id AS uuid) AND entity_type = 'actor' "
+            "AND COALESCE(review_status, 'pending') = 'pending' ORDER BY candidate_id"),
+            {"id": run_id}).all()
+        table = "search_candidate"
+    else:
+        table, key = QUEUES[record_type]
+        rows = session.execute(text(
+            f"SELECT q.{key}::text, s.normalized_payload->'data_feed', s.staged_record_id::text, "
+            f"s.normalized_payload FROM staged_record s JOIN {table} q "
+            "ON q.staged_record_id = s.staged_record_id WHERE s.run_id = CAST(:id AS uuid) "
+            "AND q.status = 'pending' ORDER BY s.created_at, q." + key),
+            {"id": run_id}).all()
     sent, staged = [], []
-    for candidate_id, block in rows:
+    for source_id, block, staged_record_id, payload in rows:
         block = json.loads(block) if isinstance(block, str) else dict(block or {})
-        sent.append({"row_number": block.get("row_number"), "match": block.get("match") or {}})
+        payload = json.loads(payload) if isinstance(payload, str) else dict(payload or {})
+        sent.append({"row_number": block.get("row_number"), "match": block.get("match") or {},
+                     "payload": payload})
         staged.append({"row_number": block.get("row_number"), "outcome": "staged",
-                       "source_table": "search_candidate", "source_id": candidate_id})
-    batch = {"record_type": meta.get("record_type") or "actor", "method": meta.get("method"),
+                       "source_table": table, "source_id": source_id,
+                       "staged_record_id": staged_record_id})
+    batch = {"record_type": record_type, "method": meta.get("method"),
              "import_name": meta.get("import_name"), "file_name": meta.get("file_name"),
              "file_sha256": meta.get("file_sha256"), "uploaded_by": meta.get("uploaded_by"),
              "rows": sent}
     return batch, {"batch_key": meta.get("batch_key") or run_id, "rows": staged}
 
 
-def enrich_then_admit(run_id: str, *, max_usd: float, allow_shared: bool) -> dict[str, Any]:
-    """Complete an organization import's empty boxes from its pages, then store it.
+# What an import's Complete and Update may spend, per record (GHUS, 2 Dec 2026: "very
+# good and reliable data"; an organization is read like an update - own site,
+# registers, searches - so it costs more than an event or a person).
+COMPLETION_USD = {"actor": 0.60, "event": 0.15, "person": 0.15}
 
-    The Light Pull reads only the boxes a record has no value for and never replaces
-    what GHUS supplied; a read that fails or runs out of budget still stores the
-    records with what they have.
+
+def completion_cap(record_type: str, count: int) -> float:
+    """The ceiling for one import's Complete and Update: at least $0.50, at most $30."""
+    return round(min(30.0, max(0.5, count * COMPLETION_USD.get(record_type, 0.15))), 2)
+
+
+def _record_reader(config: dict, max_usd: float):
+    """The event / person reader with its client, pages and search, capped."""
+    from agents.collection.complete_update import RecordReader
+    from agents.collection.light_pull_candidates import _fallback, _reader
+
+    pages_reader, meter, _model = _reader(config, max_usd)
+    fallback = _fallback(config, meter)
+    return RecordReader(pages_reader.client, pages_reader.fetch, search=fallback.search), meter
+
+
+def _existing_values(session, record_type: str, entity_id: str | None) -> dict:
+    """The matched directory record's current values, under the Data Feed's names."""
+    if not entity_id:
+        return {}
+    table, key = ("event", "event_id") if record_type == "event" else ("person", "person_id")
+    row = session.execute(text(f"SELECT to_jsonb(t) FROM {table} t WHERE t.{key} = CAST(:id AS uuid)"),
+                          {"id": entity_id}).scalar_one_or_none()
+    row = json.loads(row) if isinstance(row, str) else dict(row or {})
+    aliases = {"event": {"title": "name", "next_date": "start_date", "format": "event_format",
+                         "organizer_name": "organizer", "url": "website"},
+               "person": {"title": "role", "current_title": "role", "organization": "affiliation",
+                          "public_profile_url": "bio_url", "biography": "bio"}}[record_type]
+    out = dict(row)
+    for old, new in aliases.items():
+        if old in row and new not in out:
+            out[new] = row[old]
+    return out
+
+
+def _complete_staged(session, batch: dict, result: dict, *, max_usd: float, config: dict) -> list[dict]:
+    """Complete and Update each staged event or person before it is stored."""
+    from agents.collection.complete_update import complete_record
+
+    reader, meter = _record_reader(config, max_usd)
+    reports = []
+    for sent, row in zip(batch["rows"], result["rows"]):
+        payload = dict(sent.get("payload") or {})
+        match = sent.get("match") or {}
+        entity_id = match.get("entity_id") if match.get("kind") == "existing" else None
+        if float(getattr(meter, "spent_usd", 0.0) or 0.0) >= max_usd - 0.01:
+            reports.append({"row_number": row["row_number"], "status": "not_reached",
+                            "reason": f"The ${max_usd:.2f} ceiling was reached."})
+            continue
+        try:
+            completed, done = complete_record(
+                batch["record_type"], payload, reader,
+                existing=_existing_values(session, batch["record_type"], entity_id),
+                typed_by_ghus=batch.get("method") == "manual")
+        except Exception as exc:  # noqa: BLE001 - one record must not stop the others
+            session.rollback()
+            reports.append({"row_number": row["row_number"], "status": "failed",
+                            "reason": f"{type(exc).__name__}: {exc}"[:300]})
+            continue
+        completed.setdefault("data_feed", payload.get("data_feed") or {})
+        completed["data_feed"] = {**completed["data_feed"], "completion": done}
+        with session.begin_nested():
+            session.execute(text(
+                "UPDATE staged_record SET normalized_payload = CAST(:payload AS jsonb) "
+                "WHERE staged_record_id = CAST(:id AS uuid)"),
+                {"payload": json.dumps(completed, sort_keys=True, default=str),
+                 "id": row["staged_record_id"]})
+        session.commit()
+        sent["payload"] = completed
+        reports.append({"row_number": row["row_number"], "status": "completed",
+                        "counts": done["counts"], "cost_usd": done["cost_usd"]})
+    return reports
+
+
+def _update_organizations(session, admissions: list[dict], *, max_usd: float,
+                          config: dict) -> list[dict]:
+    """Complete and Update each stored organization: every box read with the approved
+    definitions; old or outside values replaced, new entries added, GHUS's own values
+    proposed (``actor_updates`` with replace_policy="overwrite")."""
+    from agents.collection import actor_updates
+    from agents.collection.light_pull_candidates import _reader
+    from agents.collection.update_reader import DefinitionsUpdateReader
+
+    limits = actor_updates.settings(config)
+    spent, reports = 0.0, []
+    for item in admissions:
+        actor_id = item.get("entity_id")
+        if item.get("outcome") not in ("stored", "matched_existing") or not actor_id:
+            continue
+        left = round(max_usd - spent, 4)
+        if left < 0.01:
+            reports.append({"row_number": item.get("row_number"), "status": "not_reached",
+                            "reason": f"The ${max_usd:.2f} ceiling was reached."})
+            continue
+        cap = min(float(limits["max_usd_per_actor"]), left)
+        try:
+            check = actor_updates.check_update(
+                session, actor_id=actor_id, scope="general", max_usd=cap, config=config,
+                reader_factory=lambda c: _reader(config, c, reader_class=DefinitionsUpdateReader),
+                replace_policy="overwrite", improve_description=True)
+        except Exception as exc:  # noqa: BLE001 - one organization must not stop the others
+            session.rollback()
+            check = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
+        spent += float(check.get("cost_usd") or 0)
+        if not check.get("ok") or not check.get("check_id"):
+            reports.append({"row_number": item.get("row_number"), "actor_id": actor_id,
+                            "status": "not_updated",
+                            "reason": check.get("error") or check.get("note")})
+            continue
+        try:
+            applied = actor_updates.apply_check(session, check["check_id"], config=config)
+            session.commit()
+        except Exception as exc:  # noqa: BLE001
+            session.rollback()
+            applied = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
+        reports.append({"row_number": item.get("row_number"), "actor_id": actor_id,
+                        "status": "updated" if applied.get("ok") else "not_updated",
+                        "counts": applied.get("counts") or {}, "reason": applied.get("error"),
+                        "cost_usd": round(float(check.get("cost_usd") or 0), 4)})
+    return reports
+
+
+def _keep_completion(session, run_id: str, summary: dict) -> None:
+    """The import keeps what Complete and Update did (Import History reads it)."""
+    session.execute(text(
+        "UPDATE scrape_run SET stats = jsonb_set(COALESCE(stats, '{}'::jsonb), '{completion}', "
+        "CAST(:summary AS jsonb), true), cost_usd = COALESCE(cost_usd, 0) + :cost "
+        "WHERE run_id = CAST(:id AS uuid)"),
+        {"summary": json.dumps(summary, default=str), "cost": float(summary.get("cost_usd") or 0),
+         "id": run_id})
+    session.commit()
+
+
+def complete_and_update(run_id: str, *, max_usd: float, allow_shared: bool) -> dict[str, Any]:
+    """Complete and Update an import, then store it (GHUS, 2 Dec 2026).
+
+    Events and people are completed from their pages before they are stored.
+    Organizations are stored first, then each is read like an update - every box,
+    with the approved field definitions - and old or outside values are replaced,
+    new entries added, GHUS's own values proposed. A read that fails or runs out of
+    budget never stops the import: the records are stored with what they have.
     """
-    from agents.collection import light_pull_candidates
     from agents.collection.discovery_requests import open_session
+    from agents.discovery.search.run import load_open_web_config
 
-    read = {"status": "done"}
-    try:
-        light_pull_candidates.main(["--search-run", run_id, "--missing-only", "--live",
-                                    "--max-usd", f"{max_usd:.2f}",
-                                    *(["--allow-shared-database"] if allow_shared else [])])
-    except SystemExit as exc:  # the guard, or a stop: the records are stored all the same
-        read = {"status": "not_completed", "reason": str(exc)[:300]}
-    except Exception as exc:  # noqa: BLE001
-        read = {"status": "not_completed", "reason": f"{type(exc).__name__}: {exc}"[:300]}
+    config = load_open_web_config(ROOT)
     with open_session() as session:
         batch, result = staged_run(session, run_id)
-        # Reading opened a transaction; each admission runs its own.
         session.rollback()
+        record_type = batch["record_type"]
+        completion: list[dict] = []
+        if record_type in QUEUES:
+            completion = _complete_staged(session, batch, result, max_usd=max_usd, config=config)
         outcomes = admit_directory(session, batch, result)
-    return {"run_id": run_id, "light_pull": read, "admissions": outcomes}
+        if record_type == "actor":
+            completion = _update_organizations(session, outcomes, max_usd=max_usd, config=config)
+        summary = {"record_type": record_type, "max_usd": max_usd, "rows": completion,
+                   "cost_usd": round(sum(float(r.get("cost_usd") or 0) for r in completion), 4)}
+        _keep_completion(session, run_id, summary)
+    return {"run_id": run_id, "completion": summary, "admissions": outcomes}
+
+
+def enrich_then_admit(run_id: str, *, max_usd: float, allow_shared: bool) -> dict[str, Any]:
+    """The 5 Nov name of ``complete_and_update`` (kept for imports started before)."""
+    return complete_and_update(run_id, max_usd=max_usd, allow_shared=allow_shared)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--batch", help="the batch JSON file")
     parser.add_argument("--live", action="store_true", help="stage; absent means check only")
-    parser.add_argument("--enrich-then-admit", metavar="RUN_ID",
-                        help="complete a staged organization import's empty boxes, then store it")
+    parser.add_argument("--complete-and-update", "--enrich-then-admit", dest="enrich_then_admit",
+                        metavar="RUN_ID",
+                        help="Complete and Update a staged import (any record type), then store it")
     parser.add_argument("--withdraw", metavar="RUN_ID",
                         help="take back an import so the same file can be sent again "
                              "(with --by; a check unless --live)")
@@ -1010,9 +1178,9 @@ def main(argv: list[str] | None = None) -> int:
                 if result.get("status") == "staged" and batch.get("admission") == "verified":
                     result["admissions"] = admit_verified(session, batch, result)
                 elif result.get("status") == "staged" and batch.get("admission") == "directory":
-                    if batch.get("record_type") == "actor" and batch.get("ai_enrichment", True):
-                        # Stored after the Light Pull completes them (--enrich-then-admit),
-                        # when the uploader asked for AI enrichment (5 Nov 2026).
+                    if batch.get("ai_enrichment", True):
+                        # Complete and Update (2 Dec 2026), for every record type: stored
+                        # by --complete-and-update, which completes and updates them.
                         result["admissions_pending"] = True
                     else:
                         result["admissions"] = admit_directory(session, batch, result)
