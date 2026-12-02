@@ -1,5 +1,5 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
-<title>GHUS Database Map: suggested design</title>
+<title>GHUS Database: recommended architecture</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap">
@@ -100,8 +100,8 @@ aside p { margin: 6px 0; line-height: 1.5; }
 <div class="wrap">
   <header>
     <div>
-      <h1>GHUS Database Map: suggested design</h1>
-      <p class="sub" id="sub">Suggested design, 2 Dec 2026. Each table shows its keys and main columns; click one for all its columns.</p>
+      <h1>GHUS Database: recommended architecture</h1>
+      <p class="sub" id="sub">Recommended design, 2 Dec 2026. Each table shows its keys and main columns; click one for all its columns.</p>
     </div>
     <div class="controls">
       <input type="search" id="find" list="tablelist" placeholder="Find a table" aria-label="Find a table">
@@ -130,6 +130,191 @@ aside p { margin: 6px 0; line-height: 1.5; }
     </div>
     <aside id="panel" aria-live="polite"></aside>
   </div>
+  <style>
+  .report { background: var(--panel); border: 1px solid var(--card-edge); border-radius: 8px; padding: clamp(18px, 3vw, 36px); margin-top: 6px; }
+  .report h2 { font-family: var(--font-display); font-size: 1.4rem; margin: 34px 0 8px; letter-spacing: -0.01em; text-wrap: balance; }
+  .report h2:first-child { margin-top: 0; }
+  .report h3 { font-family: var(--font-display); font-size: 1.02rem; margin: 18px 0 4px; }
+  .report p, .report li { line-height: 1.6; max-width: 920px; }
+  .report p { margin: 6px 0; }
+  .report ul, .report ol { padding-left: 22px; margin: 4px 0 8px; }
+  .report li { margin: 3px 0; }
+  .report li::marker { color: var(--muted); }
+  .report code { font-family: var(--font-mono); font-size: 0.86em; overflow-wrap: anywhere; }
+  .report .lead { color: var(--muted); font-size: 0.95rem; }
+  .report .cols2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 0 40px; }
+  .report .note { color: var(--muted); font-size: 0.84rem; margin-top: 26px; border-top: 1px solid var(--grid); padding-top: 12px; }
+  .report hr { border: 0; border-top: 1px solid var(--grid); margin: 28px 0 0; }
+  </style>
+  <article class="report">
+    <h2>Recommendation</h2>
+    <ul>
+      <li>Build the database around <b>one shared <code>record</code> table</b>, the central idea of the 26-table design: every organization, person, event and hub gets one id, and everything else points to that id.</li>
+      <li><b>28 tables in all</b>, in place of today's 54 public tables, the 11 account tables in the <code>compass</code> schema, and the 2 files on the Render disk (the Review store and the map run file).</li>
+      <li><b>Nothing is dropped.</b> All 285 columns of today's 14 record, fact and link tables have a place in the new design; an automatic check confirms it. Click any table in the map above: every column says where it is today, or "new".</li>
+      <li><b>Today's code keeps working.</b> The new tables are built beside the old ones, phase by phase, with the old names kept as views until nothing reads them.</li>
+      <li>This is a proposal: <b>nothing has been changed in the database.</b></li>
+    </ul>
+
+    <h2>What changes from today</h2>
+    <div class="cols2">
+      <div>
+        <h3>Records</h3>
+        <ul>
+          <li><code>actor</code>, <code>person</code>, <code>event</code> and <code>hub</code> each become one row in <code>record</code>, which holds what all four share: name, website, description, status, origin, source, confidence, slug, GHUS notes.</li>
+          <li><code>organization</code>, <code>person</code>, <code>event</code> and <code>hub</code> keep only what each type has of its own, under the same id.</li>
+          <li><code>partnership_profile</code> is kept as it is (28 organizations), linked by the record's id.</li>
+          <li>Ownership, deletion and merging move onto <code>record</code> (<code>owner_user_id</code>, <code>deleted_at</code>, <code>merged_into</code>), replacing <code>compass.record_owner</code>, <code>compass.deleted_record</code> and <code>actor_merge_log</code>.</li>
+        </ul>
+        <h3>Links</h3>
+        <ul>
+          <li><code>actor_sector</code>, <code>event_sector</code> and <code>hub_sector</code> become <code>record_sector</code>, with the primary flag, confidence, match strength and match reason.</li>
+          <li><code>entity_edge</code>, <code>actor_person</code>, <code>hub_actor</code>, <code>hub_assignment_evidence</code> and <code>event.host_actor_id</code> become <code>relationship</code>: works at, organizes, sponsors, in hub, unit of, operated by, member of and the other link types, with role, dates, distance, outside radius, assignment outcome and overlap flag.</li>
+        </ul>
+        <h3>Sources and history</h3>
+        <ul>
+          <li><code>actor_fact</code>, <code>actor_fact_current_pointer</code>, <code>fact_resolution</code>, <code>event_fact</code> and <code>person_fact</code> become <code>change_log</code>: every value ever written, with its page, confidence, found or Not Found, and the value it replaced.</li>
+          <li><code>fact_corroboration</code> becomes <code>record_source</code>; <code>source</code> is kept.</li>
+          <li>The 4 triggers that copy values between tables (facts into organization columns, verification into status, people's old and new columns) are no longer needed; the other 25, which guard the data, are recreated on the new tables.</li>
+        </ul>
+        <h3>Review and decisions</h3>
+        <ul>
+          <li><code>review_item</code>, <code>event_review_queue</code>, <code>person_review_queue</code> and the Review store's candidates on the Render disk become one queue, <code>review_item</code>.</li>
+          <li><code>review_item_decision</code>, <code>review_admission_decision</code>, <code>actor_verification_event</code>, <code>record_verification</code> and the Review store's decisions become one table, <code>decision</code>. A record's status follows its latest decision.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Agents</h3>
+        <ul>
+          <li><code>collection_request</code> and <code>actor_update_subscription</code> become <code>request</code>.</li>
+          <li><code>collection_run</code>, <code>scrape_run</code>, <code>actor_update_subscription_run</code> and the map run file become <code>run</code>, with cost and resumable state.</li>
+          <li><code>search_candidate</code>, <code>staged_record</code> and <code>discovered_domain</code> become <code>run_item</code>.</li>
+        </ul>
+        <h3>Accounts</h3>
+        <ul>
+          <li>The 11 <code>compass</code> tables become 5: <code>app_user</code>, <code>role</code>, <code>notification</code>, <code>audit</code> and <code>usage</code>.</li>
+          <li>Invitations become <code>app_user</code> rows with status "invited".</li>
+        </ul>
+        <h3>Reference lists</h3>
+        <ul>
+          <li><code>region_state</code>, <code>region_definition</code> and <code>us_state_alias</code> become <code>state</code>, with the region and other spellings.</li>
+          <li><code>us_city_coord</code> becomes <code>us_city</code>.</li>
+          <li><code>sector</code>, <code>actor_category_definition</code> and <code>actor_category_type_definition</code> are kept as <code>sector</code>, <code>category</code> and <code>category_type</code>.</li>
+        </ul>
+        <h3>Ask and system</h3>
+        <ul>
+          <li><code>search_doc</code> and <code>index_dirty</code> become <code>search_doc</code>, one per record, keyed on the record's id.</li>
+          <li><code>architecture_v2_migration_ledger</code> and <code>compass.migration_snapshot</code> become <code>migration_ledger</code>.</li>
+        </ul>
+        <h3>Not carried over</h3>
+        <ul>
+          <li>6 empty tables: <code>proposed_hub</code> and its two tables, <code>hub_detection_run</code>, <code>field_proposal</code>, <code>person_change_log</code>.</li>
+          <li><code>raw_document</code> (1,319 stored page texts): archived with the backup rather than copied, unless we decide to keep it.</li>
+          <li>The 9 views, replaced by compatibility views during the move.</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>Where the main fields are</h2>
+    <div class="cols2">
+      <div>
+        <h3><code>record</code>: what all four types share</h3>
+        <ul>
+          <li><b>Name</b>: <code>actor.name</code>, <code>person.full_name</code>, <code>event.name</code>, <code>hub.name</code></li>
+          <li><b>Website</b>: <code>actor.website</code>, <code>event.website</code>, plus <code>website_domain</code></li>
+          <li><b>Description</b>: <code>actor.description</code>, <code>event.description</code>, <code>hub.description</code></li>
+          <li><b>Status</b>: <code>actor.status</code> and the status columns of people, events and hubs</li>
+          <li><b>Also</b>: GHUS notes, slug, origin, source, confidence, merged into, created and updated dates; new: owner and deletion date</li>
+        </ul>
+        <h3><code>organization</code>: everything else from <code>actor</code></h3>
+        <ul>
+          <li>Category, category type, category note, "needs review", other names</li>
+          <li>City, state, country, latitude, longitude, multi-location</li>
+          <li>Technical focus, technical approach, current activities, funding summary, recent activity, funding signal, international connection, UM6P/OCP connection, why matched, rankings</li>
+          <li>All 47 category fields, one column each, with today's names, including <code>published_stage_or_trl</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3><code>person</code></h3>
+        <ul><li>First and last name, title, email, phone (today <code>tel_num</code>), LinkedIn, public profile URL, bio, research area, city, state, country</li></ul>
+        <h3><code>event</code></h3>
+        <ul><li>Type, start, end and next date, date status, recurring pattern, format, location, venue, city, state, country, organizer, sponsoring organizations, thematic focus, expected attendance, access type, registration URL</li></ul>
+        <h3><code>hub</code></h3>
+        <ul><li>Every column of today's hub: centre, radius and coordinates, all the narratives, upstream inputs, downstream outputs, constraints, funding, cross-hub themes, official websites, approval, and how the centre was computed</li></ul>
+        <h3>Moved into shared tables, nothing lost</h3>
+        <ul>
+          <li>Sectors, including the hub's primary and secondary sectors: <code>record_sector</code></li>
+          <li>Links: <code>relationship</code></li>
+          <li>All facts: <code>change_log</code></li>
+          <li>Region: read from the state</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>Compared with the 26-table design</h2>
+    <h3>Kept</h3>
+    <ul>
+      <li>The shared <code>record</code> table, with the four type tables sharing its id.</li>
+      <li><code>record_sector</code>, <code>relationship</code>, <code>source</code>, <code>record_source</code>, <code>change_log</code>.</li>
+      <li><code>review_item</code> and <code>decision</code>; <code>request</code>, <code>run</code> and <code>run_item</code>.</li>
+      <li><code>app_user</code>, <code>role</code>, <code>notification</code>, <code>audit</code>, <code>usage</code>, <code>search_doc</code>, <code>state</code>, <code>us_city</code>, <code>sector</code>, <code>category</code>, <code>category_type</code>.</li>
+    </ul>
+    <h3>Changed or added, and why</h3>
+    <ul>
+      <li><b>Name, website and description are in <code>record</code></b>: all four types have them, and search and duplicate checks then read one table.</li>
+      <li><b>No topic list</b>: topics became sectors in migration 820; two lists for one idea would drift apart.</li>
+      <li><b>Category fields as plain text columns, not <code>jsonb</code></b>: the table then matches the Organizations template column for column, is readable in Supabase and can be checked. Each value's page and history stay in <code>change_log</code>.</li>
+      <li><b>City, state and country kept as written</b> on organizations, people and events, beside the city id: records outside the US, or with a state but no city, keep their place.</li>
+      <li><b>Every column of today's hub kept</b>; hub members are "in hub" links.</li>
+      <li><b><code>partnership_profile</code> kept</b> for its 28 organizations.</li>
+      <li><b>An id on every log table</b> (<code>decision</code>, <code>run_item</code>, <code>usage</code>, <code>change_log</code>), so a single row can be pointed to or corrected.</li>
+      <li><b><code>migration_ledger</code> added</b>: standing rule 2 requires every migration to be recorded.</li>
+      <li><b>Today's column names kept</b> where they exist, so the templates, the code and the database use the same names.</li>
+    </ul>
+
+    <h2>Keeping today's code working</h2>
+    <h3>What today's code depends on</h3>
+    <ul>
+      <li>About 530 SQL reads in 73 code files; about 96 SQL writes in only 16 files. <code>actor</code> is written only by <code>promote.py</code> and <code>decisions.py</code>.</li>
+      <li>21 database functions and 29 triggers: no hard deletes, history never edited, protected GHUS notes, checked status changes, link validation, no parent cycles, city/state/country clean-up, and the fact-copying triggers.</li>
+      <li>Two files on the Render disk: the Review store and the map run file.</li>
+    </ul>
+    <h3>Safeguards</h3>
+    <ol>
+      <li><b>Clean starting point</b>: fix or explain the 31 platform tests that already fail, and save what each main screen returns today (Directory, profiles, hub pages, Review, Ask, Data Feed dry run, map export, Dashboard, Pending Deletion). After every phase these must match exactly.</li>
+      <li><b>Old names keep working</b>: each old table becomes a view with the same name and columns, so the ~530 reads need no change on day one.</li>
+      <li><b>The 16 writing files are rewritten</b> to write to the new tables, each with its tests; <code>promote.py</code> and <code>decisions.py</code> stay the only writers of records.</li>
+      <li><b>Every database rule is carried over and tested</b>: deleting a record is refused, a decision can't be edited, a parent cycle is refused, GHUS notes stay protected.</li>
+      <li><b>Every value is checked after the copy</b>: row counts and a checksum per column for all 285 columns. Any difference stops the phase.</li>
+      <li><b>Rehearsal first</b>: each phase runs on a local copy restored from a fresh Supabase backup, with both test suites and the before-and-after checks, before it touches Supabase.</li>
+      <li><b>Always a way back</b>: old tables stay untouched and read-only for at least 30 days; they are dropped only once the database's own counters show nothing has read them for 30 days.</li>
+      <li><b>Coordination</b>: no other migrations during a phase; each phase ships its code and database change together.</li>
+    </ol>
+
+    <h2>Order of work</h2>
+    <ol start="0">
+      <li><b>Baseline</b>: the clean starting point and before-and-after checks. No database change.</li>
+      <li><b>Lists</b>: <code>sector</code>, <code>category</code>, <code>category_type</code>, <code>state</code>, <code>us_city</code>. Small, and proves the method.</li>
+      <li><b>Accounts</b>: <code>app_user</code>, <code>role</code>, <code>notification</code>, <code>audit</code>, <code>usage</code>, moved from <code>compass</code>.</li>
+      <li><b>Records and links</b>: <code>record</code>, the four type tables, <code>partnership_profile</code>, <code>record_sector</code>, <code>relationship</code>, with views named <code>actor</code>, <code>person</code>, <code>event</code>, <code>hub</code>. The largest phase.</li>
+      <li><b>Sources and history</b>: <code>source</code>, <code>record_source</code>, <code>change_log</code>. Ends the copying triggers.</li>
+      <li><b>Review</b>: <code>review_item</code>, <code>decision</code>, with the Review store moved off the Render disk.</li>
+      <li><b>Agents and Ask</b>: <code>request</code>, <code>run</code>, <code>run_item</code>, with the map run file moved in; then <code>search_doc</code> re-keyed on the record's id.</li>
+      <li><b>Clean-up</b>: after 30 days with nothing reading them, archive the old tables to the backup folder and drop them and the compatibility views.</li>
+    </ol>
+    <p class="lead">Each phase: a fresh backup, a local rehearsal, a numbered migration, an entry in the migration ledger, and approval from both of us.</p>
+
+    <h2>To decide together</h2>
+    <ul>
+      <li><b>Category fields</b>: plain text columns (recommended) or one <code>jsonb</code> field.</li>
+      <li><b>Topic</b>: drop it, since topics are sectors (recommended), or define what a topic is beside a sector.</li>
+      <li><b><code>raw_document</code></b>: archive with the backup (recommended) or carry it over.</li>
+      <li><b>Migration numbers</b>: which numbers each of us uses, so they never clash.</li>
+      <li><b>Timing</b>: start Phase 0 now; start Phase 1 after the pilot's first week, with no agent runs in progress during Phases 3 to 6.</li>
+    </ul>
+    <p class="note">Based on a read-only look at the shared Supabase database and the code on <code>main</code>, 2 Dec 2026, and on the 26-table design. Nothing has been changed in the database.</p>
+  </article>
+
 </div>
 
 <script>
@@ -152,7 +337,7 @@ const PADW = 1400;
 el("rect", { x: -PADW, y: -PADW, width: DATA.W + 2 * PADW, height: DATA.H + 2 * PADW, fill: "url(#dots)" }, world);
 
 document.getElementById("sub").textContent =
-  `Suggested design, 2 Dec 2026: ${DATA.stats.tables} tables, ${DATA.stats.edges} links, in place of today's 54 tables, 11 account tables and 2 files on the Render disk. ` +
+  `Recommended design, 2 Dec 2026: ${DATA.stats.tables} tables, ${DATA.stats.edges} links, in place of today's 54 tables, 11 account tables and 2 files on the Render disk. ` +
   `Each table shows its keys and main columns; click one for all its columns.`;
 
 // areas
