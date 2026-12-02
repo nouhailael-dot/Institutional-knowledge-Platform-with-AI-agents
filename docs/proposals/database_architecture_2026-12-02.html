@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compass Database Architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: an engineering design sheet, exact and calm; the design first, then the reasons.
+   IDEA: an architect's drawing set: one plan of the whole, then a sheet per table group.
+   PICTURE: the entity-relationship plan of all 27 tables, records at the centre.
+   COLOUR and TYPE: cobalt title strip, white, black, pale cobalt zones; Space Grotesk + Inter.
+   LAYOUT: title strip, the plan, then the groups with their columns, comparison, rules, phases. */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d14,#e8ecf8);--mute:light-dark(#4a5168,#9aa3bf);
+--zone:light-dark(#eef2ff,#121a33);--line:light-dark(#d5dcf2,#26304f);--cobalt:#1240e0;--cob2:light-dark(#1240e0,#7d9bff);
+--card:light-dark(#ffffff,#0f1530);--keep:light-dark(#166534,#86efac);--chg:light-dark(#9a3412,#fdba74)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,h4{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1;text-wrap:balance;margin:0}
+code{font:500 .92em ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+.strip{background:var(--cobalt);color:#fff;padding:clamp(28px,4vw,52px) max(5vw,16px)}
+.strip h1{font-size:clamp(30px,4.4vw,48px);max-width:960px}
+.strip p{margin:14px 0 0;max-width:780px;font-size:17px;color:#dfe6ff}
+.kpis{display:flex;flex-wrap:wrap;gap:12px 36px;margin-top:24px}
+.kpis div{font-size:14px;color:#dfe6ff}.kpis b{display:block;font:600 clamp(26px,3vw,34px)/1.1 "Space Grotesk",sans-serif;color:#fff}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px);max-width:1280px;margin:0 auto}
+.band>h2{font-size:clamp(24px,2.6vw,32px);margin-bottom:8px}.lead{color:var(--mute);max-width:800px;margin:0 0 22px}
+.plan{background:var(--zone);border:1px solid var(--line);border-radius:10px;padding:14px;overflow-x:auto}
+#erd{min-height:420px}#erd svg{max-width:none;height:auto;display:block;margin:0 auto}
+#erd .wait{color:var(--mute);padding:40px;text-align:center}
+.legend{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:12px;font-size:13.5px;color:var(--mute)}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px}
+.tbl{background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.tbl h4{display:flex;justify-content:space-between;gap:8px;padding:9px 12px;font-size:15.5px;background:var(--zone);border-bottom:1px solid var(--line)}
+.tbl h4 small{font:500 12.5px Inter,sans-serif;color:var(--mute);text-align:right}
+.tbl ul{list-style:none;margin:0;padding:6px 12px 10px}
+.tbl li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:3px 0;font-size:13.5px;border-bottom:1px dashed var(--line)}
+.tbl li:last-child{border-bottom:0}
+.tbl li span{color:var(--mute);font-size:12.5px;text-align:right}
+.tbl li b{font-weight:600}.tbl li .k{color:var(--cob2)}
+.tbl p{margin:0;padding:0 12px 12px;font-size:13.5px;color:var(--mute)}
+.group{margin-top:30px}.group>h3{font-size:21px;margin-bottom:4px}.group>p{color:var(--mute);margin:0 0 14px;max-width:820px}
+table{width:100%;border-collapse:collapse;font-size:14.5px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font:600 13px Inter,sans-serif;color:var(--mute);background:var(--zone)}
+td:first-child{font-weight:600}
+.tag{display:inline-block;font:600 12px Inter,sans-serif;border-radius:4px;padding:1px 7px;white-space:nowrap}
+.tag.keep{color:var(--keep);border:1px solid currentColor}.tag.chg{color:var(--chg);border:1px solid currentColor}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}
+.rules div{border-top:3px solid var(--cobalt);padding-top:10px}.rules b{display:block;margin-bottom:4px}
+.rules p{margin:0;font-size:15px;color:var(--mute)}
+ol.phases{list-style:none;padding:0;margin:0;display:grid;gap:10px}
+ol.phases li{display:grid;grid-template-columns:110px minmax(0,1fr);gap:14px;padding:14px;border:1px solid var(--line);border-radius:8px}
+ol.phases li b{font:600 15px "Space Grotesk",sans-serif;color:var(--cob2)}
+ol.phases li p{margin:4px 0 0;font-size:14.5px;color:var(--mute)}
+ul.dec{padding-left:20px;margin:0}ul.dec li{margin-bottom:10px}
+.note{font-size:13.5px;color:var(--mute);margin-top:14px}
+.scroll{overflow-x:auto}
+@media(max-width:760px){ol.phases li{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-weight:500}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:no-preference){.tbl{transition:border-color .2s}.tbl:hover{border-color:var(--cobalt)}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="strip">
+  <h1>One record table at the centre, 27 tables in all</h1>
+  <p>How I would design Compass's database if we built it today: your 26-table design, with its shared <code>record</code> table at the centre, plus the migration ledger, and six changes to fit the data we already hold. One schema replaces 54 public tables, 11 account tables and the two files on the Render disk.</p>
+  <div class="kpis">
+    <div><b>65 → 27</b>tables, accounts included</div>
+    <div><b>1</b>id for every organization, person, event and hub</div>
+    <div><b>1</b>review queue, 1 decision log</div>
+    <div><b>0</b>copies kept in step by triggers</div>
+  </div>
+</header>
+
+<section class="band">
+  <h2>The plan</h2>
+  <p class="lead">Every organization, person, event and hub is first a row in <code>record</code>, with one id. Links, sectors, sources, history, reviews, decisions and Ask's index all point to that id, so each needs one table, not one per record type.</p>
+  <div class="plan"><div id="erd"><div class="wait">Drawing the diagram… (it needs an internet connection; the tables are listed in full below)</div></div></div>
+  <div class="legend"><span><i style="background:#1240e0"></i>records</span><span><i style="background:#0e7490"></i>links and lists</span><span><i style="background:#7c3aed"></i>sources and history</span><span><i style="background:#c2410c"></i>review</span><span><i style="background:#15803d"></i>agents</span><span><i style="background:#64748b"></i>accounts, Ask and system</span></div>
+</section>
+
+<section class="band">
+  <h2>The 27 tables and their columns</h2>
+  <p class="lead">Main columns of each table. Every table also has <code>created_at</code>; tables people edit have <code>updated_at</code>. <b>PK</b> marks a table's own id, <b>FK</b> a link to another table.</p>
+  <div id="groups"></div>
+</section>
+
+<section class="band">
+  <h2>What I took from your design, and what I would change</h2>
+  <p class="lead">Your design is the right shape. These are the points where today's data or our standing rules ask for something different.</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>Point</th><th>Your design</th><th>This design</th><th>Why</th></tr></thead><tbody id="cmp"></tbody></table></div>
+</section>
+
+<section class="band">
+  <h2>Rules the database enforces itself</h2>
+  <div class="rules">
+    <div><b>A record's status follows its decisions</b><p>Verified, Parked or Rejected is set from the latest row in <code>decision</code>; nobody writes the status by hand. This is the one trigger that copies anything.</p></div>
+    <div><b>History is never edited</b><p><code>decision</code>, <code>change_log</code> and <code>audit</code> only accept new rows. A correction is a new row that says what it corrects.</p></div>
+    <div><b>Deleting waits 30 days</b><p>A delete sets <code>record.deleted_at</code>; the record disappears everywhere at once and can be restored for 30 days, then the clean-up job removes it (17 Nov decision).</p></div>
+    <div><b>Every value has a way back to its page</b><p>A value written by an agent or an import adds a <code>change_log</code> row with its <code>source_id</code>; <code>record_source</code> lists every page behind a record. Missing information stays empty and reads Not Found (rule 7).</p></div>
+    <div><b>Only the approved writers write records</b><p><code>record</code> and its four type tables are written only by the backend's promote and decisions writers (rule 1); the platform reads them.</p></div>
+    <div><b>Lists are checked, not trusted</b><p>Category, category type, sector, state, city and relationship type must exist in their list; a category type must belong to its category.</p></div>
+  </div>
+</section>
+
+<section class="band">
+  <h2>Where today's tables go</h2>
+  <div class="scroll"><table class="stack"><thead><tr><th>New table</th><th>Replaces today</th></tr></thead><tbody id="map"></tbody></table></div>
+  <p class="note">Removed without a replacement: the 6 empty tables (proposed_hub and its two tables, hub_detection_run, field_proposal, person_change_log), raw_document (fetched pages are not kept), discovered_domain, index_dirty, the 9 views and about 25 of the 29 triggers.</p>
+</section>
+
+<section class="band">
+  <h2>Order of work</h2>
+  <p class="lead">Built beside today's tables, not on top of them: each phase copies the data across, switches the code, and keeps views with the old names until nothing reads them. Each phase is a numbered migration with a fresh backup, a local rehearsal, a ledger entry and both your approvals.</p>
+  <ol class="phases">
+    <li><b>Phase 1</b><div>Lists: <code>sector</code>, <code>category</code>, <code>category_type</code>, <code>state</code>, <code>us_city</code>.<p>Small, read-only for the platform; proves the copy-and-switch method.</p></div></li>
+    <li><b>Phase 2</b><div>Accounts: <code>app_user</code>, <code>role</code>, <code>notification</code>, <code>audit</code>, <code>usage</code>, moved from the <code>compass</code> schema.<p>Needed before records, since every record has an owner.</p></div></li>
+    <li><b>Phase 3</b><div>Records: <code>record</code> and its four type tables, <code>record_sector</code>, <code>relationship</code>, with views named <code>actor</code>, <code>person</code>, <code>event</code>, <code>hub</code>.<p>The largest phase: "actor" alone appears in about 196 code files.</p></div></li>
+    <li><b>Phase 4</b><div>Sources and history: <code>source</code>, <code>record_source</code>, <code>change_log</code>, from the 13,173 organization facts and the event and person facts.<p>Ends the copying triggers.</p></div></li>
+    <li><b>Phase 5</b><div>Review and decisions: <code>review_item</code>, <code>decision</code>, with the Render disk's Review store moved in.</div></li>
+    <li><b>Phase 6</b><div>Agents: <code>request</code>, <code>run</code>, <code>run_item</code>, with Explore and Map's run file moved in; then Ask's <code>search_doc</code> re-keyed on <code>record_id</code>.</div></li>
+    <li><b>Phase 7</b><div>After 30 days with nothing reading them: archive the old tables to <code>GHUS-data\backups</code>, then drop them and the compatibility views.</div></li>
+  </ol>
+</section>
+
+<section class="band">
+  <h2>To decide before Phase 1</h2>
+  <ul class="dec">
+    <li><b>Category boxes:</b> plain text columns on <code>organization</code> (recommended: the table then matches the Organizations template column for column), or one <code>category_details</code> object as in your design.</li>
+    <li><b>Topic:</b> drop <code>topic</code> from organizations, people and hubs, since topics became sectors in migration 820 (recommended), or define what a topic is beside a sector.</li>
+    <li><b><code>partnership_profile</code> (28 rows):</b> fold its few filled fields into <code>organization</code>, or drop it.</li>
+    <li><b>Hub narratives:</b> keep the eight narrative columns the hub pages show; archive the other 30 columns.</li>
+    <li><b>Timing:</b> after the pilot's first week, with no request running during Phases 3 to 6.</li>
+  </ul>
+  <p class="note">Based on the shared Supabase database (read-only) and the code on <code>main</code>, 2 Dec 2026, and on the attached 26-table design. Nothing has been changed in the database.</p>
+</section>
+
+<script type="module">
+const groups=[
+ ["Records","5 tables","The things the Directory shows. record holds what every type has; each type table adds its own columns, sharing the record's id.","#1240e0",[
+  ["record","the centre: one row per organization, person, event or hub",[["record_id","PK"],["record_type","organization · person · event · hub"],["name",""],["website",""],["description",""],["status","parked · verified · rejected"],["origin","map · monitor · data feed · phase 1"],["owner_user_id","FK app_user"],["ghus_notes",""],["deleted_at","30-day Pending Deletion"],["merged_into","FK record"]]],
+  ["organization","one per organization record",[["record_id","PK, FK record"],["other_names","list"],["category","FK category"],["category_type","FK category_type"],["classification_note",""],["city_id","FK us_city"],["state_code","FK state"],["country",""],["technical_focus · technical_approach",""],["current_activities · funding",""],["recent_activity · recent_activity_date",""],["funding_signal · international_connection",""],["um6p_ocp_connection · why_matched",""],["rankings","structured, universities only"],["category boxes","≈45 text columns, only its category's filled"]]],
+  ["person","one per person record",[["record_id","PK, FK record"],["first_name · last_name",""],["title",""],["email","published professional only"],["linkedin_url · profile_url",""],["bio",""],["expertise","list"],["city_id","FK us_city"],["country",""]]],
+  ["event","one per event record",[["record_id","PK, FK record"],["event_type",""],["start_date · end_date",""],["event_status","upcoming · past"],["frequency","annual · recurring · one-time"],["format","in person · online · hybrid"],["venue",""],["city_id","FK us_city"],["country",""],["themes · scale · access",""],["registration_url",""],["other_editions","past and next editions"]]],
+  ["hub","one per GHUS hub",[["record_id","PK, FK record"],["center_city_id","FK us_city"],["center_lat · center_lng",""],["radius_miles",""],["strategic_value",""],["narratives","8 columns the hub page shows"]]]]],
+ ["Links and lists","7 tables","How records connect, and the fixed lists everything is checked against.","#0e7490",[
+  ["record_sector","a record's sectors",[["record_id","FK record"],["sector_id","FK sector"],["is_primary","one per record"]]],
+  ["relationship","every link between two records",[["from_record_id","FK record"],["type","unit of · operated by · member of · organizes · sponsors · works at · in hub · funded by · collaborates with · spinout of · portfolio of"],["to_record_id","FK record"],["source_id","FK source"],["detail","role for works at; distance for in hub"]]],
+  ["sector","the GHUS sectors",[["sector_id","PK"],["code · name",""],["is_thematic",""]]],
+  ["category","the 12 categories",[["code","PK"],["name",""],["boxes","the box columns this category fills"]]],
+  ["category_type","each category's types",[["code","PK"],["category","FK category"],["name",""]]],
+  ["state","US states",[["state_code","PK"],["name",""],["region","one of the 7 GHUS regions"],["other_spellings","list"]]],
+  ["us_city","US cities with coordinates",[["city_id","PK"],["name",""],["state_code","FK state"],["lat · lng",""]]]]],
+ ["Sources and history","3 tables","Where every value came from, and every change made to a record, by an agent or a person.","#7c3aed",[
+  ["source","each page or file read",[["source_id","PK"],["url",""],["kind","web page · spreadsheet · entered by hand"],["title",""],["retrieved_at",""],["run_id","FK run"]]],
+  ["record_source","which pages back a record",[["record_id","FK record"],["source_id","FK source"],["supports","the fields it backs"]]],
+  ["change_log","every change to a record's fields",[["record_id","FK record"],["field_name",""],["old_value · new_value",""],["source_id","FK source"],["by_user_id","FK app_user, or"],["run_id","FK run"]]]]],
+ ["Review","2 tables","Everything waiting for a person, and every decision taken, including Verify and Reject in the Directory.","#c2410c",[
+  ["review_item","the one queue",[["review_item_id","PK"],["kind","new record · possible duplicate · proposed change · category doubt · place check"],["record_id","FK record"],["other_record_id","FK record, the possible duplicate"],["run_id","FK run"],["proposed","the values to accept or refuse"],["status","pending · done"]]],
+  ["decision","every decision, never edited",[["decision_id","PK"],["record_id","FK record"],["review_item_id","FK review_item, if from Review"],["action","verify · reject · park · same record · keep both · use new value · keep current"],["reason","required to reject"],["by_user_id","FK app_user"],["decided_at",""]]]]],
+ ["Agents","3 tables","What was asked, each run with its cost, and everything a run found.","#15803d",[
+  ["request","what someone asked for",[["request_id","PK"],["kind","map · find new records · update existing · data feed import"],["title",""],["owner_user_id","FK app_user"],["scope","sectors, places, types, limits"],["schedule","one time · weekly · monthly"],["max_usd",""],["status · next_run_at",""]]],
+  ["run","each run of a request",[["run_id","PK"],["request_id","FK request"],["status · stop_reason",""],["started_at · finished_at",""],["cost_usd",""],["counts · state","found, kept, saved; resumable state"]]],
+  ["run_item","everything a run found",[["run_item_id","PK"],["run_id","FK run"],["record_type",""],["payload","the card as found"],["why_matched",""],["page_url",""],["outcome","kept · left out · duplicate · saved"],["saved_record_id","FK record"]]]]],
+ ["Accounts, Ask and system","7 tables","People who sign in, what they spend, and the two system tables.","#64748b",[
+  ["app_user","everyone with an account",[["user_id","PK = Supabase sign-in id"],["name · email",""],["role","FK role"],["status","invited · active · deactivated"],["invited_by","FK app_user"],["invite_expires_at",""],["profile","title, organization, focus"]]],
+  ["role","Admin and User",[["role","PK"],["permissions","list"]]],
+  ["notification","messages to a user",[["user_id","FK app_user"],["kind",""],["record_id · run_id","what it is about"],["read_at",""]]],
+  ["audit","account actions, never edited",[["user_id","FK app_user"],["action","signed in · invited · deleted · restored …"],["target",""],["detail",""]]],
+  ["usage","every paid AI call",[["user_id","FK app_user"],["run_id","FK run"],["feature","ask · map · monitor · data feed"],["model",""],["tokens_in · tokens_out",""],["cost_usd",""]]],
+  ["search_doc","Ask's index",[["record_id","PK, FK record"],["doc_text",""],["embedding",""],["indexed_at","re-indexed when the record changes"]]],
+  ["migration_ledger","every migration applied",[["number","PK"],["name · sha256",""],["applied_at · applied_by",""]]]]]];
+
+const cmp=[
+ ["Shared record table","record with organization, person, event, hub sharing its id","Kept, with name, website and description moved up into record, since all four types have them","Search, Ask, links and reviews read one table","keep"],
+ ["Accounts","app_user, role, notification, audit, usage in the same schema","Kept, replacing the 11 compass tables; invitations live on app_user, ownership on record, deletions as record.deleted_at","Fewer tables, and owners become a real link","keep"],
+ ["Agents","request, run, run_item","Kept; run_item also replaces search_candidate and staged_record, and the map run file moves in","One place for every agent and its costs","keep"],
+ ["Places","state and us_city, with city_id on records","Kept, plus country on organization, person and event","Records outside the US (Morocco, Canada) have no US city","chg"],
+ ["Topic","topic lists on organization, person and hub","Removed: record_sector holds sectors","Topics became sectors in migration 820; two lists for one idea would drift apart","chg"],
+ ["Category boxes","jsonb columns such as current_activities","Plain text columns, one per box, as in the Organizations template","The template and the table then match column for column (1 Dec work), readable in Supabase","chg"],
+ ["Hub membership","not shown","A relationship of type in hub, with its distance in detail","No extra table; the 651 memberships fit","chg"],
+ ["Verification","decision with an action","Kept: decision is also the verification log, and record.status follows it","Replaces three verification tables","keep"],
+ ["Migration ledger","not included","Added","Standing rule 2: every migration is recorded","chg"]];
+
+const map=[
+ ["record + organization","actor, partnership_profile, actor_merge_log, compass.record_owner, compass.deleted_record"],
+ ["person · event · hub","person · event · hub"],
+ ["record_sector","actor_sector, event_sector, hub_sector"],
+ ["relationship","entity_edge, entity_edge_type_definition, actor_person, hub_actor, hub_assignment_evidence, event.host_actor_id"],
+ ["sector · category · category_type","sector · actor_category_definition · actor_category_type_definition"],
+ ["state · us_city","region_definition, region_state, us_state_alias · us_city_coord"],
+ ["source · record_source","source, source_origin_definition, fact_corroboration"],
+ ["change_log","actor_fact, actor_fact_current_pointer, fact_resolution, event_fact, person_fact"],
+ ["review_item","review_item, event_review_queue, person_review_queue, the Review store's candidates (Render disk)"],
+ ["decision","review_item_decision, review_admission_decision, actor_verification_event, record_verification, the Review store's decisions"],
+ ["request · run · run_item","collection_request, actor_update_subscription · collection_run, scrape_run, actor_update_subscription_run, the map run file · search_candidate, staged_record"],
+ ["app_user · role","compass.user_profile, compass.invitation · compass.role, compass.permission, compass.role_permission"],
+ ["notification · audit · usage","compass.notification · compass.audit_event · compass.usage_event"],
+ ["search_doc · migration_ledger","search_doc, index_dirty · architecture_v2_migration_ledger, compass.migration_snapshot"]];
+
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+document.getElementById('groups').innerHTML=groups.map(([g,n,p,col,tables])=>`<div class="group"><h3 style="color:${col}">${esc(g)} <small style="font:500 14px Inter;color:var(--mute)">${esc(n)}</small></h3><p>${esc(p)}</p><div class="grid">${tables.map(([t,what,cols])=>`<div class="tbl" style="border-top:3px solid ${col}"><h4><code>${esc(t)}</code><small>${esc(what)}</small></h4><ul>${cols.map(([c,d])=>`<li><b class="${/PK|FK/.test(d)?'k':''}">${esc(c)}</b><span>${esc(d)}</span></li>`).join('')}</ul></div>`).join('')}</div></div>`).join('');
+document.getElementById('cmp').innerHTML=cmp.map(([a,b,c,d,k])=>`<tr><td>${esc(a)}</td><td>${esc(b)}</td><td><span class="tag ${k}">${k==='keep'?'Kept':'Changed'}</span> ${esc(c)}</td><td>${esc(d)}</td></tr>`).join('');
+document.getElementById('map').innerHTML=map.map(([a,b])=>`<tr><td><code>${esc(a)}</code></td><td>${esc(b)}</td></tr>`).join('');
+
+const src=`erDiagram
+ record ||--o| organization : "is an"
+ record ||--o| person : "is a"
+ record ||--o| event : "is an"
+ record ||--o| hub : "is a"
+ app_user ||--o{ record : "owns"
+ category ||--o{ category_type : "has"
+ category ||--o{ organization : "classifies"
+ category_type ||--o{ organization : "types"
+ state ||--o{ us_city : "contains"
+ us_city ||--o{ organization : "located in"
+ us_city ||--o{ person : "works in"
+ us_city ||--o{ event : "held in"
+ us_city ||--o{ hub : "centred on"
+ record ||--o{ record_sector : "filed under"
+ sector ||--o{ record_sector : "groups"
+ record ||--o{ relationship : "from"
+ record ||--o{ relationship : "to"
+ source ||--o{ relationship : "proves"
+ record ||--o{ record_source : "backed by"
+ source ||--o{ record_source : "backs"
+ record ||--o{ change_log : "history"
+ source ||--o{ change_log : "explains"
+ record ||--o{ review_item : "waits in"
+ review_item ||--o{ decision : "settled by"
+ record ||--o{ decision : "decided on"
+ app_user ||--o{ decision : "decides"
+ app_user ||--o{ request : "asks"
+ request ||--o{ run : "runs"
+ run ||--o{ run_item : "finds"
+ run_item }o--o| record : "saved as"
+ run ||--o{ review_item : "sends"
+ run ||--o{ source : "reads"
+ run ||--o{ usage : "costs"
+ app_user ||--o{ usage : "spends"
+ record ||--o| search_doc : "indexed for Ask"
+ role ||--o{ app_user : "gives rights"
+ app_user ||--o{ notification : "receives"
+ app_user ||--o{ audit : "logs"
+ record { uuid record_id PK
+  text record_type
+  text name
+  text status
+  uuid owner_user_id FK
+  timestamp deleted_at
+  uuid merged_into FK }
+ organization { uuid record_id PK
+  text category FK
+  text category_type FK
+  int city_id FK
+  text country }
+ person { uuid record_id PK
+  text title
+  text email
+  int city_id FK }
+ event { uuid record_id PK
+  date start_date
+  text event_status
+  int city_id FK }
+ hub { uuid record_id PK
+  int center_city_id FK
+  numeric radius_miles }
+ relationship { uuid from_record_id FK
+  text type
+  uuid to_record_id FK
+  uuid source_id FK }
+ record_sector { uuid record_id FK
+  int sector_id FK
+  bool is_primary }
+ change_log { uuid record_id FK
+  text field_name
+  text new_value
+  uuid source_id FK }
+ review_item { uuid review_item_id PK
+  text kind
+  uuid record_id FK
+  text status }
+ decision { uuid record_id FK
+  text action
+  uuid by_user_id FK }
+ run { uuid run_id PK
+  uuid request_id FK
+  numeric cost_usd }
+ run_item { uuid run_id FK
+  jsonb payload
+  uuid saved_record_id FK }
+ app_user { uuid user_id PK
+  text role FK
+  text status }
+ migration_ledger { int number PK
+  text sha256 }`;
+const box=document.getElementById('erd');
+try{
+  const {default:mermaid}=await import('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs');
+  const t=document.documentElement.dataset.theme;
+  const dark=t?t==='dark':matchMedia('(prefers-color-scheme: dark)').matches;
+  mermaid.initialize({startOnLoad:false,theme:'base',fontFamily:'Inter, sans-serif',
+    themeVariables:{darkMode:dark,fontSize:'13px',primaryColor:dark?'#121a33':'#eef2ff',primaryBorderColor:'#1240e0',
+      lineColor:dark?'#7d9bff':'#1240e0',textColor:dark?'#e8ecf8':'#0b0d14',primaryTextColor:dark?'#e8ecf8':'#0b0d14'}});
+  const {svg}=await mermaid.render('erd-svg',src);
+  box.innerHTML=svg;
+}catch(e){box.querySelector('.wait').textContent='The diagram could not be drawn here (no connection to the diagram library). Every table and link is listed below.';}
+</script>
+</body>
+</html>
