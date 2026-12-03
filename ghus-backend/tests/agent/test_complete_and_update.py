@@ -227,3 +227,14 @@ def test_every_record_type_waits_for_complete_and_update_and_the_cap_grows():
     assert 'cap = min(COMPLETION_USD["actor"], float(limits["max_usd_per_actor"]), left)' in source
     assert 'if batch.get("ai_enrichment", True):' in source
     assert '"--complete-and-update", "--enrich-then-admit"' in source
+
+
+def test_the_organization_prompt_names_no_page_count_and_asks_for_the_definitions():
+    from agents.collection.deep_pull_reader import DeepPullReader
+    from agents.collection.light_pull_reader import LightPullReader
+    from agents.collection.update_reader import DefinitionsUpdateReader
+
+    # The update reads up to ten own pages, registers and searches: no "three pages".
+    for reader in (LightPullReader, DeepPullReader, DefinitionsUpdateReader):
+        assert "three" not in reader.system and "from the web pages given" in reader.system
+    assert DefinitionsUpdateReader.system.endswith("follow it exactly.")

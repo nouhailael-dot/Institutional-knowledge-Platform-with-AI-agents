@@ -63,6 +63,11 @@ class DefinitionsUpdateReader(UpdateReader):
     instruction. Everything else - pages, registers, searches, the quote check - is
     the update reader's."""
 
+    # 3 Dec 2026: the model is told the box descriptions are definitions to follow.
+    system = UpdateReader.system + (
+        " Each box's description is its definition, GHUS's approved wording where GHUS "
+        "has approved one: follow it exactly.")
+
     def read(self, *, name: str, website: str, actor_category: str | None, **kwargs):
         from agents.collection import field_definitions
         from agents.collection.light_pull_reader import FIELD_CRITERIA

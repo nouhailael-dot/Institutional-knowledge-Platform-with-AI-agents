@@ -554,8 +554,8 @@ def _answer_schema(fields: Sequence[str], urls: Sequence[str],
 
 
 _SYSTEM = (
-    "You fill GHUS Light Pull boxes for ONE organisation from up to three of its own web "
-    "pages. Answer every box. For each: stated=true only when a page states it about THIS "
+    "You fill GHUS Light Pull boxes for ONE organisation from the web pages given. "
+    "Answer every box. For each: stated=true only when a page states it about THIS "
     "organisation - then give the value, the page it is on, and the sentences that state "
     "it, each up to 30 words copied exactly from that page. Otherwise stated=false and "
     "nothing else. Never use outside knowledge, never infer from the organisation's type or "

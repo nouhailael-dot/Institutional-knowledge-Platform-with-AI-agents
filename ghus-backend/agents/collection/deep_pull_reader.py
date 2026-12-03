@@ -156,7 +156,7 @@ DEEP_FIELD_CRITERIA: dict[str, str] = {
 
 _SYSTEM = (
     "You fill GHUS Deep Pull boxes for ONE organisation that GHUS has verified for the "
-    "topic, from up to three of its own web pages. The Deep Pull is selected and "
+    "topic, from the web pages given. The Deep Pull is selected and "
     "topic-relevant: it describes what this organisation does ON THE TOPIC, never a general "
     "profile and never a complete catalogue. Answer every box. For each: stated=true only "
     "when a page states it about THIS organisation and the topic - then give the value, the "
