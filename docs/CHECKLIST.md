@@ -1,0 +1,298 @@
+# Checklist
+
+Errors and conflicts found while working: in the database, the code, the documents or
+between them. Each line has the date it was found. Tick a line only once it is fixed
+and checked. New points are added at the end of their section.
+
+Owners: **N** Nouhaila (Explore and Map, platform), **I** Ismail (Data Feed, web
+agent, backend), **G** a GHUS decision.
+
+---
+
+## Database
+
+- [ ] **1 Dec 2026** - The Directory doesn't read the new event columns (venue, city,
+      state_code, country, event_format, registration_url, organizer, added by 740);
+      it still reads `event.location` (`src/browse.py`). N
+- [ ] **1 Dec 2026** - The same value is stored twice, once in a column and once as a
+      fact (`event_fact`, `person_fact`), with nothing keeping the two the same. N + I
+- [ ] **1 Dec 2026** - The person-organization link (`actor_person`) is empty: no
+      writer fills it. N + I
+- [ ] **1 Dec 2026** - A person's sector has no column. N
+- [ ] **1 Dec 2026** - The Map saves a person's email as a fact, not in `person.email`. N
+- [ ] **2 Dec 2026** - Country is "USA" in the data and the code, but the decision is
+      now "United States" (tracker A11): `src/datafeed/reference.py`, about 20 code
+      files, 17 test files, and the rows (actor 899, search_doc 683, hub 27, event 3). N + I
+- [ ] **2 Dec 2026** - `person.country_code` is empty and no data field fills it: keep
+      or delete? (`tel_num` is kept for the Phone data field.) G
+- [ ] **2 Dec 2026** - Event data fields with no column: Registration deadline,
+      Audience, Speakers, Agenda, Participating organizations, and the organizer's
+      status (Postponed, Cancelled, Unannounced). N
+- [ ] **2 Dec 2026** - The free event/people Sector won't group in the Directory's
+      sector filter until it is matched to the sector table. G
+
+## Explore and Map agent vs the data-fields document (events)
+
+- [ ] **2 Dec 2026** - Sector: the Map takes one sector from the database's list; the
+      document asks for a free one or two. Decide together with the organizations'
+      Primary Sector. G
+- [ ] **2 Dec 2026** - Description: the Map asks for 2 to 4 sentences, the document 4
+      to 6. N
+- [ ] **2 Dec 2026** - Dates: the document says MM/DD/YYYY; the Map, its date code
+      (`event_dates.py`) and the save step use YYYY-MM-DD. Suggested: the agent keeps
+      YYYY-MM-DD, and the screen and downloads show American dates. N + G
+- [ ] **2 Dec 2026** - End date of a one-day event: empty in the Map, the start date
+      again in the document. N
+- [ ] **2 Dec 2026** - Event status: the Map has Upcoming / Past / Date unconfirmed;
+      the document has Scheduled, Postponed, Cancelled, Unannounced, Completed. The web
+      agent only accepts scheduled, postponed, cancelled
+      (`ghus-backend/agents/discovery/page_facts.py:102`). N + I
+- [ ] **2 Dec 2026** - Format words: the Map says In-person / Virtual, the document In
+      person / Online. N
+- [ ] **2 Dec 2026** - Event type: free text in the Map (e.g. "demo day"); a type off
+      the list is dropped without a word when saved (`save.py`, `event_type`). N
+- [ ] **2 Dec 2026** - Place: the Map asks for one "Location" text and the code splits
+      it; it never asks for the country. The document has Venue, City, State, Country. N
+- [ ] **2 Dec 2026** - Editions: the Map makes one record per edition ("give each its
+      own record") and keeps only the last edition of a recurring event; the document
+      keeps one record with Other editions (Past / Upcoming). N
+- [ ] **2 Dec 2026** - Registration link and Access are not asked by the Map, though
+      their columns exist (`registration_url`, `access_type`). N
+- [ ] **2 Dec 2026** - Sponsors, Participating organizations, Speakers, Agenda: on
+      GHUS request only (Architecture V2), but the Map has no way to take that request. N
+- [ ] **2 Dec 2026** - Frequency loses detail when saved: Every two years, Twice a
+      year, Quarterly, Monthly and Irregular all become "Recurring" (`save.py:32`). N
+- [ ] **2 Dec 2026** - Attendance: the Map's field is still called
+      `expected_attendance` and allows past figures without saying Expected or Actual. N
+- [ ] **2 Dec 2026** - UM6P/OCP: the Map's definition still includes "UM6P United
+      States" (`entity_schemas.py:5`), removed from the document on 2 Dec; and it only
+      records found / not_found, not Architecture V2's three states. N
+- [ ] **2 Dec 2026** - Why it matched for people: in the agent list, not in the Map. N
+
+## Architecture V2 vs our decisions
+
+- [ ] **1 Dec 2026** - People: Architecture V2 links a person to their department; we
+      keep only Organization (the unit goes in Title). G
+- [ ] **1 Dec 2026** - Architecture V2 asks for a confidence level on every fact; the
+      25 Nov decision removed scores. G
+- [ ] **2 Dec 2026** - UM6P/OCP three states (Found / Not found so far / Not yet
+      checked) and "check only the pages already read" are only in the general
+      instructions, not in any field or code. N
+
+## Organizations spreadsheet (Compass Organization Field Structure, 2 Dec 2026)
+
+- [ ] **2 Dec 2026** - Topic is missing, though Primary Sector refers to it. Technical
+      Focus already describes it: rename Technical Focus to Topic. G
+- [ ] **2 Dec 2026** - Hub is missing (Architecture V2 5.1). G
+- [ ] **2 Dec 2026** - Spinout Of is missing (Architecture V2 section 6). G
+- [ ] **2 Dec 2026** - Status and the verification record (Verified By, Date, Notes)
+      are not listed; set by the platform. G
+- [ ] **2 Dec 2026** - Startup: TRL is back, though TRL was removed on 24 Nov and its
+      column deleted (770). G
+- [ ] **2 Dec 2026** - Primary Sector reuses the sector list; events and people use a
+      free sector. One rule for all three. G
+- [ ] **2 Dec 2026** - Networks with several sites: Architecture V2 makes each site its
+      own linked record; the spreadsheet puts them in Other Locations. G
+- [ ] **2 Dec 2026** - Startup: Founding Location says "leave it empty, not not_found",
+      against rule 7 (missing evidence is Not found). G
+- [ ] **2 Dec 2026** - UM6P/OCP Connection allows only found or Not Found, not the three
+      states. G
+- [ ] **2 Dec 2026** - Only the light pull is covered: none of the deep-pull items
+      (partners, linked organizations, education programs, facilities, events
+      organized, key outputs). Suggested: 6 shared fields and a Light / Deep column. G
+- [ ] **2 Dec 2026** - "Name in DB" doesn't match the database: the table is `actor`
+      (83 columns) and 50 of the 73 names don't exist (e.g. `other_names` is
+      `alt_names`, `state` is `state_code`, `match_reason` is `why_matched`). N + I
+
+## Ecosystem mapping data (meeting of 2 Dec 2026)
+
+- [ ] **2 Dec 2026** - Organization count doesn't match: 472 in the latest mapping,
+      469 in the email. G
+- [ ] **2 Dec 2026** - The `origin` column shows all three sources (Data Feed,
+      Explore and Map, original spreadsheets) as "imported phase 1". G
+- [ ] **2 Dec 2026** - The import filled one mapping's empty columns from the other's
+      (Fatima Zahra / David): no overlap check in the import code. I
+- [ ] **2 Dec 2026** - Companies and an agency labelled as aggregates (John Deere,
+      Nutrien, Orsted, US Department of Energy) by the early AI enrichment. G
+- [ ] **2 Dec 2026** - Northwestern Chemistry and Chemical and Biological Engineering
+      wrongly merged as one. I
+- [ ] **2 Dec 2026** - One organization in two sectors (e.g. UMC Space) has no agreed
+      representation; links to the Primary Sector rule above. G
+
+## Code and tools
+
+- [ ] **2 Dec 2026** - With `ghus-backend` first on the Python path,
+      `ghus-backend/src/db` hides the platform's `src.db` (`get_readonly_connection`
+      can't be imported). Scripts must put the platform first. N
+- [ ] **2 Dec 2026** - Explore and Map runs (cards, costs, budget approvals) and Review's
+      decisions live in SQLite files on the server's disk (`runs.sqlite3`,
+      `review.sqlite3`, `/var/data` on Render), and the Data Feed's original files too,
+      not in the shared database: no backup with it, and a local server sees different
+      maps. N + I
+- [ ] **2 Dec 2026** - Directory "Attended" (meeting of 20 Oct) has no column and no
+      code yet. N
+- [ ] **2 Dec 2026** - The state-to-region list exists twice: the `region_state` table
+      and `STATE_TO_REGION` in `ghus-backend/agents/common/geography.py`. I
+- [ ] **2 Dec 2026** - Saving a unit (a university's center found for one topic) needs its
+      parent: the Data Feed refuses the whole record when the parent isn't in the Directory
+      (`src/datafeed/service.py:218`, tracker A10), so the unit-per-topic rule of
+      Architecture V2 section 3 can't work yet. N + I
+- [ ] **2 Dec 2026** - A city's coordinates are copied onto `actor.latitude/longitude`
+      when it is matched, and a failed match is saved as a `location_geocode` fact; events
+      and people get no city matching at all. N + I
+
+## New database design vs the current platform (checked 2 Dec 2026)
+
+- [ ] **2 Dec 2026** - The database's safety rules are triggers on the old tables
+      (append-only history, no hard delete except through `purge_door_open`, GHUS notes
+      written only by people, only a person sets Verified or Rejected, no parent loops,
+      allowed link types). The design has none yet: each must be rebuilt on the new
+      tables or Architecture V2's rules are no longer enforced. N + I
+- [ ] **2 Dec 2026** - `architecture_v2_migration_ledger` is not in the design, but
+      AGENTS.md rule 2 requires every migration to be recorded in it. Keep it. N
+- [ ] **2 Dec 2026** - Hubs: the 48 hubs all have their narratives (composition,
+      strategic value, programs and labs, talent, ...; about 20 columns) shown in the
+      Directory and indexed for Ask. The design's `hub` has only a description. G
+- [ ] **2 Dec 2026** - `partnership_profile` (28 organizations: why valuable for UM6P,
+      Africa mandate, budget, entry points, ...) is read by the Directory and Ask
+      (`browse.py:189`, `assemble.py:71`), but the design leaves it out. Keep, move into
+      columns, or archive? G
+- [ ] **2 Dec 2026** - Sources: the web agent records a source per value (`trust_tier`,
+      per-field provenance), the Map a source per card. The design's `record_source` keeps
+      only per-record sources and no `trust_tier`, which hub detection and the enrichment
+      writer use to choose between sources. Suggested: `record_source` with an optional
+      field name, and `source.trust_tier`. N + I
+- [ ] **2 Dec 2026** - The web agent keeps the pages it fetched (`raw_document`, 15 files)
+      and the domains it has seen (`discovered_domain`, 5 files) between its steps; the
+      design drops both. They need a home (a page store in Supabase Storage, and
+      `run.state` or a small table). I
+- [ ] **2 Dec 2026** - The web agent ranks and routes results with scores (`fit_score`,
+      `score_band`, about 23 files). The 25 Nov decision removes scores from what people
+      see; the agent still needs them internally (in `run_item.payload`). I
+- [ ] **2 Dec 2026** - `sector` in the design has only a name, but the code uses its
+      `code` (Data Feed, staging, the Map) and `is_thematic` (8 thematic sectors, 6
+      files). Keep both columns. N
+- [ ] **2 Dec 2026** - Accounts: `app_user` must keep the link to Supabase Auth
+      (`auth.users`, which holds the passwords) and `sessions_valid_after` (signing out
+      everywhere); notifications keep `dedupe_key`, usage keeps `cost_basis` and
+      `trigger`. N
+- [ ] **2 Dec 2026** - Rule 1: only `promote.py` and `decisions.py` may write records. Every
+      new table a save touches (record, change_log, record_source, relationship, decision)
+      must be written by those two only, and their "permitted writes" tests rewritten. I
+- [ ] **2 Dec 2026** - Rule 5: `aggregate` must stay out of the categories and of every
+      list given to the agents when the data is moved (aggregates are set aside today). N + I
+- [ ] **2 Dec 2026** - Every reader and writer of the current tables changes: at least 63
+      code files query them directly, plus 48 test files, plus the legacy Streamlit `app.py`, which would stop
+      working. N + I
+
+## Connections between the platform and the database (checked 2 Dec 2026)
+
+- [ ] **2 Dec 2026** - Every connection uses the `postgres` superuser: Render's one
+      `DATABASE_URL` and all five local settings (`DATABASE_URL`,
+      `DISCOVERY_REQUESTS_DATABASE_URL`, `REVIEW_ADMISSION_DATABASE_URL`,
+      `DATAFEED_DATABASE_URL`, `COPY_DATABASE_URL`). The "least-privilege writer role" in
+      `.env.example` is not used, and the `rag_readonly` role can read no table. Ask's
+      AI-written SQL is held back only by the session being read-only. I
+- [ ] **2 Dec 2026** - Ask's router gives the AI a written description of the tables
+      (`src/router.py`, `SCHEMA`: actor_read, hub, hub_actor, event, partnership_profile,
+      the status and region codes, "USA vs United States"). It must be rewritten for the new
+      tables, or every structured question fails. N
+- [ ] **2 Dec 2026** - The backend reaches the database through SQLAlchemy models (62
+      tables described in `ghus-backend/src/db/models.py` and `models_v2.py`); they must be
+      rewritten for the new tables. I
+- [ ] **2 Dec 2026** - Neither connection sets a schema: the code uses bare table names
+      (`public`) and `compass.` names for accounts (about 89 places). Putting the new
+      tables in a new schema means setting it in `src/db.py` and
+      `ghus-backend/src/db/session.py`, and changing the `compass.` names. N + I
+- [ ] **2 Dec 2026** - Logins: Supabase Auth's `auth.users` (5 accounts) is linked to
+      `compass.user_profile` by user id. The ids must be copied as they are, or nobody can
+      sign in after the switch. N
+- [ ] **2 Dec 2026** - Supabase turns row security on for every new table (`ensure_rls`),
+      and the public schema is open to Supabase's web API (2 tables have read policies for
+      signed-in users). Fine while the platform connects as `postgres`; decide whether the
+      new schema is exposed to that API at all. N + I
+- [ ] **2 Dec 2026** - Moving the Data Feed's files to Supabase Storage needs a Storage key
+      on Render, which today has only `DATABASE_URL`, the AI keys and the data folder. N
+- [ ] **2 Dec 2026** - To rebuild on the new tables: the `vector` extension and Ask's
+      embedding index, and today's 161 indexes and 709 foreign-key, check and unique
+      constraints (only those the new tables need). N + I
+
+## Approved field definitions (Field definitions.xlsx, in the code since 2 Dec 2026)
+
+Ismail's commit `0e168e9` brought GHUS's "Field definitions.xlsx" into
+`ghus-backend/agents/collection/definitions/field_definitions.json` (157 fields:
+organizations 75 light + 37 deep, events 27, people 18). Found while starting the build:
+
+- [ ] **3 Dec 2026** - Startup: TRL is in the approved definitions, though TRL was removed
+      on 24 Nov and its column deleted (770). G
+- [ ] **3 Dec 2026** - Organizations have both Topics and Technical Focus, which describe
+      the same thing ("narrower than its sector"). G
+- [ ] **3 Dec 2026** - No Hub and no Spinout Of field for organizations (Architecture V2
+      5.1 and section 6). G
+- [ ] **3 Dec 2026** - Events and people have no Why it matched and no Sources in the
+      approved definitions; organizations have both (`match_reason`, `match_strength`,
+      `source_urls`). The agent list (`docs/COMPASS_DATA_FIELDS_FOR_AGENT.md`) has them for
+      all three. G
+- [ ] **3 Dec 2026** - The deep pull is 37 fields per category (e.g. `spinouts`,
+      `recurring_events`, `key_reports`), not the 6 shared fields suggested on 2 Dec: the new
+      design's columns must follow the approved list. N
+- [ ] **3 Dec 2026** - Dates in the approved definitions are MM/DD/YYYY; the Map and the
+      database use YYYY-MM-DD (see "Explore and Map vs the document"). N + I
+
+## Reference lists for the new database (checked 3 Dec 2026; 003 applied the same day, sectors left for later)
+
+- [ ] **3 Dec 2026** - Sector names differ between the field definitions and the live
+      `sector` table: the organization definition says "Healthcare" is Health, while the
+      event and people definitions use "Healthcare" and the live table says "Healthcare";
+      the definitions say "Energy", the live table says "Energy Transition". One spelling
+      must be chosen before the new `sector` list is filled. N
+- [ ] **3 Dec 2026** - "Artificial Intelligence" and "Sustainability" are live sectors,
+      but the definitions say a sector is a field, not a subject; they may be topics. The
+      examples "Finance" and "Education" are not on the live list. N
+- [x] **3 Dec 2026** - The live `actor_category_type_definition` has 106 types, of which
+      37 are old inactive ones (e.g. "Testbed", "Health system"); only the 69 active ones,
+      which match the field definitions, went into the new `category_type` (migration 003). N
+- [ ] **3 Dec 2026** - The state list has 50 states + DC only: an organization in Puerto
+      Rico or another territory cannot get a state or region. N
+- [x] **3 Dec 2026** - Migration 002 made a city name unique per state, but the Census list
+      has 84 pairs of different places with the same name in one state (two "Mount Olive" in
+      Alabama). Migration 003 drops that rule; the Census ID stays unique. N
+- [ ] **3 Dec 2026** - Because of those 84 pairs, a city name and state alone cannot always
+      pick one place: the save must choose (e.g. the one with the larger population, or ask
+      the reviewer) when `city_id` is set. N
+
+## City and state in the new database (checked 3 Dec 2026)
+
+- [ ] **3 Dec 2026** - State other spellings are only the full name and the code
+      ("arizona", "az"), plus 7 for DC: abbreviations such as "Ariz.", "Calif.", "Mass.",
+      "N.Y." are not recognized. (I said on 3 Dec that "Ariz." works: it does not.) N
+- [ ] **3 Dec 2026** - Some city names are the Census names, not the names people use:
+      "Urban Honolulu", "Nashville-Davidson", "Louisville/Jefferson County metro
+      government", "Lexington-Fayette", "Athens-Clarke County", "Augusta-Richmond County",
+      "Boise City", "San Buenaventura (Ventura)", "El Paso de Robles (Paso Robles)". They
+      would show this way in the City filter. N
+- [ ] **3 Dec 2026** - The live matching key (`normalized_name`) drops "City" and "Village",
+      so 251 pairs share a key ("Hot Springs" and "Hot Springs Village", "Lake City" and
+      "Lake Village"): matching on the key alone can pick the wrong place. Match the exact
+      name first. N
+- [ ] **3 Dec 2026** - 76 of the 867 live organizations with a city and state have a city
+      that is not on the Census list: "New York City" (33, Census says "New York"),
+      "Urbana-Champaign" (14, two cities), "Washington D.C.", "St Louis", "Pittsburg" (typo),
+      several cities in one field ("Tampa / Mulberry", "Houston / Galveston / ..."), a long
+      sentence in Idaho, and sites that are not Census places (Research Triangle Park,
+      University Park, Upton, Abbott Park, Thacker Pass, Bingham Canyon, Clayton Valley).
+      Some New England towns are missing too (Norwell, Natick): they are Census "county
+      subdivisions", not "places". N
+- [ ] **3 Dec 2026** - In the new design an organization gets its map position only from
+      `city_id` (no latitude/longitude column): every organization whose city is not on the
+      list falls off the map (826 live organizations have coordinates today). N
+- [ ] **3 Dec 2026** - Live data errors to fix during the copy: "Fishers, NY" (Fishers is in
+      Indiana), "Boston, TX", "Atlanta. GA" as a city. N
+- [ ] **3 Dec 2026** - Live `actor.country` is "USA" for 899 organizations; the new tables
+      refuse "USA", so the copy must write "United States". N
+- [ ] **3 Dec 2026** - Nothing stops a `city_id` from another state (city Phoenix, AZ on a
+      record whose state is MA), and nothing stops a state on a record whose country is not
+      the United States. N
+- [ ] **3 Dec 2026** - `organization.region` is a free-text column filled by hand or code,
+      though the definition says it is set automatically from the State; it can drift from
+      the state. Events and people have no region column at all (live `event` has one). N
