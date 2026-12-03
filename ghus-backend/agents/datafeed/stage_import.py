@@ -962,11 +962,11 @@ def staged_run(session, run_id: str) -> tuple[dict, dict]:
 # which was more than an import needs) and $0.60 per event or person (room for eight
 # pages and two searches). Each record gets at most its own share.
 COMPLETION_USD = {"actor": 1.00, "event": 0.60, "person": 0.60}
-COMPLETION_MAX_USD = 60.0
+COMPLETION_MAX_USD = 20.0  # GHUS, 3 Dec 2026
 
 
 def completion_cap(record_type: str, count: int) -> float:
-    """The ceiling for one import's Complete and Update: at least $0.50, at most $60."""
+    """The ceiling for one import's Complete and Update: at least $0.50, at most $20."""
     return round(min(COMPLETION_MAX_USD,
                      max(0.5, count * COMPLETION_USD.get(record_type, 0.60))), 2)
 

@@ -221,7 +221,7 @@ def test_every_record_type_waits_for_complete_and_update_and_the_cap_grows():
     assert stage_import.completion_cap("actor", 10) == 10.0
     assert stage_import.completion_cap("event", 2) == 1.2
     assert stage_import.completion_cap("person", 1) == 0.6
-    assert stage_import.completion_cap("actor", 1000) == 60.0
+    assert stage_import.completion_cap("actor", 1000) == 20.0
     source = (stage_import.__file__ and open(stage_import.__file__, encoding="utf-8").read())
     # Each organization is read within its own $1 share.
     assert 'cap = min(COMPLETION_USD["actor"], float(limits["max_usd_per_actor"]), left)' in source

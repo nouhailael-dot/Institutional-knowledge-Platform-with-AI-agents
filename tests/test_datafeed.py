@@ -716,7 +716,7 @@ def test_the_completion_ceiling_is_the_same_in_the_platform_and_the_backend():
     assert values == {"COMPLETION_USD": module.COMPLETION_USD,
                       "COMPLETION_MAX_USD": module.COMPLETION_MAX_USD}
     assert module.enrichment_cap(10, "actor") == 10.0 and module.enrichment_cap(3, "person") == 1.8
-    assert module.enrichment_cap(1000, "event") == 60.0
+    assert module.enrichment_cap(1000, "event") == 20.0
 
 
 def test_ai_enrichment_runs_only_when_the_uploader_ticks_it(service):

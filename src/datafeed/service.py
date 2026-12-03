@@ -53,11 +53,11 @@ ATTESTATIONS = {
 # Set by GHUS on 3 Dec 2026: $1 per organization, $0.60 per event or person; the same
 # figures as the backend's stage_import.COMPLETION_USD (tests/test_datafeed.py checks).
 COMPLETION_USD = {"actor": 1.00, "event": 0.60, "person": 0.60}
-COMPLETION_MAX_USD = 60.0
+COMPLETION_MAX_USD = 20.0  # GHUS, 3 Dec 2026
 
 
 def enrichment_cap(count: int, record_type: str = "actor") -> float:
-    """Complete and Update's ceiling for an import: at least $0.50, at most $60."""
+    """Complete and Update's ceiling for an import: at least $0.50, at most $20."""
     return round(min(COMPLETION_MAX_USD,
                      max(0.5, count * COMPLETION_USD.get(record_type, 0.60))), 2)
 # The Excel file behind Import history's example card (page: EXAMPLE_IMPORT).
