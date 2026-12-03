@@ -690,9 +690,9 @@ def test_a_directory_import_is_stored_and_organizations_are_completed_first(serv
     assert batch["admission"] == "directory" and batch["attestation"]["authorized"] is True
     assert "stored in the Ecosystem Directory" in batch["attestation"]["text"]
     # Complete and Update (2 Dec 2026): stored, then each organization is read like an
-    # update, within a capped spend ($1.50 per organization).
-    assert done["enriching"] == {"started": True, "max_usd": 1.5}
-    assert service.bridge.enriched == ("00000000-0000-0000-0000-00000000abcd", 1.5)
+    # update, within a capped spend ($1 per organization).
+    assert done["enriching"] == {"started": True, "max_usd": 1.0}
+    assert service.bridge.enriched == ("00000000-0000-0000-0000-00000000abcd", 1.0)
     people = service.validate_manual("person", [{"first_name": "Ana", "last_name": "Ruiz",
                                                  "affiliation": "University of Arizona",
                                                  "linkedin_url": "https://www.linkedin.com/in/ana-t"}])
@@ -715,7 +715,8 @@ def test_the_completion_ceiling_is_the_same_in_the_platform_and_the_backend():
               and getattr(node.targets[0], "id", "") in ("COMPLETION_USD", "COMPLETION_MAX_USD")}
     assert values == {"COMPLETION_USD": module.COMPLETION_USD,
                       "COMPLETION_MAX_USD": module.COMPLETION_MAX_USD}
-    assert module.enrichment_cap(10, "actor") == 15.0 and module.enrichment_cap(1000, "event") == 60.0
+    assert module.enrichment_cap(10, "actor") == 10.0 and module.enrichment_cap(3, "person") == 1.8
+    assert module.enrichment_cap(1000, "event") == 60.0
 
 
 def test_ai_enrichment_runs_only_when_the_uploader_ticks_it(service):

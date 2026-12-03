@@ -958,17 +958,17 @@ def staged_run(session, run_id: str) -> tuple[dict, dict]:
 # What an import's Complete and Update may spend, per record (GHUS, 2 Dec 2026: "very
 # good and reliable data"; an organization is read like an update - own site,
 # registers, searches - so it costs more than an event or a person).
-# Raised the same day (GHUS: "upgrade the cost ceiling"): an organization gets the
-# update agent's whole per-organization budget (max_usd_per_actor), so its read is
-# never cut short; an event or a person, eight pages and two searches.
-COMPLETION_USD = {"actor": 1.50, "event": 0.40, "person": 0.40}
+# Set by GHUS on 3 Dec 2026: $1 per organization (below the update agent's $1.50,
+# which was more than an import needs) and $0.60 per event or person (room for eight
+# pages and two searches). Each record gets at most its own share.
+COMPLETION_USD = {"actor": 1.00, "event": 0.60, "person": 0.60}
 COMPLETION_MAX_USD = 60.0
 
 
 def completion_cap(record_type: str, count: int) -> float:
     """The ceiling for one import's Complete and Update: at least $0.50, at most $60."""
     return round(min(COMPLETION_MAX_USD,
-                     max(0.5, count * COMPLETION_USD.get(record_type, 0.40))), 2)
+                     max(0.5, count * COMPLETION_USD.get(record_type, 0.60))), 2)
 
 
 def _record_reader(config: dict, max_usd: float):
@@ -1059,7 +1059,8 @@ def _update_organizations(session, admissions: list[dict], *, max_usd: float,
             reports.append({"row_number": item.get("row_number"), "status": "not_reached",
                             "reason": f"The ${max_usd:.2f} ceiling was reached."})
             continue
-        cap = min(float(limits["max_usd_per_actor"]), left)
+        # Each organization gets at most its own share, so one cannot use up the others'.
+        cap = min(COMPLETION_USD["actor"], float(limits["max_usd_per_actor"]), left)
         try:
             check = actor_updates.check_update(
                 session, actor_id=actor_id, scope="general", max_usd=cap, config=config,
