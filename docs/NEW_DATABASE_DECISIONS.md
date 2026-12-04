@@ -79,3 +79,4 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 4 Dec | `9ff8f45` | Migration 005, migration 004 draft, the sample copy script, connection and page reports |
 | 4 Dec | `5be33d7` | Ask COMPASS on the new database (`src/db.py`, `assemble.py`, `embed.py`, `retrieve.py`, `router.py`) |
 | 4 Dec | `bc15ed3` | Ecosystem Directory lists and card on the new database (`src/browse.py`) |
+| 4 Dec | `3ee4fa1` | Migrations 004 (with history kept) and 006 applied, sample wipe with the rules on, this decision log |
