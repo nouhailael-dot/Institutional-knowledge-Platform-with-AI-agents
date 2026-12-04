@@ -109,11 +109,15 @@ def estimate(states, store: Store, catalog: Catalog, batch: bool) -> dict:
     }
 
 
-def parse_rows(text: str | None) -> tuple[int, int] | None:
+def parse_rows(text: str | None) -> set[int] | None:
+    """Spreadsheet rows: "2-26", or a list such as "40,77,130-132"."""
     if not text:
         return None
-    a, _, b = text.partition("-")
-    return int(a), int(b or a)
+    rows: set[int] = set()
+    for part in text.split(","):
+        a, _, b = part.strip().partition("-")
+        rows.update(range(int(a), int(b or a) + 1))
+    return rows
 
 
 def api_key() -> str:
@@ -132,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("input", type=Path)
     ap.add_argument("--sheet", default="Organizations")
-    ap.add_argument("--rows", help="spreadsheet rows, e.g. 2-26")
+    ap.add_argument("--rows", help="spreadsheet rows, e.g. 2-26 or 40,77,130-132")
     ap.add_argument("--limit", type=int, help="first N organizations only")
     ap.add_argument("--out", type=Path, help="enriched copy (default: <input>_AI_Enriched.xlsx)")
     ap.add_argument("--run-dir", type=Path, help="progress folder (default: ~/GHUS-data/...)")

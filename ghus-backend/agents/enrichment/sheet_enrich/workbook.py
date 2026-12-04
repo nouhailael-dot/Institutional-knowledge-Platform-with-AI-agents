@@ -17,7 +17,7 @@ REPORT_SHEETS = ("AI evidence", "AI proposed changes", "AI not written",
 
 
 def read_orgs(path: Path, sheet: str = "Organizations",
-              rows: tuple[int, int] | None = None) -> list[OrgState]:
+              rows: set[int] | None = None) -> list[OrgState]:
     """One state per organization; duplicate rows of the same organization share it."""
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     ws = wb[sheet]
@@ -25,7 +25,7 @@ def read_orgs(path: Path, sheet: str = "Organizations",
     header = [str(h).strip() if h is not None else "" for h in next(it)]
     states: dict[str, OrgState] = {}
     for n, raw in enumerate(it, start=2):
-        if rows and not rows[0] <= n <= rows[1]:
+        if rows and n not in rows:
             continue
         values = {h: v for h, v in zip(header, raw) if h}
         name = str(values.get("name") or "").strip()

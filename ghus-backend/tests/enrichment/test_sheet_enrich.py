@@ -534,3 +534,11 @@ def test_fetched_pages_are_read_from_the_tool_result_block():
     result = cc.CallResult()
     cc.read_message(message, result)
     assert result.fetched == []
+
+
+def test_rows_can_be_a_list_of_rows_and_ranges():
+    from agents.enrichment.sheet_enrich.__main__ import parse_rows
+
+    assert parse_rows("2-4") == {2, 3, 4}
+    assert parse_rows("40, 77,130-131") == {40, 77, 130, 131}
+    assert parse_rows(None) is None

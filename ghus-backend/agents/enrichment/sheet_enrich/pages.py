@@ -156,13 +156,16 @@ class Fetcher:
             return self.cache[key]
         today = today or datetime.now(UTC).date()
         result: tuple[Page, str] = (Page(url, "", "", "error"), "")
-        try:
-            self._wait_turn(ARCHIVE_API)
-            resp = self.session.get(ARCHIVE_API, timeout=30, params={
-                "url": url, "timestamp": today.strftime("%Y%m%d")})
-            snap = (resp.json().get("archived_snapshots") or {}).get("closest") or {}
-        except (requests.RequestException, ValueError):
-            snap = {}
+        snap: dict = {}
+        for _ in range(2):  # the lookup service is often slow: one retry
+            try:
+                self._wait_turn(ARCHIVE_API)
+                resp = self.session.get(ARCHIVE_API, timeout=30, params={
+                    "url": url, "timestamp": today.strftime("%Y%m%d")})
+                snap = (resp.json().get("archived_snapshots") or {}).get("closest") or {}
+                break
+            except (requests.RequestException, ValueError):
+                continue
         stamp = str(snap.get("timestamp", ""))
         if snap.get("available") and str(snap.get("status")) == "200" and len(stamp) >= 8:
             taken = date(int(stamp[:4]), int(stamp[4:6]), int(stamp[6:8]))
