@@ -1,0 +1,382 @@
+"""Sheet enrichment agent: no network, no Claude (fake fetcher and fake callers)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import openpyxl
+import pytest
+import yaml
+
+from agents.enrichment.sheet_enrich import claude_calls as cc
+from agents.enrichment.sheet_enrich.__main__ import estimate, main
+from agents.enrichment.sheet_enrich.catalog import (
+    NON_US_REGION,
+    Catalog,
+    derive_region,
+    reader_schema,
+)
+from agents.enrichment.sheet_enrich.pages import (
+    Fetcher,
+    Page,
+    html_to_text,
+    pick_links,
+    quote_on_page,
+)
+from agents.enrichment.sheet_enrich.pipeline import (
+    BudgetStop,
+    OrgState,
+    Pipeline,
+    Settings,
+    Store,
+    decide,
+    names_org,
+)
+from agents.enrichment.sheet_enrich.workbook import read_orgs, write_output
+
+COMMON = ["name", "other_names", "website", "description", "category", "category_type",
+          "classification_note", "primary_sector", "parent_organization", "city", "state",
+          "region", "country", "is_multi_location", "other_locations", "source_urls",
+          "match_reason", "funding_signal", "funding_summary", "ghus_notes"]
+STARTUP = ["founding_year", "funding_stage"]
+
+
+@pytest.fixture()
+def catalog(tmp_path: Path) -> Catalog:
+    fields = [{"record_type": "actor", "layer": "light", "category": "*", "section": "s",
+               "label": k.title(), "doc_key": k, "definition": f"The {k}."} for k in COMMON]
+    fields += [{"record_type": "actor", "layer": "light", "category": "startup",
+                "section": "s", "label": k.title(), "doc_key": k, "definition": f"The {k}."}
+               for k in STARTUP]
+    fields.append({"record_type": "actor", "layer": "deep", "category": "*", "section": "s",
+                   "label": "Deep", "doc_key": "deep_only", "definition": "Deep."})
+    (tmp_path / "defs.json").write_text(json.dumps({"fields": fields}), encoding="utf-8")
+    cats = {"version": "t", "categories": [
+        {"code": "startup", "label": "Startup", "definition": "A young company.",
+         "types": [{"code": "a", "label": "Venture-backed", "meaning": "m"},
+                   {"code": "na", "label": "Not Applicable", "meaning": "m"}]},
+        {"code": "company", "label": "Company / Corporate Actor", "definition": "A company.",
+         "types": [{"code": "p", "label": "Public Company", "meaning": "m"}]}]}
+    (tmp_path / "cats.yaml").write_text(yaml.safe_dump(cats), encoding="utf-8")
+    return Catalog.load(tmp_path / "defs.json", tmp_path / "cats.yaml")
+
+
+HOME = """<html><head><title>Acme Water Inc. | Home</title></head><body>
+<nav>Menu</nav><h1>Acme Water</h1>
+<p>Acme Water builds solar desalination units for farms.</p>
+<p>Founded in 2019 in Tucson, Arizona.</p>
+<a href="/about">About us</a><a href="/news/press">Press</a>
+<a href="/login">Log in</a><a href="/report.pdf">Report</a>
+<a href="https://other.org/about">Partner</a></body></html>"""
+ABOUT = """<html><head><title>About Acme Water</title></head><body>
+<p>Acme Water raised a $4 million seed round led by Example Ventures in 2023.</p>
+</body></html>"""
+
+
+class FakeFetcher(Fetcher):
+    def __init__(self, sites: dict[str, str]):
+        super().__init__()
+        self.sites = sites
+
+    def get(self, url):
+        html = self.sites.get(url.rstrip("/"))
+        if html is None:
+            return Page(url, "", "", "error"), ""
+        title, text = html_to_text(html)
+        return Page(url, title, text), html
+
+
+class FakeCaller:
+    batch = False
+
+    def __init__(self, answers):
+        self.answers, self.sent = answers, []
+
+    def run(self, requests):
+        out = {}
+        for cid, params in requests.items():
+            self.sent.append(params)
+            kind = ("check" if params["model"] == cc.CHECKER_MODEL else
+                    "classify" if "category" in json.dumps(
+                        params.get("output_config", {}).get("format", {}))
+                    and "fields" not in json.dumps(params.get("output_config", {}))
+                    else "search" if params.get("tools") else "read")
+            answer = self.answers.get(kind, {})
+            out[cid] = cc.CallResult(text=json.dumps(answer), cost_usd=0.05)
+        return out
+
+
+def _state(**values) -> OrgState:
+    base = {"name": "Acme Water", "website": "https://acme.example", "category": "Startup"}
+    base.update(values)
+    return OrgState(key="acme", name=base["name"], rows=[2], values=base,
+                    website=base["website"], category=base["category"])
+
+
+# --- catalog ----------------------------------------------------------------
+def test_reader_never_asks_for_names_notes_or_derived_fields(catalog):
+    keys = catalog.read_keys("startup")
+    for k in ("name", "ghus_notes", "region", "source_urls", "is_multi_location",
+              "category", "website"):
+        assert k not in keys
+    assert {"description", "founding_year", "funding_stage"} <= set(keys)
+    assert "deep_only" not in catalog.fields
+    schema = reader_schema(keys)
+    assert schema["properties"]["fields"]["items"]["properties"]["key"]["enum"] == keys
+
+
+def test_not_applicable_is_never_offered(catalog):
+    assert catalog.category_by_label("startup").type_labels == ["Venture-backed"]
+
+
+def test_region_comes_from_the_state():
+    assert derive_region("United States", "Arizona") == "Mountain West / Rocky Mountain"
+    assert derive_region("USA", "TX") == "South Central / Texas Gulf"
+    assert derive_region("India", "Maharashtra") == NON_US_REGION
+    assert derive_region("", "Ohio") == "Midwest / Great Lakes"
+    assert derive_region("United States", "") is None
+
+
+# --- pages ------------------------------------------------------------------
+def test_links_stay_on_the_site_and_skip_logins_and_files():
+    links = pick_links(HOME, "https://acme.example")
+    assert links == ["https://acme.example/about", "https://acme.example/news/press"]
+
+
+def test_quotes_are_matched_despite_formatting():
+    _, text = html_to_text(HOME)
+    assert quote_on_page("Acme Water builds solar desalination units for farms.", text)
+    assert quote_on_page("acme water builds  solar desalination units for farms", text)
+    assert not quote_on_page("Acme Water operates in 40 countries.", text)
+    assert not quote_on_page("Acme", text)  # too short to prove anything
+
+
+def test_a_website_must_name_the_organization():
+    page = Page("https://acme.example", "Acme Water Inc. | Home", "Solar desalination")
+    assert names_org("Acme Water", None, page)
+    assert names_org("Tucson Desal Lab (TDL)", None, Page("u", "TDL home", ""))
+    assert not names_org("Blue River Technology", None,
+                         Page("u", "CB Insights", "Company profiles"))
+
+
+# --- cost -------------------------------------------------------------------
+def test_cost_counts_cache_search_and_batch_discount():
+    usage = SimpleNamespace(input_tokens=10_000, output_tokens=2_000,
+                            cache_creation_input_tokens=0, cache_read_input_tokens=5_000,
+                            server_tool_use=SimpleNamespace(web_search_requests=2))
+    usd, counts = cc.usage_cost(cc.READER_MODEL, usage)
+    assert usd == pytest.approx(0.02 + 0.02 + 0.0005 + 0.02)
+    assert counts["web_search_requests"] == 2
+    usd_batch, _ = cc.usage_cost(cc.CHECKER_MODEL, {"input_tokens": 1_000_000}, batch=True)
+    assert usd_batch == pytest.approx(2.0)
+
+
+def test_lenient_json_takes_the_last_object():
+    text = 'I searched. {"a": 1} Final: {"website": "https://x.org", "other_pages": []}'
+    assert cc.parse_json(text)["website"] == "https://x.org"
+    assert cc.parse_json("no json") is None
+
+
+def test_requests_use_the_right_models_and_settings(catalog):
+    cat = catalog.category_by_label("Startup")
+    read = cc.reader_request(catalog, cat, "Acme", {"name": "Acme"}, "<page/>",
+                             catalog.read_keys("startup"))
+    assert read["model"] == "claude-sonnet-5-5"
+    assert read["thinking"] == {"type": "between_tools"}
+    assert read["system"][0]["cache_control"] == {"type": "ephemeral"}
+    check = cc.check_request(catalog, "Acme", [{"key": "description", "value": "x"}])
+    assert check["model"] == "claude-opus-5-5"
+    assert "thinking" not in check  # always on for Opus 5.5
+    assert cc.identity_request("Acme", {})["tools"][0]["type"] == "web_search_20260209"
+
+
+# --- the pipeline -----------------------------------------------------------
+ANSWERS = {
+    "read": {"pages_are_about_this_organization": True, "fields": [
+        {"key": "description", "value": "Acme Water builds solar desalination units for farms.",
+         "evidence": [{"url": "https://acme.example",
+                       "quote": "Acme Water builds solar desalination units for farms."}]},
+        {"key": "city", "value": "Tucson", "evidence": [
+            {"url": "https://acme.example", "quote": "Founded in 2019 in Tucson, Arizona."}]},
+        {"key": "state", "value": "Arizona", "evidence": [
+            {"url": "https://acme.example", "quote": "Founded in 2019 in Tucson, Arizona."}]},
+        {"key": "country", "value": "United States", "evidence": [
+            {"url": "https://acme.example", "quote": "Founded in 2019 in Tucson, Arizona."}]},
+        {"key": "founding_year", "value": "2018", "evidence": [
+            {"url": "https://acme.example", "quote": "Founded in 2019 in Tucson, Arizona."}]},
+        {"key": "funding_stage", "value": "Seed", "evidence": [
+            {"url": "https://acme.example/about",
+             "quote": "Acme Water raised a $4 million seed round led by Example Ventures in 2023."}]},
+        {"key": "parent_organization", "value": "Big Water Corp", "evidence": [
+            {"url": "https://acme.example", "quote": "Acme Water is a subsidiary of Big Water."}]},
+        {"key": "primary_sector", "value": "Water", "evidence": [
+            {"url": "https://acme.example",
+             "quote": "Acme Water builds solar desalination units for farms."}]},
+        {"key": "funding_signal", "value": "Equity round (seed): $4 million, Example Ventures, 2023",
+         "evidence": [{"url": "https://acme.example/about",
+                       "quote": "Acme Water raised a $4 million seed round led by Example Ventures in 2023."}]},
+        {"key": "funding_summary", "value": "A $4 million seed round in 2023.",
+         "evidence": [{"url": "https://acme.example/about",
+                       "quote": "Acme Water raised a $4 million seed round led by Example Ventures in 2023."}]},
+    ]},
+    "check": {"verdicts": [
+        {"key": "description", "verdict": "keep", "corrected_value": "", "reason": "stated"},
+        {"key": "founding_year", "verdict": "correct", "corrected_value": "2019",
+         "reason": "the quote says 2019"},
+        {"key": "funding_stage", "verdict": "keep", "corrected_value": "", "reason": "seed"},
+        {"key": "funding_signal", "verdict": "reject", "corrected_value": "",
+         "reason": "test rejection"},
+        {"key": "funding_summary", "verdict": "keep", "corrected_value": "", "reason": "ok"},
+    ]},
+    "search": {"fields": []},
+}
+
+
+def _pipeline(catalog, tmp_path, answers=ANSWERS, **settings):
+    fetcher = FakeFetcher({"https://acme.example": HOME, "https://acme.example/about": ABOUT,
+                           "https://acme.example/news/press": ABOUT})
+    caller = FakeCaller(answers)
+    pipe = Pipeline(catalog, Store(tmp_path / "run"), fetcher, live_caller=caller,
+                    settings=Settings(live=True, **settings), log=lambda m: None)
+    return pipe, caller
+
+
+def test_only_checked_and_quoted_values_are_written(catalog, tmp_path):
+    pipe, caller = _pipeline(catalog, tmp_path)
+    state = _state(primary_sector="Agriculture", ghus_notes="Kept by people")
+    pipe.run([state])
+    d = {x.key: x for x in decide(state, catalog)}
+
+    assert d["description"].status == "written"
+    assert d["city"].status == "written" and d["city"].value == "Tucson"
+    assert d["founding_year"].value == "2019"          # corrected by Opus
+    assert d["funding_stage"].status == "written"
+    assert d["parent_organization"].status == "not_written"   # quote is not on the page
+    assert d["parent_organization"].why == "quote not found on the page"
+    assert d["funding_signal"].status == "not_written"        # rejected by Opus
+    assert d["funding_summary"].status == "not_written"       # depends on funding_signal
+    assert d["primary_sector"].status == "proposed"           # never overwrites a cell
+    assert d["region"].value == "Mountain West / Rocky Mountain"
+    assert "https://acme.example/about" in d["source_urls"].value
+    assert "ghus_notes" not in d
+    models = [p["model"] for p in caller.sent]
+    assert models.count("claude-opus-5-5") == 1
+    assert "classify" not in state.costs and "identity" not in state.costs
+
+
+def test_runs_resume_without_paying_twice(catalog, tmp_path):
+    pipe, caller = _pipeline(catalog, tmp_path)
+    state = _state()
+    pipe.run([state])
+    sent = len(caller.sent)
+    again = pipe.store.load("acme")
+    pipe.run([again])
+    assert len(caller.sent) == sent
+    assert again.spent == state.spent
+
+
+def test_budget_stops_the_run(catalog, tmp_path):
+    pipe, _ = _pipeline(catalog, tmp_path, budget_usd=0.0)
+    with pytest.raises(BudgetStop):
+        pipe.run([_state()])
+
+
+def test_a_type_outside_the_category_list_is_refused(catalog, tmp_path):
+    answers = dict(ANSWERS)
+    answers["read"] = {"pages_are_about_this_organization": True, "fields": [
+        {"key": "category_type", "value": "Not Applicable", "evidence": []}]}
+    pipe, _ = _pipeline(catalog, tmp_path, answers=answers)
+    state = _state()
+    pipe.run([state])
+    assert "category_type" not in state.findings
+    assert state.rejected[0]["why"] == "not a type of the category"
+
+
+def test_pages_about_someone_else_give_nothing(catalog, tmp_path):
+    answers = dict(ANSWERS)
+    answers["read"] = {"pages_are_about_this_organization": False,
+                       "fields": ANSWERS["read"]["fields"]}
+    pipe, _ = _pipeline(catalog, tmp_path, answers=answers)
+    state = _state()
+    pipe.run([state])
+    assert not state.findings
+
+
+# --- workbook ---------------------------------------------------------------
+def _sheet(path: Path) -> None:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Organizations"
+    ws.append(COMMON + STARTUP)
+    row = {k: None for k in COMMON + STARTUP}
+    row.update(name="Acme Water", website="https://acme.example", category="Startup",
+               primary_sector="Agriculture", ghus_notes="Kept by people")
+    ws.append([row[k] for k in COMMON + STARTUP])
+    ws.append([row[k] for k in COMMON + STARTUP])  # duplicate row of the same org
+    wb.save(path)
+
+
+def test_the_enriched_copy_fills_empty_cells_only(catalog, tmp_path):
+    src = tmp_path / "orgs.xlsx"
+    _sheet(src)
+    states = read_orgs(src)
+    assert len(states) == 1 and states[0].rows == [2, 3]
+    pipe, _ = _pipeline(catalog, tmp_path)
+    pipe.run(states)
+    out = tmp_path / "orgs_AI_Enriched.xlsx"
+    counts = write_output(src, out, "Organizations", catalog,
+                          [(s, decide(s, catalog)) for s in states])
+    assert counts["written"] >= 5
+    ws = openpyxl.load_workbook(out)["Organizations"]
+    header = {c.value: c.column for c in ws[1]}
+    for r in (2, 3):
+        assert ws.cell(r, header["city"]).value == "Tucson"
+        assert ws.cell(r, header["primary_sector"]).value == "Agriculture"
+        assert ws.cell(r, header["ghus_notes"]).value == "Kept by people"
+    wb = openpyxl.load_workbook(out)
+    assert {"AI evidence", "AI proposed changes", "AI not written", "AI completeness",
+            "AI run cost"} <= set(wb.sheetnames)
+    with pytest.raises(ValueError):
+        write_output(src, src, "Organizations", catalog, [])
+    # The source is untouched.
+    assert openpyxl.load_workbook(src)["Organizations"].cell(2, header["city"]).value is None
+
+
+def test_dry_run_calls_no_model_and_writes_no_copy(catalog, tmp_path, monkeypatch):
+    src = tmp_path / "orgs.xlsx"
+    _sheet(src)
+    defs, cats = tmp_path / "defs.json", tmp_path / "cats.yaml"
+    monkeypatch.setattr("agents.enrichment.sheet_enrich.__main__.Fetcher",
+                        lambda: FakeFetcher({"https://acme.example": HOME}))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    run = tmp_path / "run"
+    assert main([str(src), "--run-dir", str(run), "--definitions", str(defs),
+                 "--categories", str(cats)]) == 0
+    result = json.loads((run / "estimate.json").read_text(encoding="utf-8"))
+    assert result["organizations"] == 1 and result["total_usd"] > 0
+    assert not (tmp_path / "orgs_AI_Enriched.xlsx").exists()
+
+
+def test_estimate_is_cheaper_with_batch(catalog, tmp_path):
+    store = Store(tmp_path / "run")
+    states = [_state(), _state(website="", category="")]
+    states[1].key, states[1].website, states[1].category = "other", "", ""
+    live = estimate(states, store, catalog, batch=False)["total_usd"]
+    batch = estimate(states, store, catalog, batch=True)["total_usd"]
+    assert 0 < batch < live
+
+
+def test_other_subdomains_are_other_units():
+    html = ('<a href="https://mnrc.ucdavis.edu/about">MNRC</a>'
+            '<a href="https://www.ucdavis.edu/about">About</a>')
+    assert pick_links(html, "https://www.ucdavis.edu") == ["https://www.ucdavis.edu/about"]
+
+
+def test_a_dry_run_leaves_sites_without_a_website_for_the_live_run(catalog, tmp_path):
+    pipe, _ = _pipeline(catalog, tmp_path)
+    state = _state(website="")
+    state.website = ""
+    pipe.pages([state])
+    assert "pages" not in state.done

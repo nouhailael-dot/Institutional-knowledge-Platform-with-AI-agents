@@ -1,0 +1,340 @@
+"""Requests to Claude, their cost, and two ways to send them (live or Batch API)."""
+
+from __future__ import annotations
+
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from typing import Any
+
+from .catalog import CHECK_SCHEMA, Catalog, Category, classify_schema, reader_schema
+
+READER_MODEL = "claude-sonnet-5-5"
+CHECKER_MODEL = "claude-opus-5-5"
+
+# US dollars per million tokens (Claude API list prices, Nov 2026). Cache writes are
+# 1.25x input (5-minute cache); the Batch API halves every token price.
+PRICES = {
+    "claude-sonnet-5-5": {"input": 2.0, "output": 10.0, "cache_read": 0.10, "cache_write": 2.5},
+    "claude-opus-5-5": {"input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write": 5.0},
+}
+WEB_SEARCH_USD = 0.01
+BATCH_DISCOUNT = 0.5
+CACHE = {"type": "ephemeral"}
+
+RULES = """You fill in a record about one organization for GHUS COMPASS, a map of organizations kept by Global Hubs U.S.
+
+Rules:
+- Use only the pages you are given (or, when you have a search tool, pages you find about this organization). The spreadsheet's current values are hints, never evidence.
+- Every value needs evidence: up to two quotes copied character for character from the page text, each with the URL of the page it is on. A value without a quote is not given.
+- Never guess, infer or fill a gap from general knowledge. When the pages do not state a field, leave it out: it is recorded as Not Found.
+- Pages about another organization (a partner, a funder, a parent) are not evidence for this one.
+- Follow each field's definition exactly, including what it says a value is not.
+- Write values in English, short and factual. Lists are separated by "; ". Dates as the page gives them.
+- Never write recommendations, opinions, or how GHUS could work with the organization."""
+
+
+def _system(text: str, extra: str | None = None) -> list[dict]:
+    blocks = [{"type": "text", "text": text, "cache_control": CACHE}]
+    if extra:
+        blocks.append({"type": "text", "text": extra, "cache_control": CACHE})
+    return blocks
+
+
+def known_values(values: dict[str, Any]) -> str:
+    shown = {k: v for k, v in values.items()
+             if v not in (None, "") and k not in ("ghus_notes", "classification_note")}
+    return json.dumps(shown, ensure_ascii=False, default=str)
+
+
+# --- request builders -------------------------------------------------------
+def reader_request(catalog: Catalog, category: Category | None, name: str,
+                   values: dict[str, Any], pages_text: str, keys: list[str],
+                   model: str = READER_MODEL, reuse_pages: bool = False) -> dict:
+    own = [k for k in keys if catalog.fields[k].category != "*"]
+    extra = None
+    if category is not None:
+        extra = (f"This organization's category: {category.label} - {category.definition}\n"
+                 f"Its category's own fields:\n{catalog.definitions_text(own)}")
+    topic = "; ".join(str(values.get(k)) for k in ("primary_sector", "technical_focus")
+                      if values.get(k))
+    task = (
+        f"Organization: {name}\n"
+        f"Current spreadsheet values (hints only): {known_values(values)}\n"
+        f"Topic it was mapped for (for match_reason and match_strength): "
+        f"{topic or 'none given - leave match_reason and match_strength out'}\n\n"
+        "Read the pages above and list every field you can fill for this organization, "
+        "each with its evidence. Leave out every field the pages do not state. Set "
+        "pages_are_about_this_organization to false if the pages are about a different "
+        "organization.")
+    pages_block: dict[str, Any] = {"type": "text", "text": pages_text or "(no pages)"}
+    if reuse_pages:
+        pages_block["cache_control"] = CACHE
+    return {
+        "model": model,
+        "max_tokens": 8000,
+        "system": _system(RULES + "\n\nField definitions, common to every organization:\n"
+                          + catalog.definitions_text(catalog.read_keys(None)), extra),
+        "thinking": {"type": "between_tools"},  # no thinking: a reading task, Opus checks
+        "output_config": {"effort": "medium",
+                          "format": {"type": "json_schema", "schema": reader_schema(keys)}},
+        "messages": [{"role": "user", "content": [pages_block, {"type": "text", "text": task}]}],
+    }
+
+
+def classify_request(catalog: Catalog, name: str, values: dict[str, Any], pages_text: str,
+                     model: str = READER_MODEL) -> dict:
+    defs = catalog.definitions_text(["category", "category_type", "classification_note"])
+    task = (
+        f"Organization: {name}\n"
+        f"Current spreadsheet values (hints only): {known_values(values)}\n\n"
+        "From the pages above, choose this organization's category and, from that "
+        "category's own list, its type, by its main job as it describes itself. Quote the "
+        "sentences that show it. Write classification_note only when the choice was "
+        "genuinely hard (one sentence naming the alternatives), else an empty string. When "
+        "the pages do not show what the organization is, answer category not_found.")
+    return {
+        "model": model,
+        "max_tokens": 2000,
+        "system": _system(RULES + "\n\n" + defs + "\n\nCategories and their types:\n"
+                          + catalog.catalog_text()),
+        "thinking": {"type": "between_tools"},
+        "output_config": {"effort": "medium",
+                          "format": {"type": "json_schema", "schema": classify_schema(catalog)}},
+        "messages": [{"role": "user", "content": [
+            {"type": "text", "text": pages_text or "(no pages)", "cache_control": CACHE},
+            {"type": "text", "text": task}]}],
+    }
+
+
+def search_tool(max_uses: int) -> dict:
+    return {"type": "web_search_20260209", "name": "web_search", "max_uses": max_uses}
+
+
+def identity_request(name: str, values: dict[str, Any], model: str = READER_MODEL) -> dict:
+    hints = known_values(values)
+    task = (
+        f"Find the official website of this organization: {name}\n"
+        f"What the spreadsheet says about it (hints only): {hints}\n\n"
+        "The official website is the organization's own site (for a unit of a university, "
+        "its own page or subsite on the university's site). Not a news article, a directory, "
+        "a database (Crunchbase, LinkedIn, Wikipedia) or a partner's page. If the "
+        "organization was renamed, merged or closed, say so. Also list up to three other "
+        "pages that describe this organization (its about page, a press release, an "
+        "official registry entry).\n\n"
+        'End your answer with one JSON object on its own: {"website": "<url or not_found>", '
+        '"other_pages": ["<url>", ...], "status": "active|renamed|merged|closed|not_found", '
+        '"note": "<one sentence>"}')
+    return {
+        "model": model,
+        "max_tokens": 3000,
+        "system": [{"type": "text", "text": RULES}],
+        "thinking": {"type": "between_tools"},
+        "output_config": {"effort": "low"},
+        "tools": [search_tool(2)],
+        "messages": [{"role": "user", "content": task}],
+    }
+
+
+def follow_up_request(catalog: Catalog, name: str, website: str, values: dict[str, Any],
+                      keys: list[str], model: str = READER_MODEL, max_searches: int = 3) -> dict:
+    task = (
+        f"Organization: {name} (website: {website or 'unknown'})\n"
+        f"Current spreadsheet values (hints only): {known_values(values)}\n\n"
+        "Its own pages did not state the fields below. Search the web for them, using "
+        "reliable pages about this organization (its own site, official registries, "
+        "government or university pages, reputable news). Leave out any field you cannot "
+        f"source.\n\nFields:\n{catalog.definitions_text(keys)}\n\n"
+        'End your answer with one JSON object on its own: {"fields": [{"key": "<field>", '
+        '"value": "<value>", "evidence": [{"url": "<url>", "quote": "<exact sentence>"}]}]}')
+    return {
+        "model": model,
+        "max_tokens": 6000,
+        "system": [{"type": "text", "text": RULES}],
+        "thinking": {"type": "between_tools"},
+        "output_config": {"effort": "medium"},
+        "tools": [search_tool(max_searches)],
+        "messages": [{"role": "user", "content": task}],
+    }
+
+
+CHECK_RULES = """You check values an assistant extracted about one organization for GHUS COMPASS before they are saved. For each item you get the field's definition, the value, and the quotes it rests on with the page text around them.
+
+For each item answer:
+- keep: the quotes, read in their context, directly support the value and the value follows the field's definition.
+- correct: the quotes support a different or narrower value; give it in corrected_value using only what the quotes say.
+- reject: the quotes do not support the value, are about another organization, or the value breaks the definition (for example a guess, an inference, a recommendation, or a funder named without the organization as recipient).
+Leave corrected_value empty unless the verdict is correct. One short reason per item. Never add facts that are not in the quotes."""
+
+
+def check_request(catalog: Catalog, name: str, items: list[dict],
+                  model: str = CHECKER_MODEL) -> dict:
+    keys = sorted({i["key"] for i in items if i["key"] in catalog.fields})
+    payload = json.dumps(items, ensure_ascii=False)
+    return {
+        "model": model,
+        "max_tokens": 6000,
+        "system": [{"type": "text", "text": CHECK_RULES, "cache_control": CACHE}],
+        # Claude Opus 5.5 always thinks; low effort keeps the check short.
+        "output_config": {"effort": "low",
+                          "format": {"type": "json_schema", "schema": CHECK_SCHEMA}},
+        "messages": [{"role": "user", "content":
+                      f"Organization: {name}\n\nDefinitions:\n{catalog.definitions_text(keys)}"
+                      f"\n\nItems:\n{payload}"}],
+    }
+
+
+# --- results and cost -------------------------------------------------------
+@dataclass
+class CallResult:
+    text: str = ""
+    cost_usd: float = 0.0
+    citations: list[tuple[str, str]] = field(default_factory=list)  # (url, cited text)
+    usage: dict[str, int] = field(default_factory=dict)
+    stop_reason: str = ""
+    error: str = ""
+
+    def json(self) -> dict | None:
+        return parse_json(self.text)
+
+
+def usage_cost(model: str, usage: Any, batch: bool = False) -> tuple[float, dict[str, int]]:
+    price = PRICES.get(model, PRICES[CHECKER_MODEL])
+    get = (lambda k: int(getattr(usage, k, 0) or 0)) if not isinstance(usage, dict) \
+        else (lambda k: int(usage.get(k, 0) or 0))
+    counts = {k: get(k) for k in ("input_tokens", "output_tokens",
+                                  "cache_creation_input_tokens", "cache_read_input_tokens")}
+    server = getattr(usage, "server_tool_use", None) if not isinstance(usage, dict) \
+        else usage.get("server_tool_use")
+    searches = 0
+    if server is not None:
+        searches = int((server.get("web_search_requests", 0) if isinstance(server, dict)
+                        else getattr(server, "web_search_requests", 0)) or 0)
+    counts["web_search_requests"] = searches
+    tokens = (counts["input_tokens"] * price["input"]
+              + counts["output_tokens"] * price["output"]
+              + counts["cache_creation_input_tokens"] * price["cache_write"]
+              + counts["cache_read_input_tokens"] * price["cache_read"]) / 1_000_000
+    if batch:
+        tokens *= BATCH_DISCOUNT
+    return tokens + searches * WEB_SEARCH_USD, counts
+
+
+def parse_json(text: str) -> dict | None:
+    """The whole text as JSON, else the last JSON object in it."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    try:
+        value = json.loads(text)
+        return value if isinstance(value, dict) else None
+    except json.JSONDecodeError:
+        pass
+    decoder = json.JSONDecoder()
+    start = text.rfind("{")
+    while start >= 0:
+        try:
+            value, _ = decoder.raw_decode(text[start:])
+            if isinstance(value, dict):
+                return value
+        except json.JSONDecodeError:
+            pass
+        start = text.rfind("{", 0, start)
+    return None
+
+
+def _merge_usage(total: dict[str, int], counts: dict[str, int]) -> None:
+    for k, v in counts.items():
+        total[k] = total.get(k, 0) + v
+
+
+def read_message(message: Any, result: CallResult) -> None:
+    texts = []
+    for block in getattr(message, "content", []) or []:
+        if getattr(block, "type", "") == "text":
+            texts.append(block.text)
+            for c in getattr(block, "citations", None) or []:
+                url, cited = getattr(c, "url", None), getattr(c, "cited_text", None)
+                if url and cited:
+                    result.citations.append((url, cited))
+    result.text = "".join(texts) if result.text == "" else result.text + "".join(texts)
+    result.stop_reason = getattr(message, "stop_reason", "") or ""
+
+
+# --- callers ----------------------------------------------------------------
+class LiveCaller:
+    """Sends requests one by one (a few at a time); resumes paused server-tool turns."""
+
+    batch = False
+
+    def __init__(self, client: Any, workers: int = 4, max_resumes: int = 3):
+        self.client, self.workers, self.max_resumes = client, workers, max_resumes
+
+    def _one(self, params: dict) -> CallResult:
+        result = CallResult()
+        params = dict(params)
+        messages = list(params.pop("messages"))
+        try:
+            for _ in range(self.max_resumes + 1):
+                message = self.client.messages.create(messages=messages, **params)
+                cost, counts = usage_cost(params["model"], message.usage)
+                result.cost_usd += cost
+                _merge_usage(result.usage, counts)
+                read_message(message, result)
+                if message.stop_reason != "pause_turn":
+                    break
+                messages = messages + [{"role": "assistant", "content": message.content}]
+        except Exception as exc:  # noqa: BLE001 - recorded per organization, run goes on
+            result.error = f"{type(exc).__name__}: {exc}"[:500]
+        return result
+
+    def run(self, requests: dict[str, dict]) -> dict[str, CallResult]:
+        with ThreadPoolExecutor(max_workers=self.workers) as pool:
+            futures = {cid: pool.submit(self._one, params) for cid, params in requests.items()}
+            return {cid: f.result() for cid, f in futures.items()}
+
+
+class BatchCaller:
+    """Message Batches API: half price, results within 24 hours (usually minutes).
+
+    Only for requests without server tools: a paused search turn cannot be resumed
+    inside a batch, so identity and follow-up searches always go live.
+    """
+
+    batch = True
+
+    def __init__(self, client: Any, poll_seconds: int = 30, timeout_hours: float = 24,
+                 log=print):
+        self.client, self.poll, self.timeout, self.log = client, poll_seconds, timeout_hours, log
+
+    def run(self, requests: dict[str, dict]) -> dict[str, CallResult]:
+        if not requests:
+            return {}
+        from anthropic.types.message_create_params import MessageCreateParamsNonStreaming
+        from anthropic.types.messages.batch_create_params import Request
+
+        batch = self.client.messages.batches.create(requests=[
+            Request(custom_id=cid, params=MessageCreateParamsNonStreaming(**params))
+            for cid, params in requests.items()])
+        self.log(f"  batch {batch.id}: {len(requests)} requests sent")
+        deadline = time.time() + self.timeout * 3600
+        while True:
+            batch = self.client.messages.batches.retrieve(batch.id)
+            if batch.processing_status == "ended":
+                break
+            if time.time() > deadline:
+                raise TimeoutError(f"batch {batch.id} not finished; rerun to collect it")
+            time.sleep(self.poll)
+        out: dict[str, CallResult] = {}
+        for item in self.client.messages.batches.results(batch.id):
+            result = CallResult()
+            if item.result.type == "succeeded":
+                message = item.result.message
+                model = requests[item.custom_id]["model"]
+                result.cost_usd, result.usage = usage_cost(model, message.usage, batch=True)
+                read_message(message, result)
+            else:
+                result.error = f"batch result {item.result.type}"
+            out[item.custom_id] = result
+        return out
