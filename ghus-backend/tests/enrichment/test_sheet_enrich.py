@@ -380,3 +380,9 @@ def test_a_dry_run_leaves_sites_without_a_website_for_the_live_run(catalog, tmp_
     state.website = ""
     pipe.pages([state])
     assert "pages" not in state.done
+
+
+def test_nested_json_answers_are_read_whole():
+    text = ('Found these. {"fields": [{"key": "city", "value": "Davis", '
+            '"evidence": [{"url": "https://x.edu", "quote": "In Davis."}]}]}')
+    assert cc.parse_json(text)["fields"][0]["value"] == "Davis"

@@ -53,6 +53,7 @@ class OrgState:
     notes: list[str] = field(default_factory=list)
     citations: list[list[str]] = field(default_factory=list)  # [url, cited text]
     other_pages: list[str] = field(default_factory=list)  # from the identity search
+    answers: dict[str, str] = field(default_factory=dict)  # each stage's raw answer
 
     @property
     def spent(self) -> float:
@@ -171,6 +172,7 @@ class Pipeline:
                 s.add_cost(stage, result.cost_usd)
                 for url, cited in result.citations:
                     s.citations.append([url, cited])
+                s.answers[stage] = result.text[-6000:]
                 if result.error:
                     s.notes.append(f"{stage} error: {result.error}")
                 else:

@@ -222,7 +222,7 @@ def usage_cost(model: str, usage: Any, batch: bool = False) -> tuple[float, dict
 
 
 def parse_json(text: str) -> dict | None:
-    """The whole text as JSON, else the last JSON object in it."""
+    """The whole text as JSON, else the last top-level JSON object in it."""
     text = (text or "").strip()
     if not text:
         return None
@@ -231,16 +231,19 @@ def parse_json(text: str) -> dict | None:
         return value if isinstance(value, dict) else None
     except json.JSONDecodeError:
         pass
-    decoder = json.JSONDecoder()
-    start = text.rfind("{")
-    while start >= 0:
+    # The last top-level object: decode from the first "{", skip what it spans.
+    decoder, found, i = json.JSONDecoder(), None, text.find("{")
+    while i >= 0:
         try:
-            value, _ = decoder.raw_decode(text[start:])
-            if isinstance(value, dict):
-                return value
+            value, end = decoder.raw_decode(text, i)
         except json.JSONDecodeError:
-            pass
-        start = text.rfind("{", 0, start)
+            i = text.find("{", i + 1)
+            continue
+        if isinstance(value, dict):
+            found = value
+        i = text.find("{", end)
+    if found is not None:
+        return found
     return None
 
 
