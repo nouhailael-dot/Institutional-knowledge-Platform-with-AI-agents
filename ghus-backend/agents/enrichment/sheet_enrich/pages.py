@@ -39,6 +39,9 @@ LINK_WORDS = (
     "news", "press", "product", "solution", "technology", "facilit", "member",
     "leadership", "contact", "location",
 )
+ARTICLE_DIRS = {"news", "blog", "blogs", "press", "press-releases", "stories", "story",
+                "posts", "post", "articles", "article", "events", "event", "insights",
+                "updates", "publications", "media"}
 SKIP_WORDS = ("login", "signin", "cart", "privacy", "cookie", "terms", "careers/",
               "job", "donate", "calendar", "event-calendar", "/tag/", "/feed",
               "mailto:", "tel:", "javascript:")
@@ -284,10 +287,17 @@ def rank_links(candidates: dict[str, str], base_url: str,
             continue
         if url.rstrip("/") == base_url.rstrip("/"):
             continue
-        probe = low + " " + text.casefold()
+        # An article (under news/, blog/... or with a long title as its address) is
+        # matched on its link text only, and comes after the organization's own pages.
+        segments = [p for p in urlparse(low).path.split("/") if p]
+        words = [len(re.split(r"[-_]", p)) for p in segments]
+        article = bool(segments) and (words[-1] >= 5 or (
+            len(segments) >= 2 and any(p in ARTICLE_DIRS for p in segments[:-1])))
+        address = " ".join(p for p, n in zip(segments, words) if n < 5 and not article)
+        probe = address + " " + text.casefold()
         for rank, word in enumerate(LINK_WORDS):
             if word in probe:
-                score = len(LINK_WORDS) - rank - urlparse(url).path.count("/")
+                score = len(LINK_WORDS) - rank - len(segments) - (30 if article else 0)
                 scored[url] = max(scored.get(url, -99), score)
                 break
     ordered = sorted(scored, key=lambda u: -scored[u])

@@ -771,3 +771,22 @@ def test_identity_search_that_finds_nothing_screens_the_entry_out(catalog, tmp_p
     pipe.run([state])
     assert state.excluded == "not enriched: not found"
     assert len(caller.sent) == 1  # no follow-up search, no check
+
+
+def test_articles_come_after_the_organizations_own_pages():
+    from agents.enrichment.sheet_enrich.pages import rank_links
+
+    candidates = {
+        "https://acme.example/news/celebrating-plant-scientists-throughout-history": "",
+        "https://acme.example/program-gives-startups-a-big-boost-this-year": "",
+        "https://acme.example/our-work/research": "",
+        "https://acme.example/about-us": "",
+        "https://acme.example/news": "News",
+    }
+    ranked = rank_links(candidates, "https://acme.example")
+    # Sitemap articles have no link text to match: they are not picked at all.
+    assert ranked == ["https://acme.example/about-us", "https://acme.example/our-work/research",
+                      "https://acme.example/news"]
+    linked = dict(candidates)
+    linked["https://acme.example/news/celebrating-plant-scientists-throughout-history"] =         "Our history"
+    assert rank_links(linked, "https://acme.example")[-1].endswith("throughout-history")
