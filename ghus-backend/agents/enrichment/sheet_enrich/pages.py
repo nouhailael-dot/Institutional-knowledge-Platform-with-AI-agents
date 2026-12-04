@@ -1,4 +1,8 @@
-"""Fetch an organization's own pages and check quotes against them (no model calls)."""
+"""Fetch an organization's own pages and check quotes against them (no model calls).
+
+A page that refuses automated visitors is read from its latest Wayback Machine copy
+(archive.org) when that copy is at most a year old; the page records where it came from.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +10,7 @@ import re
 import time
 import unicodedata
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from urllib import robotparser
 from urllib.parse import urljoin, urlparse
 
@@ -22,6 +27,8 @@ USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 PAGE_CHARS = 12_000       # about 3,000 tokens per page
 MAX_PAGES = 8             # home page plus up to seven linked pages
 TIMEOUT = 15
+ARCHIVE_MAX_AGE_DAYS = 365   # older copies are not used
+ARCHIVE_API = "https://archive.org/wayback/available"
 
 # Words in a link or its text that point to pages worth reading, most useful first.
 LINK_WORDS = (
@@ -42,7 +49,8 @@ class Page:
     url: str
     title: str
     text: str
-    status: str = "ok"  # ok | blocked | error | robots
+    status: str = "ok"  # ok | blocked | error | missing | robots | old_copy
+    via: str = ""        # "" (read directly), "archived copy of <date>", "Claude web fetch"
 
 
 def host(url: str | None) -> str:
@@ -127,13 +135,62 @@ class Fetcher:
         kind = resp.headers.get("content-type", "")
         if resp.status_code in (401, 403, 429, 503):
             return Page(url, "", "", "blocked"), ""
+        if resp.status_code in (404, 410):
+            return Page(url, "", "", "missing"), ""
         if resp.status_code >= 400 or "html" not in kind:
             return Page(url, "", "", "error"), ""
         html = resp.text
         title, text = html_to_text(html)
-        if _is_challenge(title, text) or "_incapsula_resource" in html[:3000].casefold()                 or len(text) < 80:
+        if _is_challenge(title, text) or "_incapsula_resource" in html[:3000].casefold() \
+                or len(text) < 80:
             return Page(resp.url or url, title, "", "blocked"), ""
         return Page(resp.url or url, title, text), html
+
+    def archive_copy(self, url: str, today: date | None = None) -> tuple[Page, str]:
+        """The latest Wayback Machine copy of a page, if at most a year old.
+
+        The page keeps its own address (quotes cite it); `via` names the copy's date.
+        """
+        key = "archive:" + url
+        if key in self.cache:
+            return self.cache[key]
+        today = today or datetime.now(UTC).date()
+        result: tuple[Page, str] = (Page(url, "", "", "error"), "")
+        try:
+            self._wait_turn(ARCHIVE_API)
+            resp = self.session.get(ARCHIVE_API, timeout=30, params={
+                "url": url, "timestamp": today.strftime("%Y%m%d")})
+            snap = (resp.json().get("archived_snapshots") or {}).get("closest") or {}
+        except (requests.RequestException, ValueError):
+            snap = {}
+        stamp = str(snap.get("timestamp", ""))
+        if snap.get("available") and str(snap.get("status")) == "200" and len(stamp) >= 8:
+            taken = date(int(stamp[:4]), int(stamp[4:6]), int(stamp[6:8]))
+            if (today - taken).days > ARCHIVE_MAX_AGE_DAYS:
+                result = (Page(url, "", "", "old_copy", f"archived copy of {taken}"), "")
+            else:
+                raw = f"https://web.archive.org/web/{stamp}id_/{url}"  # the page as captured
+                try:
+                    self._wait_turn(raw)
+                    resp = self.session.get(raw, timeout=40)
+                    if resp.status_code == 200 and "html" in resp.headers.get("content-type", ""):
+                        title, text = html_to_text(resp.text)
+                        if not _is_challenge(title, text) and len(text) >= 80:
+                            result = (Page(url, title, text, "ok", f"archived copy of {taken}"),
+                                      resp.text)
+                except requests.RequestException:
+                    pass
+        self.cache[key] = result
+        return result
+
+
+def page_from_text(url: str, title: str, text: str, via: str) -> Page:
+    """A page read by another reader (Claude web fetch); refused pages stay refused."""
+    text = "\n".join(" ".join(line.split()) for line in (text or "").splitlines()
+                     if line.strip())
+    if _is_challenge(title or "", text) or len(text) < 80:
+        return Page(url, title or "", "", "blocked", via)
+    return Page(url, title or "", text, "ok", via)
 
 
 def _is_challenge(title: str, text: str) -> bool:
@@ -206,7 +263,8 @@ def prompt_pages(pages: list[Page]) -> str:
     blocks = []
     for page in pages:
         if page.status == "ok" and page.text:
-            blocks.append(f'<page url="{page.url}" title="{page.title}">\n'
+            copy = f' copy="{page.via}"' if page.via.startswith("archived") else ""
+            blocks.append(f'<page url="{page.url}" title="{page.title}"{copy}>\n'
                           f"{page.text[:PAGE_CHARS]}\n</page>")
     return "\n\n".join(blocks)
 

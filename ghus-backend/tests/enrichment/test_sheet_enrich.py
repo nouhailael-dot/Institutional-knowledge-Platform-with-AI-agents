@@ -23,6 +23,7 @@ from agents.enrichment.sheet_enrich.pages import (
     Page,
     html_to_text,
     pick_links,
+    prompt_pages,
     quote_on_page,
 )
 from agents.enrichment.sheet_enrich.pipeline import (
@@ -76,16 +77,28 @@ ABOUT = """<html><head><title>About Acme Water</title></head><body>
 
 
 class FakeFetcher(Fetcher):
-    def __init__(self, sites: dict[str, str]):
+    def __init__(self, sites: dict[str, str], archived: dict[str, str] | None = None,
+                 blocked: tuple[str, ...] = ()):
         super().__init__()
-        self.sites = sites
+        self.sites, self.archived, self.blocked = sites, archived or {}, blocked
+        self.archive_asked: list[str] = []
 
     def get(self, url):
+        if url.rstrip("/") in self.blocked:
+            return Page(url, "", "", "blocked"), ""
         html = self.sites.get(url.rstrip("/"))
         if html is None:
             return Page(url, "", "", "error"), ""
         title, text = html_to_text(html)
         return Page(url, title, text), html
+
+    def archive_copy(self, url, today=None):
+        self.archive_asked.append(url)
+        html = self.archived.get(url.rstrip("/"))
+        if html is None:
+            return Page(url, "", "", "error"), ""
+        title, text = html_to_text(html)
+        return Page(url, title, text, "ok", "archived copy of 2026-09-03"), html
 
 
 class FakeCaller:
@@ -98,6 +111,10 @@ class FakeCaller:
         out = {}
         for cid, params in requests.items():
             self.sent.append(params)
+            if any(t["type"] == cc.FETCH_TOOL for t in params.get("tools", [])):
+                out[cid] = cc.CallResult(text="done", cost_usd=0.01,
+                                         fetched=self.answers.get("fetch", []))
+                continue
             kind = ("check" if params["model"] == cc.CHECKER_MODEL else
                     "classify" if "category" in json.dumps(
                         params.get("output_config", {}).get("format", {}))
@@ -189,7 +206,7 @@ def test_requests_use_the_right_models_and_settings(catalog):
     check = cc.check_request(catalog, "Acme", [{"key": "description", "value": "x"}])
     assert check["model"] == "claude-opus-5-5"
     assert "thinking" not in check  # always on for Opus 5.5
-    assert cc.identity_request("Acme", {})["tools"][0]["type"] == "web_search_20260209"
+    assert cc.identity_request("Acme", {})["tools"][0]["type"] == "web_search_20250305"
 
 
 # --- the pipeline -----------------------------------------------------------
@@ -397,3 +414,123 @@ def test_match_fields_saved_by_an_earlier_run_are_not_written(catalog, tmp_path)
         "evidence": [{"url": "https://acme.example/about", "quote": "x", "verified": True,
                       "how": "exact"}]}
     assert "match_reason" not in {x.key for x in decide(state, catalog)}
+
+
+# --- pages that refuse us -----------------------------------------------------
+class FakeResponse:
+    def __init__(self, status=200, json_data=None, text="", kind="text/html"):
+        self.status_code, self._json, self.text = status, json_data, text
+        self.headers = {"content-type": kind}
+
+    def json(self):
+        return self._json
+
+
+class FakeSession:
+    def __init__(self, snapshot_stamp: str):
+        self.stamp, self.headers, self.asked = snapshot_stamp, {}, []
+
+    def get(self, url, **kwargs):
+        self.asked.append(url)
+        if "wayback/available" in url:
+            return FakeResponse(json_data={"archived_snapshots": {"closest": {
+                "available": True, "status": "200", "timestamp": self.stamp,
+                "url": f"http://web.archive.org/web/{self.stamp}/x"}}})
+        return FakeResponse(text=HOME)
+
+
+def test_an_archive_copy_is_used_only_when_recent():
+    from datetime import date
+
+    fresh = Fetcher(FakeSession("20260903020629"), min_gap=0)
+    page, html = fresh.archive_copy("https://acme.example", today=date(2026, 12, 4))
+    assert page.status == "ok" and page.via == "archived copy of 2026-09-03"
+    assert page.url == "https://acme.example" and "solar desalination" in page.text
+    assert "id_/https://acme.example" in fresh.session.asked[-1]  # the page as captured
+    old = Fetcher(FakeSession("20240101000000"), min_gap=0)
+    page, html = old.archive_copy("https://acme.example", today=date(2026, 12, 4))
+    assert page.status == "old_copy" and html == ""
+
+
+def test_a_refused_home_page_is_read_from_its_archive_copy_with_its_links(catalog, tmp_path):
+    fetcher = FakeFetcher({}, archived={"https://acme.example": HOME,
+                                        "https://acme.example/about": ABOUT},
+                          blocked=("https://acme.example",))
+    pipe = Pipeline(catalog, Store(tmp_path / "run"), fetcher)
+    state = _state()
+    pipe.pages([state])
+    pages = {p.url: p for p in pipe.store.load_pages(state.key)}
+    assert pages["https://acme.example"].via == "archived copy of 2026-09-03"
+    assert pages["https://acme.example/about"].status == "ok"  # link from the copy
+    assert "copy=\"archived copy of 2026-09-03\"" in prompt_pages(list(pages.values()))
+    # The press page has no copy: it is left for Claude's web fetch.
+    assert pipe.rescue_urls(state) == ["https://acme.example/news/press"]
+
+
+def test_claude_web_fetch_reads_what_is_left_and_its_quotes_are_checked(catalog, tmp_path):
+    fetcher = FakeFetcher({}, blocked=("https://acme.example",))
+    fetched = [{"url": "https://acme.example/", "title": "Acme Water",
+                "text": "Acme Water builds solar desalination units for farms.\n" * 3},
+               {"url": "https://acme.example/about", "title": "Just a moment...",
+                "text": "Just a moment... checking your browser"}]
+    reader = {"fields": [{"key": "description", "value": "Solar desalination for farms",
+                          "evidence": [{"url": "https://acme.example",
+                                        "quote": "builds solar desalination units for farms"}]}],
+              "pages_are_about_this_organization": True}
+    caller = FakeCaller({"fetch": fetched, "read": reader,
+                         "check": {"verdicts": [{"key": "description", "verdict": "keep",
+                                                 "corrected_value": "", "reason": "ok"}]}})
+    pipe = Pipeline(catalog, Store(tmp_path / "run"), fetcher, live_caller=caller,
+                    settings=Settings(live=True, follow_up=False))
+    state = _state()
+    assert set(pipe.rescue_urls(OrgState(**state.__dict__))) <= {
+        "https://acme.example", "https://acme.example/about", "https://acme.example/about-us"}
+    pipe.run([state])
+    fetch_calls = [p for p in caller.sent if p.get("tools")
+                   and p["tools"][0]["type"] == cc.FETCH_TOOL]
+    assert len(fetch_calls) == 1
+    assert "https://acme.example/about-us" in fetch_calls[0]["messages"][0]["content"]
+    pages = {p.url: p for p in pipe.store.load_pages(state.key)}
+    assert pages["https://acme.example"].via == "Claude web fetch"
+    assert "https://acme.example/about" not in pages or \
+        pages["https://acme.example/about"].status != "ok"  # a bot check is not a page
+    d = {x.key: x for x in decide(state, catalog)}
+    assert d["description"].status == "written"
+    assert d["description"].why == "quote found on the page (Claude web fetch)"
+    assert state.costs["rescue"] == 0.01
+
+
+def test_a_quote_from_a_search_citation_counts_only_for_its_page(catalog, tmp_path):
+    pipe, _ = _pipeline(catalog, tmp_path)
+    state = _state()
+    state.done = ["identity", "pages", "rescue", "classify", "read", "follow_up"]
+    state.citations = [["https://news.example/acme", "Acme Water was founded in 2019 in Tucson."]]
+    state.findings = {
+        "city": {"value": "Tucson", "source": "follow_up", "check": None, "note": "",
+                 "evidence": [{"url": "https://news.example/acme/", "quote": "founded in 2019 in Tucson",
+                               "verified": False, "how": ""}]},
+        "state": {"value": "Arizona", "source": "follow_up", "check": None, "note": "",
+                  "evidence": [{"url": "https://other.example", "quote": "founded in 2019 in Tucson",
+                                "verified": False, "how": ""}]}}
+    pipe.verify([state])
+    assert state.findings["city"]["evidence"][0]["how"] == "quote found in the search result"
+    assert state.findings["state"]["evidence"][0]["verified"] is False
+
+
+def test_fetched_pages_are_read_from_the_tool_result_block():
+    block = {"type": "web_fetch_tool_result", "tool_use_id": "x", "content": {
+        "type": "web_fetch_result", "url": "https://a.example/",
+        "content": {"type": "document", "title": None,
+                    "source": {"type": "text", "media_type": "text/plain", "data": "Hello"}}}}
+    message = SimpleNamespace(content=[SimpleNamespace(**block, model_dump=lambda: block)],
+                              stop_reason="end_turn")
+    result = cc.CallResult()
+    cc.read_message(message, result)
+    assert result.fetched == [{"url": "https://a.example/", "title": "", "text": "Hello"}]
+    error = {"type": "web_fetch_tool_result", "content": {
+        "type": "web_fetch_tool_error", "error_code": "url_not_accessible"}}
+    message = SimpleNamespace(content=[SimpleNamespace(**error, model_dump=lambda: error)],
+                              stop_reason="end_turn")
+    result = cc.CallResult()
+    cc.read_message(message, result)
+    assert result.fetched == []

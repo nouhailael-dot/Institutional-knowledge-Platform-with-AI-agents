@@ -32,9 +32,11 @@ REPO = Path(__file__).resolve().parents[4]
 CHARS_PER_TOKEN = 4.0
 ASSUME = {
     "read_output": 2500, "classify_output": 400, "classify_system": 3500,
-    "identity_input": 12000, "identity_output": 800, "identity_searches": 2,
+    "identity_input": 15000, "identity_output": 800, "identity_searches": 2,
     "no_site_pages_tokens": 6000,
-    "follow_up_share": 0.7, "follow_up_input": 12000, "follow_up_output": 1200,
+    "rescue_input": 1200, "rescue_output": 150,
+    # Measured 4 Dec 2026 with the basic search: 22,500 input tokens for two searches.
+    "follow_up_share": 0.7, "follow_up_input": 22500, "follow_up_output": 1700,
     "follow_up_searches": 2,
     "check_input": 5000, "check_output": 1500,
 }
@@ -55,8 +57,9 @@ def cost(model: str, inp: float, out: float, cache_read: float = 0, cache_write:
 def estimate(states, store: Store, catalog: Catalog, batch: bool) -> dict:
     s_model, o_model = cc.READER_MODEL, cc.CHECKER_MODEL
     system = tokens(cc.RULES + catalog.definitions_text(catalog.read_keys(None)))
-    per_org, totals = [], {"identity": 0.0, "classify": 0.0, "read": 0.0,
+    per_org, totals = [], {"identity": 0.0, "rescue": 0.0, "classify": 0.0, "read": 0.0,
                            "follow_up": 0.0, "check": 0.0}
+    pipe = Pipeline(catalog, store, None)
     pages_tokens_seen = []
     for s in states:
         row = {"name": s.name, "rows": s.rows}
@@ -68,6 +71,10 @@ def estimate(states, store: Store, catalog: Catalog, batch: bool) -> dict:
             page_tok = ASSUME["no_site_pages_tokens"]
         elif page_tok:
             pages_tokens_seen.append(page_tok)
+        rescue = len(pipe.rescue_urls(s)) if not blank(s.website) else 0
+        if rescue:
+            row["rescue"] = cost(s_model, ASSUME["rescue_input"] + rescue * cc.FETCH_PAGE_TOKENS,
+                                 ASSUME["rescue_output"])
         if blank(s.category):
             row["classify"] = cost(s_model, 500, ASSUME["classify_output"],
                                    cache_write=page_tok + ASSUME["classify_system"],

@@ -104,8 +104,34 @@ def classify_request(catalog: Catalog, name: str, values: dict[str, Any], pages_
     }
 
 
+# The basic search, not web_search_20260209: its answers carry citations (the cited
+# sentence and its page, from Anthropic's copy of that page), which is how a quote from a
+# page we cannot open is still checked. Measured on one organization it also cost about a
+# quarter of the dynamic-filtering version ($0.08 against $0.30 or more).
+SEARCH_TOOL = "web_search_20250305"
+# The basic fetch returns the page text itself, which the reader then reads like any page.
+FETCH_TOOL = "web_fetch_20250910"
+FETCH_PAGE_TOKENS = 3000  # about PAGE_CHARS; the rest would be cut from the prompt anyway
+
+
 def search_tool(max_uses: int) -> dict:
-    return {"type": "web_search_20260209", "name": "web_search", "max_uses": max_uses}
+    return {"type": SEARCH_TOOL, "name": "web_search", "max_uses": max_uses}
+
+
+def fetch_request(urls: list[str], model: str = READER_MODEL) -> dict:
+    """Claude's own fetcher reads pages that refuse our reader; nothing else is asked."""
+    return {
+        "model": model,
+        "max_tokens": 300,
+        "system": [{"type": "text", "text": "You fetch web pages for a research pipeline."}],
+        "thinking": {"type": "between_tools"},
+        "output_config": {"effort": "low"},
+        "tools": [{"type": FETCH_TOOL, "name": "web_fetch", "max_uses": len(urls),
+                   "max_content_tokens": FETCH_PAGE_TOKENS}],
+        "messages": [{"role": "user", "content":
+                      "Fetch each of these pages with the web_fetch tool, all at once, then "
+                      "answer only 'done'.\n" + "\n".join(urls)}],
+    }
 
 
 def identity_request(name: str, values: dict[str, Any], model: str = READER_MODEL) -> dict:
@@ -134,7 +160,7 @@ def identity_request(name: str, values: dict[str, Any], model: str = READER_MODE
 
 
 def follow_up_request(catalog: Catalog, name: str, website: str, values: dict[str, Any],
-                      keys: list[str], model: str = READER_MODEL, max_searches: int = 3) -> dict:
+                      keys: list[str], model: str = READER_MODEL, max_searches: int = 2) -> dict:
     task = (
         f"Organization: {name} (website: {website or 'unknown'})\n"
         f"Current spreadsheet values (hints only): {known_values(values)}\n\n"
@@ -142,8 +168,10 @@ def follow_up_request(catalog: Catalog, name: str, website: str, values: dict[st
         "reliable pages about this organization (its own site, official registries, "
         "government or university pages, reputable news). Leave out any field you cannot "
         f"source.\n\nFields:\n{catalog.definitions_text(keys)}\n\n"
-        'End your answer with one JSON object on its own: {"fields": [{"key": "<field>", '
-        '"value": "<value>", "evidence": [{"url": "<url>", "quote": "<exact sentence>"}]}]}')
+        "For each field you found, first write one sentence stating it from a search "
+        "result, so that the result is cited. Then end your answer with one JSON object on "
+        'its own: {"fields": [{"key": "<field>", "value": "<value>", "evidence": [{"url": '
+        '"<url>", "quote": "<exact words copied from the cited text>"}]}]}')
     return {
         "model": model,
         "max_tokens": 6000,
@@ -187,6 +215,7 @@ class CallResult:
     text: str = ""
     cost_usd: float = 0.0
     citations: list[tuple[str, str]] = field(default_factory=list)  # (url, cited text)
+    fetched: list[dict] = field(default_factory=list)  # {url, title, text} from web fetch
     usage: dict[str, int] = field(default_factory=dict)
     stop_reason: str = ""
     error: str = ""
@@ -248,10 +277,29 @@ def _merge_usage(total: dict[str, int], counts: dict[str, int]) -> None:
         total[k] = total.get(k, 0) + v
 
 
+def _fetched_page(block: Any) -> dict | None:
+    """The page text of a web_fetch_tool_result block, or None (error, PDF, empty)."""
+    data = block.model_dump() if hasattr(block, "model_dump") else dict(block)
+    content = data.get("content") or {}
+    if not isinstance(content, dict) or content.get("type") != "web_fetch_result":
+        return None
+    doc = content.get("content") or {}
+    source = doc.get("source") or {}
+    text = source.get("data")
+    if source.get("type") != "text" or not isinstance(text, str) or not text.strip():
+        return None
+    return {"url": content.get("url", ""), "title": doc.get("title") or "", "text": text}
+
+
 def read_message(message: Any, result: CallResult) -> None:
     texts = []
     for block in getattr(message, "content", []) or []:
-        if getattr(block, "type", "") == "text":
+        kind = getattr(block, "type", "")
+        if kind == "web_fetch_tool_result":
+            page = _fetched_page(block)
+            if page:
+                result.fetched.append(page)
+        if kind == "text":
             texts.append(block.text)
             for c in getattr(block, "citations", None) or []:
                 url, cited = getattr(c, "url", None), getattr(c, "cited_text", None)

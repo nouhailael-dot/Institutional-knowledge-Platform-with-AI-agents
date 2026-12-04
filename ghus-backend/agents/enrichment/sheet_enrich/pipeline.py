@@ -21,6 +21,7 @@ from .catalog import (
     derive_region,
 )
 from .pages import (
+    MAX_PAGES,
     Fetcher,
     Page,
     collect_site,
@@ -28,11 +29,15 @@ from .pages import (
     host,
     normalize,
     numbers_in,
+    page_from_text,
+    pick_links,
     prompt_pages,
     quote_on_page,
 )
 
-STAGES = ("identity", "pages", "classify", "read", "follow_up", "verify", "check")
+STAGES = ("identity", "pages", "rescue", "classify", "read", "follow_up", "verify", "check")
+RESCUE_MAX_URLS = 5          # pages per organization read by Claude's web fetch
+FAILED = ("blocked", "error")  # worth another reader; missing (404) and robots are not
 
 
 @dataclass
@@ -62,6 +67,7 @@ class OrgState:
     citations: list[list[str]] = field(default_factory=list)  # [url, cited text]
     other_pages: list[str] = field(default_factory=list)  # from the identity search
     answers: dict[str, str] = field(default_factory=dict)  # each stage's raw answer
+    usage: dict[str, dict] = field(default_factory=dict)  # tokens per stage (cache check)
 
     @property
     def spent(self) -> float:
@@ -101,8 +107,8 @@ class Store:
                         encoding="utf-8")
 
     def save_pages(self, key: str, pages: list[Page]) -> None:
-        data = [{"url": p.url, "title": p.title, "text": p.text, "status": p.status}
-                for p in pages]
+        data = [{"url": p.url, "title": p.title, "text": p.text, "status": p.status,
+                 "via": p.via} for p in pages]
         (self.dir / "pages" / f"{key}.json").write_text(
             json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
@@ -178,6 +184,9 @@ class Pipeline:
                     continue
                 result = results[s.key]
                 s.add_cost(stage, result.cost_usd)
+                used = s.usage.setdefault(stage, {})
+                for k, v in result.usage.items():
+                    used[k] = used.get(k, 0) + v
                 for url, cited in result.citations:
                     s.citations.append([url, cited])
                 s.answers[stage] = result.text[-6000:]
@@ -247,14 +256,81 @@ class Pipeline:
                           if not any(p.url == u for p in pages)]
             else:
                 pages = [self.fetcher.get(u)[0] for u in extra]
+            pages = self.archive_fill(s, pages)
             self.store.save_pages(s.key, pages)
-            s.pages = [{"url": p.url, "title": p.title, "status": p.status} for p in pages]
+            s.pages = [{"url": p.url, "title": p.title, "status": p.status, "via": p.via}
+                       for p in pages]
             if not any(p.status == "ok" for p in pages):
                 s.notes.append("pages: none could be read")
             s.done.append("pages")
             self.store.save(s)
             if n % 10 == 0:
                 self.log(f"  pages: {n} organizations fetched")
+
+    def archive_fill(self, s: OrgState, pages: list[Page]) -> list[Page]:
+        """Pages that refused us are read from a recent archive copy (free).
+
+        When the home page refused us, its archive copy also gives the links to follow.
+        """
+        if not pages or sum(p.status == "ok" for p in pages) >= MAX_PAGES:
+            return pages
+        if s.website and pages[0].status in FAILED:
+            copy, html = self.fetcher.archive_copy(s.website)
+            if copy.status == "ok":
+                pages[0] = copy
+                for url in pick_links(html, s.website):
+                    if not any(p.url.rstrip("/") == url for p in pages):
+                        pages.append(Page(url, "", "", "blocked"))  # not tried directly:
+                        # a site that refused its home page refuses the rest too
+        out = []
+        for p in pages:
+            if p.status in FAILED and sum(q.status == "ok" for q in out) < MAX_PAGES:
+                copy, _ = self.fetcher.archive_copy(p.url)
+                if copy.status == "ok" or copy.status == "old_copy":
+                    p = copy if copy.status == "ok" else Page(p.url, "", "", p.status,
+                                                               copy.via + " (too old)")
+            out.append(p)
+        return out
+
+    def rescue_urls(self, s: OrgState) -> list[str]:
+        """Pages still unread after the archive: tried with Claude's web fetch."""
+        pages = self.store.load_pages(s.key)
+        urls = [p.url for p in pages if p.status in FAILED]
+        if s.website and not any(p.status == "ok" for p in pages):
+            base = s.website.rstrip("/")
+            urls = [s.website] + urls + [base + "/about", base + "/about-us"]
+        return list(dict.fromkeys(urls))[:RESCUE_MAX_URLS]
+
+    def rescue(self, states: list[OrgState]) -> None:
+        def build(s):
+            if "pages" not in s.done:
+                return None
+            urls = self.rescue_urls(s)
+            return cc.fetch_request(urls, self.settings.reader_model) if urls else None
+
+        def handle(s, result):
+            pages = self.store.load_pages(s.key)
+            got = {d["url"].rstrip("/"): d for d in result.fetched}
+            read = 0
+            for i, p in enumerate(pages):
+                d = got.pop(p.url.rstrip("/"), None)
+                if d and p.status != "ok":
+                    new = page_from_text(p.url, d["title"] or p.title, d["text"],
+                                         "Claude web fetch")
+                    if new.status == "ok":
+                        pages[i], read = new, read + 1
+            for url, d in got.items():  # a guessed page (/about) that exists
+                if host(url) == host(s.website):
+                    new = page_from_text(url, d["title"], d["text"], "Claude web fetch")
+                    if new.status == "ok":
+                        pages.append(new)
+                        read += 1
+            self.store.save_pages(s.key, pages)
+            s.pages = [{"url": p.url, "title": p.title, "status": p.status, "via": p.via}
+                       for p in pages]
+            s.notes.append(f"rescue: {read} page(s) read by Claude web fetch")
+
+        self._send(self.live, states, "rescue", build, handle, chunk=8)
 
     def classify(self, states: list[OrgState]) -> None:
         def build(s):
@@ -373,10 +449,14 @@ class Pipeline:
                     page = pages.get(url)
                     if page is None and ev["url"].startswith("http"):
                         page, _ = self.fetcher.get(ev["url"])
+                        if page.status in FAILED:
+                            copy, _ = self.fetcher.archive_copy(ev["url"])
+                            page = copy if copy.status == "ok" else page
                         pages[url] = page
                     if page is not None and page.status == "ok" \
                             and quote_on_page(ev["quote"], page.text):
-                        ev["verified"], ev["how"] = True, "quote found on the page"
+                        where = f" ({page.via})" if page.via else ""
+                        ev["verified"], ev["how"] = True, "quote found on the page" + where
                         ev["context"] = context_around(ev["quote"], page.text)
                     elif any(quote_on_page(ev["quote"], cited) for u, cited in s.citations
                              if u.rstrip("/") == url):
@@ -494,7 +574,8 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
             out.append(Decision(key, f["value"], "not_written", why, first["url"],
                                 first["quote"], check_text))
             continue
-        kept[key] = (value, {"url": first["url"], "quote": first["quote"], "check": check_text})
+        kept[key] = (value, {"url": first["url"], "quote": first["quote"], "check": check_text,
+                             "how": first.get("how", "")})
 
     # Dependent fields.
     if "funding_summary" in kept and "funding_signal" not in kept \
@@ -515,7 +596,8 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
             out.append(Decision(key, f"{current}; 4 Dec 2026 AI: {value}", "written",
                                 "note added", ev["url"], ev["quote"], ev["check"]))
         elif blank(current):
-            out.append(Decision(key, value, "written", "", ev["url"], ev["quote"], ev["check"]))
+            out.append(Decision(key, value, "written", ev["how"], ev["url"], ev["quote"],
+                                ev["check"]))
         elif normalize(str(current)) == normalize(value):
             out.append(Decision(key, value, "same", "", ev["url"], ev["quote"], ev["check"]))
         else:

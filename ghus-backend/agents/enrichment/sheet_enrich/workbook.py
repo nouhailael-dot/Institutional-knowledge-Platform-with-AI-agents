@@ -46,10 +46,15 @@ def read_orgs(path: Path, sheet: str = "Organizations",
     return list(states.values())
 
 
+# Fields the agent never fills, so they are not counted as missing.
+NOT_EXPECTED = {"ghus_notes", "match_reason", "match_strength"}
+COST_STAGES = ("identity", "rescue", "classify", "read", "follow_up", "check")
+
+
 def expected_keys(catalog: Catalog, state: OrgState, category_label: str) -> list[str]:
     cat = catalog.category_by_label(category_label)
     keys = catalog.common_keys() + catalog.category_keys(cat.code if cat else None)
-    return [k for k in keys if k not in ("ghus_notes",)]
+    return [k for k in keys if k not in NOT_EXPECTED]
 
 
 def write_output(src: Path, out: Path, sheet: str, catalog: Catalog,
@@ -73,8 +78,7 @@ def write_output(src: Path, out: Path, sheet: str, catalog: Catalog,
     complete = _sheet(wb, "AI completeness", ["Rows", "Organization", "Category",
                                               "Fields", "Filled before", "Filled after",
                                               "Still not found", "Notes"])
-    costs = _sheet(wb, "AI run cost", ["Organization", "identity", "classify", "read",
-                                       "follow_up", "check", "Total (USD)"])
+    costs = _sheet(wb, "AI run cost", ["Organization", *COST_STAGES, "Total (USD)"])
     counts = {"written": 0, "proposed": 0, "not_written": 0, "same": 0}
     for state, decisions in results:
         rows = ", ".join(str(r) for r in state.rows)
@@ -109,11 +113,10 @@ def write_output(src: Path, out: Path, sheet: str, catalog: Catalog,
         missing = [k for k in keys if blank(after.get(k))]
         complete.append([rows, state.name, category, len(keys), before_n, after_n,
                          "; ".join(missing), "; ".join(state.notes)])
-        costs.append([state.name] + [round(state.costs.get(k, 0.0), 4) for k in
-                                     ("identity", "classify", "read", "follow_up", "check")]
+        costs.append([state.name] + [round(state.costs.get(k, 0.0), 4) for k in COST_STAGES]
                      + [round(state.spent, 4)])
     total = sum(s.spent for s, _ in results)
-    costs.append(["TOTAL", None, None, None, None, None, round(total, 2)])
+    costs.append(["TOTAL", *[None] * len(COST_STAGES), round(total, 2)])
     for c in costs[costs.max_row]:
         c.font = Font(bold=True)
     wb.save(out)
