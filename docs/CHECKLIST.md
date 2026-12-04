@@ -296,3 +296,89 @@ organizations 75 light + 37 deep, events 27, people 18). Found while starting th
 - [ ] **3 Dec 2026** - `organization.region` is a free-text column filled by hand or code,
       though the definition says it is set automatically from the State; it can drift from
       the state. Events and people have no region column at all (live `event` has one). N
+
+## Safety rules, migration 004 (tested 3 Dec 2026)
+
+- [ ] **3 Dec 2026** - A record can never be removed for good: deleting it is itself a change,
+      so it always has change_log rows, and change_log (like decision) points to the record
+      and can never be removed. The purge rule and the "history is never changed" rule
+      conflict. To decide: keep the history of a removed record (drop the link from
+      change_log and decision to record, keep the id) or remove it with the record. N
+
+## Connection test of the new database (4 Dec 2026, docs/NEW_DATABASE_CONNECTION_TEST_2026-12-04.md)
+
+- [ ] **4 Dec 2026** - `src/db.py` does not set `sslmode`: the connection is encrypted today,
+      but would fall back to unencrypted if SSL failed. `sslmode=require` forbids that. N
+- [ ] **4 Dec 2026** - Review Results shows built-in category and sector lists from the code
+      when the database cannot be read (`_fallback_sectors` in `backend/app.py`,
+      `src/review/taxonomy.py`, with "Energy" and "Chemistry"), so a broken database looks
+      like a working page. Several other requests answer with an empty list instead of an
+      error. I
+- [ ] **4 Dec 2026** - The platform reads its database from eight settings, not four
+      (`DATABASE_URL`, `DATAFEED_`, `REVIEW_ADMISSION_`, `DISCOVERY_REQUESTS_`, `BROWSE_`,
+      `GHUS_ACCOUNTS_`, `REVIEW_SOURCE_` or the file in `REVIEW_SOURCE_POSTGRES_ENV_FILE`,
+      `COPY_DATABASE_URL`): on switch day all must change together. N + I
+- [ ] **4 Dec 2026** - The code that names database tables is at least 138 files (67 tables),
+      not 63; about 50 backend files also use SQLAlchemy models. The earlier count was low. N
+- [ ] **4 Dec 2026** - No index on `us_city.normalized_name` alone: a city lookup without a
+      state takes 175 ms. N
+
+## Page by page (4 Dec 2026, docs/NEW_DATABASE_PAGE_BY_PAGE.md)
+
+- [x] **4 Dec 2026** - `partnership_profile` ("why valuable for UM6P", ~28 records) has no
+      place in the new design, but Ask and the Directory both read it (the "has profile"
+      filter). Decided 4 Dec: dropped (original-mapping data, no agent fills it); Ask and the
+      Directory stop using it. N
+- [x] **4 Dec 2026** - Sectors are now blocking: the Directory filter and Explore and Map's
+      sector choice read the sector list, which is empty in the new database. Decided 4 Dec:
+      today's 8 names as they are (migration 005). N
+- [ ] **4 Dec 2026** - The new `search_doc` has only `record_id` (no type, no name): Ask must
+      join `record`. People are not in today's Ask index at all. N
+- [ ] **4 Dec 2026** - Saving a map today passes through five stages and eight old tables
+      (Data Feed preview, staging, admission, promote); the new design needs one writer for
+      it and for the Directory buttons, which AGENTS.md rule 1 does not allow yet (only
+      `promote.py` and `decisions.py` may write). N + I
+
+## Decisions for the page-by-page work (4 Dec 2026)
+
+- [x] **4 Dec 2026** - Code changes for the new database go on a branch (`new-database`);
+      `main` and the live platform stay as they are until switch day. N
+- [x] **4 Dec 2026** - Pages are tested with a sample copied read-only from the live
+      database; it is test data only and is emptied before the real load (the 2 Dec decision
+      was to start clean from the two spreadsheets). N
+- [x] **4 Dec 2026** - The 356 original-mapping events (`imported_phase1`, 7 June - 18 Sept)
+      are to be deleted: they are not copied. 8 Explore and Map events remain. N
+- [x] **4 Dec 2026** - Sectors: today's 8 active names as they are (Agriculture, Water, Energy
+      Transition, Healthcare, Artificial Intelligence, Mining, Specialty Chemicals,
+      Sustainability); the two inactive ones (African Diaspora, Cross-Thematic) are not
+      copied. The Health/Healthcare and Energy/Energy Transition wording in the field
+      definitions is still to align. N
+- [ ] **4 Dec 2026** - The new `record.origin` list says "Imported", but on 2 Dec the team
+      renamed the three sources: Data Feed, Explore and Map, **Original Mapping**. The list
+      should say "Original Mapping" (a small migration, before the real load). N
+- [ ] **4 Dec 2026** - The 48 hubs are all from the original mapping and none is marked
+      approved in the live database (`approved_at` empty); the sample copies them as
+      "Approved" so the Directory shows them. To confirm for the real load. N
+- [ ] **4 Dec 2026** - On the live database, the 8-second limit on the SQL that Ask's AI
+      writes (`src/db.py` `get_readonly_connection`) is not applied: the Supabase pooler
+      drops it and the limit is 2 minutes. Fixed on the `new-database` branch (set on the
+      session after connecting); `main` still has it. N
+
+## Ask COMPASS on the new database (4 Dec 2026, branch new-database)
+
+- [ ] **4 Dec 2026** - The SQL that Ask's AI writes runs on a read-only connection that can
+      read every table, including people's email and phone and the accounts tables. The
+      instructions now say never to select email or phone, but nothing enforces it. A
+      database role that sees only the record tables would. N
+- [ ] **4 Dec 2026** - Ask's answers give people pronouns ("His LinkedIn profile...") that no
+      record states. The answer instructions (`src/generate.py`) should use the person's name
+      or "they". N
+- [ ] **4 Dec 2026** - The Directory's lists open their own connection (`src/browse.py`
+      `_readonly`, `BROWSE_DATABASE_URL`), so they do not get `DATABASE_SCHEMA`: fix with the
+      Directory page. N
+- [ ] **4 Dec 2026** - Ask's cost per signed-in user is recorded through the accounts tables,
+      not yet on the new database; Ask answers, the cost is not recorded until accounts move. N
+- [ ] **4 Dec 2026** - Two platform tests already fail on `main` (checked on a clean copy):
+      `test_review_runs.py::test_every_actor_review_kind_the_database_allows_reaches_the_screen`,
+      and `test_discovery_bridge.py::test_plan_and_check_never_set_the_write_switch_and_only_apply_does`
+      (passes alone, fails in the full run: another test leaves something behind). I
