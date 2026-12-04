@@ -12,7 +12,7 @@ from .catalog import Catalog
 from .pipeline import Decision, OrgState, blank, org_key
 
 FILLED = PatternFill("solid", fgColor="E2EFDA")  # light green: written by the agent
-REPORT_SHEETS = ("AI evidence", "AI proposed changes", "AI not written",
+REPORT_SHEETS = ("AI screening", "AI evidence", "AI proposed changes", "AI not written",
                  "AI completeness", "AI run cost")
 
 
@@ -48,7 +48,7 @@ def read_orgs(path: Path, sheet: str = "Organizations",
 
 # Fields the agent never fills, so they are not counted as missing.
 NOT_EXPECTED = {"ghus_notes", "match_reason", "match_strength"}
-COST_STAGES = ("identity", "rescue", "classify", "read", "follow_up", "check")
+COST_STAGES = ("identity", "rescue", "screen", "classify", "read", "follow_up", "check")
 
 
 def expected_keys(catalog: Catalog, state: OrgState, category_label: str) -> list[str]:
@@ -79,6 +79,9 @@ def write_output(src: Path, out: Path, sheet: str, catalog: Catalog,
                                               "Fields", "Filled before", "Filled after",
                                               "Still not found", "Notes"])
     costs = _sheet(wb, "AI run cost", ["Organization", *COST_STAGES, "Total (USD)"])
+    screening = _sheet(wb, "AI screening", ["Rows", "Organization", "Kind", "Status",
+                                            "Official name", "Enriched", "Note",
+                                            "Checked from", "Source URL", "Quote"])
     counts = {"written": 0, "proposed": 0, "not_written": 0, "same": 0}
     for state, decisions in results:
         rows = ", ".join(str(r) for r in state.rows)
@@ -113,6 +116,13 @@ def write_output(src: Path, out: Path, sheet: str, catalog: Catalog,
         missing = [k for k in keys if blank(after.get(k))]
         complete.append([rows, state.name, category, len(keys), before_n, after_n,
                          "; ".join(missing), "; ".join(state.notes)])
+        sc = state.screen or {}
+        quote = (sc.get("evidence") or [{}])[0]
+        screening.append([rows, state.name, sc.get("kind", "not checked"),
+                          sc.get("status", ""), sc.get("official_name", ""),
+                          "no - " + state.excluded.removeprefix("not enriched: ")
+                          if state.excluded else "yes", sc.get("note", ""),
+                          sc.get("source", ""), quote.get("url", ""), quote.get("quote", "")])
         costs.append([state.name] + [round(state.costs.get(k, 0.0), 4) for k in COST_STAGES]
                      + [round(state.spent, 4)])
     total = sum(s.spent for s, _ in results)

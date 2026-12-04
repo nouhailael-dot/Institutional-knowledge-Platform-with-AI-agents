@@ -11,6 +11,7 @@ import time
 import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from html import unescape
 from urllib import robotparser
 from urllib.parse import urljoin, urlparse
 
@@ -27,12 +28,13 @@ USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 PAGE_CHARS = 12_000       # about 3,000 tokens per page
 MAX_PAGES = 8             # home page plus up to seven linked pages
 TIMEOUT = 15
+SITEMAP_MAX_BYTES = 5_000_000
 ARCHIVE_MAX_AGE_DAYS = 365   # older copies are not used
 ARCHIVE_API = "https://archive.org/wayback/available"
 
 # Words in a link or its text that point to pages worth reading, most useful first.
 LINK_WORDS = (
-    "about", "who-we-are", "mission", "overview", "history", "research", "program",
+    "about", "who-we-are", "mission", "overview", "facts", "history", "research", "program",
     "initiative", "project", "partner", "fund", "grant", "invest", "portfolio",
     "news", "press", "product", "solution", "technology", "facilit", "member",
     "leadership", "contact", "location",
@@ -187,6 +189,43 @@ class Fetcher:
         return result
 
 
+    def sitemap_urls(self, home: str, max_files: int = 4) -> list[str]:
+        """Page addresses from the site's sitemap (robots.txt Sitemap lines, else
+        /sitemap.xml). A sitemap index is followed to a few of its sitemaps, pages first."""
+        parts = urlparse(home)
+        base = f"{parts.scheme}://{parts.netloc}"
+        self._allowed(home)  # reads robots.txt, which names the sitemaps
+        parser = self._robots.get(base)
+        queue = list((parser.site_maps() if parser else None) or [base + "/sitemap.xml"])
+        urls: list[str] = []
+        seen: set[str] = set()
+        while queue and len(seen) < max_files:
+            sitemap = queue.pop(0)
+            if sitemap in seen:
+                continue
+            seen.add(sitemap)
+            text = self._raw_text(sitemap)
+            locs = [unescape(u.strip()) for u in
+                    re.findall(r"<loc>(.*?)</loc>", text, re.DOTALL | re.IGNORECASE)]
+            if "<sitemapindex" in text[:3000].casefold():
+                queue += sorted(locs, key=lambda u: ("page" not in u.casefold(), len(u)))
+            else:
+                urls += locs
+        return urls
+
+    def _raw_text(self, url: str) -> str:
+        """A text file (a sitemap), robots.txt respected; "" when it cannot be read."""
+        if url.casefold().endswith(".gz") or not self._allowed(url):
+            return ""
+        try:
+            resp = self._fetch(url)
+        except requests.RequestException:
+            return ""
+        if resp.status_code != 200 or len(resp.content) > SITEMAP_MAX_BYTES:
+            return ""
+        return resp.text
+
+
 def page_from_text(url: str, title: str, text: str, via: str) -> Page:
     """A page read by another reader (Claude web fetch); refused pages stay refused."""
     text = "\n".join(" ".join(line.split()) for line in (text or "").splitlines()
@@ -215,12 +254,29 @@ def html_to_text(html: str) -> tuple[str, str]:
     return title, "\n".join(line for line in lines if line)
 
 
-def pick_links(html: str, base_url: str, limit: int = MAX_PAGES - 1) -> list[str]:
-    """Same-site links whose address or text suggests about/research/funding pages."""
+def page_links(html: str, base_url: str) -> dict[str, str]:
+    """Every link on a page: address -> link text."""
     soup = BeautifulSoup(html, "html.parser")
-    scored: dict[str, int] = {}
+    links: dict[str, str] = {}
     for a in soup.find_all("a", href=True):
         url = urljoin(base_url, a["href"]).split("#")[0].rstrip("/")
+        text = " ".join(a.get_text(" ").split())
+        links[url] = (links.get(url, "") + " " + text).strip()
+    return links
+
+
+def pick_links(html: str, base_url: str, limit: int = MAX_PAGES - 1) -> list[str]:
+    """Same-site links whose address or text suggests about/research/funding pages."""
+    return rank_links(page_links(html, base_url), base_url, limit)
+
+
+def rank_links(candidates: dict[str, str], base_url: str,
+               limit: int = MAX_PAGES - 1) -> list[str]:
+    """The most useful same-site pages among candidates (address -> link text, which is
+    empty for sitemap entries): about, research, funding... one page per kind first."""
+    scored: dict[str, int] = {}
+    for raw, text in candidates.items():
+        url = raw.split("#")[0].rstrip("/")
         low = url.casefold()
         if not low.startswith("http") or not same_site(url, base_url):
             continue
@@ -228,7 +284,7 @@ def pick_links(html: str, base_url: str, limit: int = MAX_PAGES - 1) -> list[str
             continue
         if url.rstrip("/") == base_url.rstrip("/"):
             continue
-        probe = low + " " + " ".join(a.get_text(" ").split()).casefold()
+        probe = low + " " + text.casefold()
         for rank, word in enumerate(LINK_WORDS):
             if word in probe:
                 score = len(LINK_WORDS) - rank - urlparse(url).path.count("/")
@@ -247,11 +303,16 @@ def pick_links(html: str, base_url: str, limit: int = MAX_PAGES - 1) -> list[str
 
 def collect_site(fetcher: Fetcher, website: str, extra_urls: list[str] | None = None,
                  max_pages: int = MAX_PAGES) -> list[Page]:
-    """Home page, the best linked pages and any extra URLs, trimmed for the prompt."""
+    """Home page, the best pages linked from it or listed in the site's sitemap, and
+    any extra URLs."""
     pages: list[Page] = []
     home, html = fetcher.get(website)
     pages.append(home)
-    links = pick_links(html, home.url) if html else []
+    candidates = page_links(html, home.url) if html else {}
+    if home.status == "ok":
+        for url in fetcher.sitemap_urls(home.url):
+            candidates.setdefault(url.split("#")[0].rstrip("/"), "")
+    links = rank_links(candidates, home.url)
     for url in list(extra_urls or []) + links:
         if len([p for p in pages if p.status == "ok"]) >= max_pages:
             break

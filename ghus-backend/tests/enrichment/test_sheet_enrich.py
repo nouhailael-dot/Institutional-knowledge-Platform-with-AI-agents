@@ -21,6 +21,7 @@ from agents.enrichment.sheet_enrich.catalog import (
 from agents.enrichment.sheet_enrich.pages import (
     Fetcher,
     Page,
+    collect_site,
     html_to_text,
     pick_links,
     prompt_pages,
@@ -78,10 +79,14 @@ ABOUT = """<html><head><title>About Acme Water</title></head><body>
 
 class FakeFetcher(Fetcher):
     def __init__(self, sites: dict[str, str], archived: dict[str, str] | None = None,
-                 blocked: tuple[str, ...] = ()):
+                 blocked: tuple[str, ...] = (), sitemap: list[str] | None = None):
         super().__init__()
         self.sites, self.archived, self.blocked = sites, archived or {}, blocked
+        self.sitemap = sitemap or []
         self.archive_asked: list[str] = []
+
+    def sitemap_urls(self, home, max_files=4):
+        return list(self.sitemap)
 
     def get(self, url):
         if url.rstrip("/") in self.blocked:
@@ -114,6 +119,11 @@ class FakeCaller:
             if any(t["type"] == cc.FETCH_TOOL for t in params.get("tools", [])):
                 out[cid] = cc.CallResult(text="done", cost_usd=0.01,
                                          fetched=self.answers.get("fetch", []))
+                continue
+            fmt = json.dumps(params.get("output_config", {}).get("format", {}))
+            if '"kind"' in fmt:
+                out[cid] = cc.CallResult(text=json.dumps(self.answers.get("screen", {})),
+                                         cost_usd=0.01)
                 continue
             kind = ("check" if params["model"] == cc.CHECKER_MODEL else
                     "classify" if "category" in json.dumps(
@@ -658,3 +668,106 @@ def test_opus_gets_the_category_list(catalog):
     req = cc.check_request(catalog, "Acme", [{"key": "category", "value": "Startup"}])
     assert "Company / Corporate Actor" in req["system"][0]["text"]
     assert "Not Applicable" not in req["system"][0]["text"]
+
+
+# --- improvements of 4 Dec 2026: sitemap, type list, screening --------------------
+class SitemapSession:
+    def __init__(self):
+        self.asked, self.headers = [], {}
+
+    def get(self, url, **kwargs):
+        self.asked.append(url)
+        files = {
+            "https://acme.example/robots.txt":
+                "User-agent: *\nAllow: /\nSitemap: https://acme.example/sitemap_index.xml\n",
+            "https://acme.example/sitemap_index.xml":
+                "<sitemapindex><sitemap><loc>https://acme.example/post-sitemap.xml</loc>"
+                "</sitemap><sitemap><loc>https://acme.example/page-sitemap.xml</loc></sitemap>"
+                "</sitemapindex>",
+            "https://acme.example/page-sitemap.xml":
+                "<urlset><url><loc>https://acme.example/about/leadership/</loc></url>"
+                "<url><loc>https://acme.example/locations?a=1&amp;b=2</loc></url></urlset>",
+            "https://acme.example/post-sitemap.xml":
+                "<urlset><url><loc>https://acme.example/news/2024/a-post</loc></url></urlset>",
+        }
+        text = files.get(url)
+        resp = FakeResponse(status=200 if text else 404, text=text or "", kind="text/xml")
+        resp.content = (text or "").encode()
+        return resp
+
+
+def test_sitemap_pages_are_read_from_robots_and_the_index_pages_first():
+    fetcher = Fetcher(SitemapSession(), min_gap=0)
+    urls = fetcher.sitemap_urls("https://acme.example/")
+    assert urls[:2] == ["https://acme.example/about/leadership/",
+                        "https://acme.example/locations?a=1&b=2"]  # page sitemap first
+    assert "https://acme.example/news/2024/a-post" in urls
+
+
+def test_sitemap_pages_join_the_home_page_links(catalog, tmp_path):
+    fetcher = FakeFetcher({"https://acme.example": HOME, "https://acme.example/about": ABOUT,
+                           "https://acme.example/about/leadership": ABOUT},
+                          sitemap=["https://acme.example/about/leadership/",
+                                   "https://other.example/about"])
+    pages = collect_site(fetcher, "https://acme.example")
+    urls = [p.url for p in pages]
+    assert "https://acme.example/about/leadership" in urls  # only in the sitemap
+    assert "https://other.example/about" not in urls        # other sites are skipped
+
+
+def test_the_reader_gets_the_category_types(catalog):
+    cat = catalog.category_by_label("Startup")
+    req = cc.reader_request(catalog, cat, "Acme", {}, "<page>x</page>",
+                            catalog.read_keys("startup"))
+    extra = req["system"][1]["text"]
+    assert "- Venture-backed: m" in extra and "Not Applicable" not in extra
+
+
+def test_an_entry_that_is_not_an_organization_is_screened_out(catalog, tmp_path):
+    screen = {"kind": "commercial_site", "status": "active", "official_name": "",
+              "note": "A copper mine operated by Acme.",
+              "evidence": [{"url": "https://acme.example", "quote": "our mine"}]}
+    pipe, caller = _pipeline(catalog, tmp_path)
+    caller.answers["screen"] = screen
+    state = _state()
+    pipe.run([state])
+    assert state.excluded == "not enriched: commercial site"
+    assert not [p for p in caller.sent if p["model"] == cc.CHECKER_MODEL]
+    assert "read" not in state.costs and decide(state, catalog) == []
+    out = tmp_path / "out.xlsx"
+    src = tmp_path / "in.xlsx"
+    wb = openpyxl.Workbook()
+    wb.active.title = "Organizations"
+    wb.active.append(["name", "website", "category"])
+    wb.active.append(["Acme Water", "https://acme.example", "Startup"])
+    wb.save(src)
+    write_output(src, out, "Organizations", catalog, [(state, [])])
+    rows = list(openpyxl.load_workbook(out)["AI screening"].iter_rows(values_only=True))
+    assert rows[1][2:6] == ("commercial_site", "active", None, "no - commercial site")
+
+
+def test_a_real_organization_is_enriched_and_the_screen_only_run_stops(catalog, tmp_path):
+    screen = {"kind": "organization", "status": "active", "official_name": "Acme Water Inc.",
+              "note": "", "evidence": []}
+    pipe, caller = _pipeline(catalog, tmp_path)
+    caller.answers["screen"] = screen
+    pipe.settings.stop_after = "screen"
+    state = _state()
+    pipe.run([state])
+    assert state.screen["official_name"] == "Acme Water Inc." and not state.excluded
+    assert "screen" in state.done and "read" not in state.done
+    pipe.settings.stop_after = None
+    pipe.run([state])
+    assert "read" in state.costs
+
+
+def test_identity_search_that_finds_nothing_screens_the_entry_out(catalog, tmp_path):
+    caller = FakeCaller({"search": {"website": "not_found", "status": "not_found",
+                                    "note": "No trace of it."}})
+    pipe = Pipeline(catalog, Store(tmp_path / "run"), FakeFetcher({}), live_caller=caller,
+                    settings=Settings(live=True))
+    state = _state(website="")
+    state.website = ""
+    pipe.run([state])
+    assert state.excluded == "not enriched: not found"
+    assert len(caller.sent) == 1  # no follow-up search, no check

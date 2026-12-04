@@ -35,7 +35,10 @@ from .pages import (
     quote_on_page,
 )
 
-STAGES = ("identity", "pages", "rescue", "classify", "read", "follow_up", "verify", "check")
+STAGES = ("identity", "pages", "rescue", "screen", "classify", "read", "follow_up", "verify",
+          "check")
+# Not run for an entry the screening found is not a real, current organization.
+GATED = ("classify", "read", "follow_up", "verify", "check")
 RESCUE_MAX_URLS = 5          # pages per organization read by Claude's web fetch
 FAILED = ("blocked", "error")  # worth another reader; missing (404) and robots are not
 
@@ -68,6 +71,17 @@ class OrgState:
     other_pages: list[str] = field(default_factory=list)  # from the identity search
     answers: dict[str, str] = field(default_factory=dict)  # each stage's raw answer
     usage: dict[str, dict] = field(default_factory=dict)  # tokens per stage (cache check)
+    screen: dict = field(default_factory=dict)  # kind, status, official_name, note, source
+
+    @property
+    def excluded(self) -> str:
+        """Why this entry is not enriched ("" when it is): the screening's verdict."""
+        kind, status = self.screen.get("kind"), self.screen.get("status")
+        if kind and kind != "organization":
+            return f"not enriched: {kind.replace('_', ' ')}"
+        if status in ("closed", "merged"):
+            return f"not enriched: {status}"
+        return ""
 
     @property
     def spent(self) -> float:
@@ -127,6 +141,8 @@ class Settings:
     per_org_cap_usd: float = 1.0
     reader_model: str = cc.READER_MODEL
     checker_model: str = cc.CHECKER_MODEL
+    screen: bool = True            # check that each entry is a real, current organization
+    stop_after: str | None = None  # "screen": the existence check only
 
 
 class BudgetStop(Exception):
@@ -152,6 +168,10 @@ class Pipeline:
         out = []
         for s in states:
             if stage in s.done:
+                continue
+            if stage in GATED and s.excluded:
+                s.done.append(stage)
+                self.store.save(s)
                 continue
             if s.spent >= self.settings.per_org_cap_usd:
                 if f"cap:{stage}" not in s.notes:
@@ -222,6 +242,16 @@ class Pipeline:
             url = str(data.get("website", "")).strip()
             if data.get("status") and data.get("status") != "active":
                 s.notes.append(f"identity: {data.get('status')} - {data.get('note', '')}")
+            kind = data.get("kind") if data.get("kind") in cc.SCREEN_KINDS else ""
+            status = str(data.get("status") or "")
+            if status == "not_found" or str(data.get("website", "")) == "not_found":
+                kind = kind if kind and kind != "organization" else "not_found"
+            if (kind or status) and self.settings.screen:
+                s.screen = {"kind": kind or "organization",
+                            "status": status if status in cc.SCREEN_STATUS else "unknown",
+                            "official_name": str(data.get("official_name") or ""),
+                            "note": str(data.get("note") or ""), "source": "web search",
+                            "evidence": []}
             if not url.startswith("http"):
                 return
             other = [u for u in data.get("other_pages", [])
@@ -359,6 +389,35 @@ class Pipeline:
             s.website, [{"url": home.url, "quote": home.title or home.text[:200],
                          "verified": True, "how": how}], "identity"))
         self.store.save(s)
+
+    def screen(self, states: list[OrgState]) -> None:
+        """Is the entry a real, current organization? Read from its own pages; when none
+        could be read, the identity search's answer (if any) stands."""
+        def build(s):
+            if not self.settings.screen:
+                return None
+            pages = [p for p in self.store.load_pages(s.key) if p.status == "ok"][:3]
+            text = prompt_pages(pages)
+            if not text:
+                return None
+            return cc.screen_request(s.name, s.values, text[:24000],
+                                     self.settings.reader_model)
+
+        def handle(s, result):
+            data = result.json() or {}
+            if data.get("kind") not in cc.SCREEN_KINDS:
+                return
+            s.screen = {"kind": data["kind"],
+                        "status": data.get("status") if data.get("status") in cc.SCREEN_STATUS
+                        else "unknown",
+                        "official_name": str(data.get("official_name") or ""),
+                        "note": str(data.get("note") or ""), "source": "own pages",
+                        "evidence": [e for e in data.get("evidence", [])
+                                     if isinstance(e, dict)][:2]}
+            if s.excluded:
+                s.notes.append(f"screen: {s.excluded} - {s.screen['note']}")
+
+        self._send(self.bulk, states, "screen", build, handle)
 
     def classify(self, states: list[OrgState]) -> None:
         for s in states:
@@ -534,6 +593,8 @@ class Pipeline:
         for stage in STAGES:
             self.log(f"stage {stage}")
             getattr(self, stage)(states)
+            if stage == self.settings.stop_after:
+                break
 
 
 # --- identity check ---------------------------------------------------------
@@ -586,6 +647,8 @@ class Decision:
 
 def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
     """What is written for one organization. Filled cells are never overwritten."""
+    if s.excluded:  # a reviewer decides what happens to the entry first
+        return []
     out: list[Decision] = []
     kept: dict[str, tuple[str, dict]] = {}
     for key, f in s.findings.items():

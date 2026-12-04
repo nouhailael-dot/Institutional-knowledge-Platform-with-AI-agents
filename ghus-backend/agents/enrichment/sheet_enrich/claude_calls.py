@@ -55,7 +55,11 @@ def reader_request(catalog: Catalog, category: Category | None, name: str,
     own = [k for k in keys if catalog.fields[k].category != "*"]
     extra = None
     if category is not None:
+        types = "\n".join(f"- {label}: {meaning}" for label, meaning in category.types
+                          if label.casefold() != "not applicable")
         extra = (f"This organization's category: {category.label} - {category.definition}\n"
+                 f"Its types (category_type must be one of these labels, written exactly; "
+                 f"leave it out if none fits):\n{types}\n"
                  f"Its category's own fields:\n{catalog.definitions_text(own)}")
     task = (
         f"Organization: {name}\n"
@@ -76,6 +80,60 @@ def reader_request(catalog: Catalog, category: Category | None, name: str,
         "output_config": {"effort": "medium",
                           "format": {"type": "json_schema", "schema": reader_schema(keys)}},
         "messages": [{"role": "user", "content": [pages_block, {"type": "text", "text": task}]}],
+    }
+
+
+# --- screening: is it a real, current organization? -------------------------
+SCREEN_KINDS = ("organization", "commercial_site", "program_or_initiative", "group_of_units",
+                "place_or_district", "not_found")
+SCREEN_STATUS = ("active", "renamed", "merged", "closed", "unknown")
+SCREEN_RULES = """You check whether a spreadsheet entry is a real organization, for GHUS COMPASS, a map of organizations kept by Global Hubs U.S. Answer from the pages given only; never from general knowledge.
+
+kind:
+- organization: an organization, or a unit of one with its own identity and staff (a university department, research center, laboratory, research or test facility, field station, government office, company, nonprofit, fund).
+- commercial_site: a mine, plant, refinery, factory or other operating site of a company, not an organization itself.
+- program_or_initiative: a program, initiative, project or grant scheme run by an organization, with no identity of its own.
+- group_of_units: several units or organizations listed under one name ("X research centers", "Y initiatives").
+- place_or_district: a park, district, corridor or area, as a place (not the organization that runs it).
+- not_found: the pages do not show this entry exists.
+
+status: active; renamed (give the current name in official_name); merged (into what, in note); closed; unknown when the pages do not say.
+
+official_name: the name the organization uses for itself on its pages, or an empty string. note: one short sentence. evidence: one or two quotes copied exactly from the pages, with their URL."""
+
+SCREEN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "kind": {"type": "string", "enum": list(SCREEN_KINDS)},
+        "status": {"type": "string", "enum": list(SCREEN_STATUS)},
+        "official_name": {"type": "string"},
+        "note": {"type": "string"},
+        "evidence": {
+            "type": "array",
+            "items": {"type": "object",
+                      "properties": {"url": {"type": "string"}, "quote": {"type": "string"}},
+                      "required": ["url", "quote"], "additionalProperties": False}},
+    },
+    "required": ["kind", "status", "official_name", "note", "evidence"],
+    "additionalProperties": False,
+}
+
+
+def screen_request(name: str, values: dict[str, Any], pages_text: str,
+                   model: str = READER_MODEL) -> dict:
+    task = (f"Spreadsheet entry: {name}\n"
+            f"Current spreadsheet values (hints only): {known_values(values)}\n\n"
+            "Is this entry a real, current organization? Answer from the pages above.")
+    return {
+        "model": model,
+        "max_tokens": 1000,
+        "system": [{"type": "text", "text": SCREEN_RULES, "cache_control": CACHE}],
+        "thinking": {"type": "between_tools"},
+        "output_config": {"effort": "low",
+                          "format": {"type": "json_schema", "schema": SCREEN_SCHEMA}},
+        "messages": [{"role": "user", "content": [
+            {"type": "text", "text": pages_text or "(no pages)"},
+            {"type": "text", "text": task}]}],
     }
 
 
@@ -142,11 +200,16 @@ def identity_request(name: str, values: dict[str, Any], model: str = READER_MODE
         "The official website is the organization's own site (for a unit of a university, "
         "its own page or subsite on the university's site). Not a news article, a directory, "
         "a database (Crunchbase, LinkedIn, Wikipedia) or a partner's page. If the "
-        "organization was renamed, merged or closed, say so. Also list up to three other "
-        "pages that describe this organization (its about page, a press release, an "
-        "official registry entry).\n\n"
+        "organization was renamed, merged or closed, say so. Say too if the entry is not an "
+        "organization at all: a company's mine or plant (commercial_site), a program or "
+        "initiative of an organization (program_or_initiative), several units under one "
+        "name (group_of_units), or a park or district as a place (place_or_district). Also "
+        "list up to three other pages that describe this organization (its about page, a "
+        "press release, an official registry entry).\n\n"
         'End your answer with one JSON object on its own: {"website": "<url or not_found>", '
         '"other_pages": ["<url>", ...], "status": "active|renamed|merged|closed|not_found", '
+        '"kind": "organization|commercial_site|program_or_initiative|group_of_units|'
+        'place_or_district|not_found", "official_name": "<name or empty>", '
         '"note": "<one sentence>"}')
     return {
         "model": model,

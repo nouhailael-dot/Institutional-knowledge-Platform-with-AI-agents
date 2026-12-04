@@ -35,6 +35,7 @@ ASSUME = {
     "identity_input": 15000, "identity_output": 800, "identity_searches": 2,
     "no_site_pages_tokens": 6000,
     "rescue_input": 1200, "rescue_output": 150,
+    "screen_input": 6000, "screen_output": 250,
     # Measured 4 Dec 2026 with the basic search: 22,500 input tokens for two searches.
     "follow_up_share": 0.7, "follow_up_input": 22500, "follow_up_output": 1700,
     "follow_up_searches": 2,
@@ -57,8 +58,8 @@ def cost(model: str, inp: float, out: float, cache_read: float = 0, cache_write:
 def estimate(states, store: Store, catalog: Catalog, batch: bool) -> dict:
     s_model, o_model = cc.READER_MODEL, cc.CHECKER_MODEL
     system = tokens(cc.RULES + catalog.definitions_text(catalog.read_keys(None)))
-    per_org, totals = [], {"identity": 0.0, "rescue": 0.0, "classify": 0.0, "read": 0.0,
-                           "follow_up": 0.0, "check": 0.0}
+    per_org, totals = [], {"identity": 0.0, "rescue": 0.0, "screen": 0.0, "classify": 0.0,
+                           "read": 0.0, "follow_up": 0.0, "check": 0.0}
     pipe = Pipeline(catalog, store, None)
     pages_tokens_seen = []
     for s in states:
@@ -75,16 +76,15 @@ def estimate(states, store: Store, catalog: Catalog, batch: bool) -> dict:
         if rescue:
             row["rescue"] = cost(s_model, ASSUME["rescue_input"] + rescue * cc.FETCH_PAGE_TOKENS,
                                  ASSUME["rescue_output"])
+        if page_tok:
+            row["screen"] = cost(s_model, ASSUME["screen_input"], ASSUME["screen_output"],
+                                 batch=batch)
         if blank(s.category):
-            row["classify"] = cost(s_model, 500, ASSUME["classify_output"],
-                                   cache_write=page_tok + ASSUME["classify_system"],
-                                   batch=batch)
-            row["read"] = cost(s_model, 800, ASSUME["read_output"], cache_read=page_tok + system,
-                               batch=batch)
-        else:
-            # The rules and common definitions are cached across organizations.
-            row["read"] = cost(s_model, page_tok + 1500, ASSUME["read_output"],
-                               cache_read=system, batch=batch)
+            row["classify"] = cost(s_model, page_tok + 500, ASSUME["classify_output"],
+                                   cache_read=ASSUME["classify_system"], batch=batch)
+        # The rules and definitions are cached across organizations; pages are not.
+        row["read"] = cost(s_model, page_tok + 1500, ASSUME["read_output"],
+                           cache_read=system, batch=batch)
         row["follow_up"] = ASSUME["follow_up_share"] * cost(
             s_model, ASSUME["follow_up_input"], ASSUME["follow_up_output"],
             searches=ASSUME["follow_up_searches"])
@@ -146,6 +146,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--per-org-cap", type=float, default=1.0, help="USD per organization")
     ap.add_argument("--no-follow-up", action="store_true", help="skip the web-search follow-up")
     ap.add_argument("--no-fetch", action="store_true", help="dry run without fetching pages")
+    ap.add_argument("--no-screen", action="store_true",
+                    help="enrich every entry, without checking it is a real organization")
+    ap.add_argument("--screen-only", action="store_true",
+                    help="only check that each entry is a real, current organization")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--definitions", type=Path, default=DEFAULT_DEFINITIONS)
     ap.add_argument("--categories", type=Path, default=DEFAULT_CATEGORIES)
@@ -163,7 +167,9 @@ def main(argv: list[str] | None = None) -> int:
 
     fetcher = Fetcher()
     settings = Settings(live=args.live, follow_up=not args.no_follow_up,
-                        budget_usd=args.budget, per_org_cap_usd=args.per_org_cap)
+                        budget_usd=args.budget, per_org_cap_usd=args.per_org_cap,
+                        screen=not args.no_screen,
+                        stop_after="screen" if args.screen_only else None)
 
     if not args.live:
         if not args.no_fetch:
@@ -186,7 +192,8 @@ def main(argv: list[str] | None = None) -> int:
         pipeline.run(states)
     except BudgetStop as stop:
         print(f"STOPPED: {stop}. Rerun with a higher --budget to continue.")
-    results = [(s, decide(s, catalog)) for s in states]
+    # The existence check alone writes no field: only its report sheet.
+    results = [(s, [] if args.screen_only else decide(s, catalog)) for s in states]
     out = args.out or args.input.with_name(args.input.stem + "_AI_Enriched.xlsx")
     counts = write_output(args.input, out, args.sheet, catalog, results)
     spent = sum(s.spent for s in states)
