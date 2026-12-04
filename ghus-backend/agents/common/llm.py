@@ -11,7 +11,7 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from agents.common.cost import CostMeter
 
@@ -90,6 +90,25 @@ def llm_usage_delta(
     }
 
 
+def unwrap_tool_input(answer: dict[str, Any], input_schema: Mapping[str, Any]) -> dict[str, Any]:
+    """The tool input itself. 4 Dec 2026 test: the model sometimes nests its whole
+    answer under one key (often the tool's name, sometimes as a JSON string), so
+    every field read as missing. Unwrapped only when that one key is not a field of
+    the schema and what it holds carries the schema's fields."""
+    fields = set((input_schema or {}).get("properties") or {})
+    if len(answer) != 1 or not fields or set(answer) & fields:
+        return answer
+    inner = next(iter(answer.values()))
+    if isinstance(inner, str):
+        try:
+            inner = json.loads(inner)
+        except ValueError:
+            return answer
+    if isinstance(inner, Mapping) and set(inner) & fields:
+        return dict(inner)
+    return answer
+
+
 class ClaudeToolClient:
     """Thin Anthropic client wrapper for structured tool output."""
 
@@ -149,7 +168,7 @@ class ClaudeToolClient:
 
         for block in response.content:
             if getattr(block, "type", None) == "tool_use" and getattr(block, "name", None) == tool_name:
-                return dict(block.input)
+                return unwrap_tool_input(dict(block.input), input_schema)
         raise RuntimeError(f"Claude did not call required tool {tool_name!r}")
 
     def _record_usage(self, response) -> None:

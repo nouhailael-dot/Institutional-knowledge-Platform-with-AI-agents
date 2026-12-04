@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import json
 import pytest
 
 from agents.collection import complete_update as cu
@@ -367,3 +368,55 @@ def test_events_and_people_get_a_dated_message():
     assert call["system"] == cu.EVENT_SYSTEM
     assert call["user"].startswith("Today's date: ") and "{today}" not in call["user"]
     assert "Source: the record's own page" in call["user"]
+
+
+def test_an_answer_cut_off_at_its_limit_is_asked_again_in_halves():
+    class Cut(Client):
+        def extract_with_tool(self, **kwargs):
+            out = super().extract_with_tool(**kwargs)
+            self.last_stop_reason = "max_tokens" if len(self.calls) == 1 else "tool_use"
+            return out
+
+    city = {"value": "Denver", "quote": "takes place in Denver, Colorado"}
+    client = Cut({}, answer(city=dict(city)), answer(city=dict(city)))
+    read = cu.RecordReader(client, Fetch()).read("event", EVENT, fd.criteria("event"))
+    assert len(client.calls) == 3 and read.identity["status"] == "confirmed"
+    assert read.evidence["city"]["value"] == "Denver"
+
+
+def test_addresses_match_without_www_or_slash():
+    value, _d, refused = cu.check_value("event", "website", "https://nextgen.org",
+                                        "", {"https://www.nextgen.org/": "text"})
+    assert value == "https://nextgen.org" and refused is None
+
+
+def test_an_answer_nested_under_the_tool_name_is_unwrapped():
+    city = {"value": "Denver", "quote": "takes place in Denver, Colorado"}
+    client = Client({"record_fields": answer(city=city)})
+    read = cu.RecordReader(client, Fetch()).read("event", EVENT, fd.criteria("event"))
+    assert len(client.calls) == 1 and read.identity["status"] == "confirmed"
+    assert read.evidence["city"]["value"] == "Denver"
+
+
+def test_asking_again_stops_when_the_record_budget_is_used():
+    class Costly(Client):
+        def extract_with_tool(self, **kwargs):
+            out = super().extract_with_tool(**kwargs)
+            self.cost_meter.spent_usd += 0.50
+            return out
+
+    client = Costly({}, {}, {}, {})
+    read = cu.RecordReader(client, Fetch(), max_usd=0.60).read("event", EVENT, fd.criteria("event"))
+    assert len(client.calls) == 2 and "budget" in (read.error or "")
+    assert not read.evidence
+
+
+def test_the_shared_client_unwraps_only_a_wrapped_answer():
+    from agents.common.llm import unwrap_tool_input
+
+    schema = {"properties": {"identity": {}, "city": {}}}
+    inner = {"identity": {"status": "confirmed"}, "city": {"state": "found"}}
+    assert unwrap_tool_input({"record_fields": inner}, schema) == inner
+    assert unwrap_tool_input({"record_fields": json.dumps(inner)}, schema) == inner
+    assert unwrap_tool_input({"city": {"state": "found"}}, schema) == {"city": {"state": "found"}}
+    assert unwrap_tool_input({"other": {"x": 1}}, schema) == {"other": {"x": 1}}

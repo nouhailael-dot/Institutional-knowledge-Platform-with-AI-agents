@@ -43,6 +43,7 @@ from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from agents.collection import field_definitions as defs
+from agents.common.llm import unwrap_tool_input
 
 # ------------------------------------------------------------------ outcomes
 
@@ -65,7 +66,7 @@ FROM_FILE, FROM_RECORD, FROM_GHUS = "file", "record", "ghus"
 MAX_PAGES = 8                 # first read: the record's own pages, then two searches
 FOLLOWUP_PAGES = 4            # one follow-up round, for essential fields still missing
 PAGE_CHARS = 16000
-MAX_TOKENS = 10000
+MAX_TOKENS = 16000            # an answer cut off is asked again in halves (_answer)
 MAX_EVIDENCE = 6
 RECORD_USD = 0.60             # stage_import.COMPLETION_USD for an event or a person
 FOLLOWUP_MIN_LEFT_USD = 0.20  # a follow-up is tried only with this much of it left
@@ -495,6 +496,15 @@ def message(record_type: str, payload: Mapping[str, Any], fields: Sequence[str],
 
 # ---------------------------------------------------------------- checking an answer
 
+def _bare(url: str) -> str:
+    """An address without its scheme, "www." or final slash, for comparison."""
+    return re.sub(r"^(https?://)?(www\.)?", "", url.strip().casefold()).rstrip("/")
+
+
+def _bare_text(text: str) -> str:
+    return re.sub(r"(https?://)?(www\.)?", "", text.casefold())
+
+
 def _domain(url: str) -> str:
     return (urlsplit(url).hostname or "").casefold()
 
@@ -536,9 +546,8 @@ def check_value(record_type: str, key: str, value: Any, quotes_text: str,
                 return None, [], "not a LinkedIn profile address"
         elif any(s in _domain(url) for s in LISTING_SITES):
             return None, [], "a listing, social or ticketing site, not the record's own page"
-        bare = url.rstrip("/").casefold()
-        if not any(bare == u.rstrip("/").casefold() or bare in t.casefold()
-                   for u, t in pages.items()):
+        bare = _bare(url)
+        if not any(bare == _bare(u) or bare in _bare_text(t) for u, t in pages.items()):
             return None, [], "the address is not on any page read"
         return url, [], None
     if key == "country":
@@ -549,6 +558,8 @@ def check_value(record_type: str, key: str, value: Any, quotes_text: str,
         return (text, [], None) if re.fullmatch(r"[A-Z]{2}", text) else (
             None, [], "not a two-letter US state code")
     if key in SUMMARIES:
+        if isinstance(value, list) and key in {"description", "bio"}:
+            value = " ".join(str(v).strip() for v in value if str(v).strip())
         return value, [], None
     items = _items(value)
     kept = [i for i in items if _supported(key, i, quotes_text)]
@@ -579,6 +590,7 @@ class RecordReader:
                  max_usd: float = RECORD_USD):
         self.client, self.fetch, self.search = client, fetch, search
         self.max_pages, self.max_usd = max_pages, max_usd
+        self._record_start = 0.0
         self.own: set[str] = set()
 
     # -- pages
@@ -635,11 +647,51 @@ class RecordReader:
         kind = "person" if record_type == "person" else "event"
         user = message(record_type, payload, fields, criteria, current, pages, own=self.own,
                        followup=followup)
-        return self.client.extract_with_tool(
+        schema = _schema(kind, fields)
+        answer = self.client.extract_with_tool(
             system=SYSTEMS[kind], user=user, tool_name="record_fields",
             tool_description="Identity first, then what the pages state about each field, "
                              "with its evidence.",
-            input_schema=_schema(kind, fields), max_tokens=MAX_TOKENS) or {}
+            input_schema=schema, max_tokens=MAX_TOKENS) or {}
+        # The shared client unwraps an answer nested under one key; done here too so
+        # any client (and every test double) is held to it.
+        return unwrap_tool_input(dict(answer), schema) if isinstance(answer, Mapping) else {}
+
+    def _within_budget(self) -> None:
+        """A second try is asked only while the record's budget (``max_usd``) lasts."""
+        if self._spent() - self._record_start >= self.max_usd:
+            raise RuntimeError("the record's budget was used before the AI answered in full")
+
+    def _answer(self, record_type, payload, fields, criteria, current, pages, *,
+                followup=False, depth=0):
+        """The model's answer for these fields. 4 Dec 2026 test: an answer longer than
+        the limit came back cut off - empty or partial - and read as "nothing found"
+        (old and new prompts alike). A cut-off answer is asked again in two halves."""
+        answer = self._ask(record_type, payload, fields, criteria, current, pages,
+                           followup=followup)
+        cut = getattr(self.client, "last_stop_reason", None) == "max_tokens"
+        if not cut and isinstance(answer.get("identity"), Mapping):
+            return answer
+        if depth >= 2 or len(fields) < 2:
+            raise RuntimeError("the AI's answer was cut off" if cut else
+                               "the AI's answer was incomplete")
+        self._within_budget()
+        half = (len(fields) + 1) // 2
+        first = self._answer(record_type, payload, fields[:half], criteria, current, pages,
+                             followup=followup, depth=depth + 1)
+        self._within_budget()
+        second = self._answer(record_type, payload, fields[half:], criteria, current, pages,
+                              followup=followup, depth=depth + 1)
+        merged = {**first, **{k: v for k, v in second.items() if k != "identity"}}
+        one, two = first.get("identity") or {}, second.get("identity") or {}
+        if one.get("status") != two.get("status"):
+            # The two halves must agree on who this is; otherwise Review decides.
+            merged["identity"] = {"status": "uncertain", "pages": [],
+                                  "reason": "the two halves of the answer disagreed on identity"}
+        else:
+            merged["identity"] = {**one, "pages": [u for u in one.get("pages", [])
+                                                   if u in (two.get("pages") or [])]}
+        return merged
 
     @staticmethod
     def _checked_pairs(pairs, allowed: Mapping[str, str], *, with_value: bool = False) -> list[dict]:
@@ -724,7 +776,7 @@ class RecordReader:
              criteria: Mapping[str, str]) -> RecordRead:
         result = RecordRead()
         fields = [k for k in criteria if k not in NEVER_READ]
-        start = self._spent()
+        start = self._record_start = self._spent()
         seen: set[str] = set()
         pages = self._pages(record_type, payload, seen)
         result.pages = [url for url, _ in pages]
@@ -733,7 +785,7 @@ class RecordReader:
             return result
         current = {k: payload.get(k) for k in fields if not _empty(payload.get(k))}
         try:
-            answer = self._ask(record_type, payload, fields, criteria, current, pages)
+            answer = self._answer(record_type, payload, fields, criteria, current, pages)
         except Exception as exc:  # noqa: BLE001
             result.error = f"{type(exc).__name__}: {exc}"[:300]
             return result
@@ -762,7 +814,7 @@ class RecordReader:
             return result
         result.pages += [u for u, _ in extra]
         try:
-            second = self._ask(record_type, payload, missing, criteria,
+            second = self._answer(record_type, payload, missing, criteria,
                                {k: v for k, v in current.items() if k in missing}, extra,
                                followup=True)
         except Exception as exc:  # noqa: BLE001 - the first read stands
