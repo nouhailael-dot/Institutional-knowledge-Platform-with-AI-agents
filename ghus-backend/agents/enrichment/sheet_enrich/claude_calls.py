@@ -199,7 +199,11 @@ def check_request(catalog: Catalog, name: str, items: list[dict],
     return {
         "model": model,
         "max_tokens": 6000,
-        "system": [{"type": "text", "text": CHECK_RULES, "cache_control": CACHE}],
+        # The category list is in the cached system text: a category or type correction
+        # must be one of its labels, written exactly.
+        "system": [{"type": "text", "cache_control": CACHE, "text": CHECK_RULES
+                    + "\n\nThe only categories and types (a corrected category or type must "
+                    "be one of these labels, written exactly):\n" + catalog.catalog_text()}],
         # Claude Opus 5.5 always thinks; low effort keeps the check short.
         "output_config": {"effort": "low",
                           "format": {"type": "json_schema", "schema": CHECK_SCHEMA}},

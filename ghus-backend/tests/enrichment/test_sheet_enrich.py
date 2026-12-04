@@ -635,3 +635,26 @@ def test_one_request_per_shared_prefix_goes_first():
     rest_starts = [i for i, (kind, who) in enumerate(order) if kind == "start"
                    and who not in leads]
     assert max(first_ends) < min(rest_starts)
+
+
+def test_an_opus_correction_outside_the_category_list_is_never_written(catalog, tmp_path):
+    state = _state(category="")
+    state.category = "Company / Corporate Actor"
+    ev = [{"url": "https://acme.example", "quote": "q", "verified": True, "how": "h"}]
+    state.findings = {
+        "category": {"value": "Company / Corporate Actor", "evidence": ev, "source": "classify",
+                     "note": "", "check": {"verdict": "correct", "reason": "exact label",
+                                           "corrected_value": "Company / Corporate Organization"}},
+        "category_type": {"value": "Public Company", "evidence": ev, "source": "classify",
+                          "note": "", "check": {"verdict": "correct", "reason": "case",
+                                                "corrected_value": "public company"}}}
+    d = {x.key: x for x in decide(state, catalog)}
+    assert d["category"].value == "Company / Corporate Actor"
+    assert "not in the category list" in d["category"].check
+    assert d["category_type"].value == "Public Company"  # the list's own spelling
+
+
+def test_opus_gets_the_category_list(catalog):
+    req = cc.check_request(catalog, "Acme", [{"key": "category", "value": "Startup"}])
+    assert "Company / Corporate Actor" in req["system"][0]["text"]
+    assert "Not Applicable" not in req["system"][0]["text"]

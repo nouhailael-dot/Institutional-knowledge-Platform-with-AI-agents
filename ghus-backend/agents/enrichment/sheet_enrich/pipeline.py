@@ -563,6 +563,16 @@ def names_org(name: str, other_names: Any, page: Page) -> bool:
 
 
 # --- final decision ---------------------------------------------------------
+def _listed_label(catalog: Catalog, s: OrgState, key: str, value: str) -> str | None:
+    """The catalog's own spelling of a category or type label, or None if not listed."""
+    if key == "category":
+        cat = catalog.category_by_label(value)
+        return cat.label if cat else None
+    cat = catalog.category_by_label(s.category or s.values.get("category"))
+    labels = cat.type_labels if cat else []
+    return next((t for t in labels if t.casefold() == value.casefold()), None)
+
+
 @dataclass
 class Decision:
     key: str
@@ -597,6 +607,13 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
             value = " ".join(str(check.get("corrected_value", "")).split())
             if not value:
                 why = "Opus asked for a correction but gave no value"
+            elif key in ("category", "category_type"):
+                listed = _listed_label(catalog, s, key, value)
+                if listed:
+                    value = listed
+                else:  # a label outside the list is never written; the checked one stays
+                    value = f["value"]
+                    check_text += " (its correction is not in the category list: not used)"
         if not why and key in NUMERIC:
             nums = set().union(*(numbers_in(e["quote"]) for e in verified))
             if not numbers_in(value) or not numbers_in(value) <= nums:
