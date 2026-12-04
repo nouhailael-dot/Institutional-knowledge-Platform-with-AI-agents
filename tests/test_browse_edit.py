@@ -57,7 +57,7 @@ class BrowseEditTests(unittest.TestCase):
                 "primary_lifecycle_role", "identity_summary", "profile_summary",
                 "technical_summary", "lifecycle_summary")
         sources = {"browse.load_actors": inspect.getsource(browse.load_actors),
-                   "assemble.assemble_actors": inspect.getsource(assemble.assemble_actors),
+                   "assemble": inspect.getsource(assemble),
                    "router schema": router.SCHEMA if hasattr(router, "SCHEMA") else
                    Path("src/router.py").read_text(encoding="utf-8")}
         for where, text in sources.items():

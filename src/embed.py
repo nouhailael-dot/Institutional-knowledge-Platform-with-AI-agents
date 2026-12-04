@@ -4,13 +4,15 @@ Build step — run offline, once, and re-run whenever the source data changes:
     python -m src.embed
 
 Idempotent: uses INSERT ... ON CONFLICT so re-running replaces rows in place
-rather than duplicating them. Safe to run as many times as you like.
+rather than duplicating them, and only records whose text changed are embedded
+again. Safe to run as many times as you like.
 
 The `embed_texts` helper is shared with retrieve.py so the query and the
 documents are embedded by the exact same model — mismatched models would make
 cosine distances meaningless.
 """
 
+import hashlib
 import os
 
 import voyageai
@@ -51,40 +53,43 @@ def _to_pgvector(vec: list[float]) -> str:
 
 
 def build_index() -> int:
+    """Index every live record. Only records whose text changed since the last
+    build are sent to Voyage (content_sha256), so a rebuild pays for changes only."""
     docs = assemble_all()
     if not docs:
         raise RuntimeError("No documents assembled; search index was left unchanged.")
-    print(f"Assembled {len(docs)} docs. Embedding with {MODEL} ...")
+    for d in docs:
+        d["sha"] = hashlib.sha256(d["doc_text"].encode("utf-8")).hexdigest()
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT record_id::text, content_sha256 FROM search_doc")
+        indexed = dict(cur.fetchall())
+    changed = [d for d in docs if indexed.get(str(d["entity_id"])) != d["sha"]]
+    print(f"Assembled {len(docs)} docs; {len(changed)} new or changed. Embedding with {MODEL} ...")
 
-    embeddings = embed_texts([d["doc_text"] for d in docs], input_type="document")
-    if len(embeddings) != len(docs) or any(not embedding for embedding in embeddings):
+    embeddings = embed_texts([d["doc_text"] for d in changed], input_type="document") if changed else []
+    if len(embeddings) != len(changed) or any(not embedding for embedding in embeddings):
         raise RuntimeError("Incomplete embeddings; search index was left unchanged.")
-    print(f"Got {len(embeddings)} embeddings. Writing to search_doc ...")
 
     upsert = """
-        INSERT INTO search_doc (entity_id, entity_type, name, doc_text, embedding)
-        VALUES (%s, %s, %s, %s, %s::vector)
-        ON CONFLICT (entity_id) DO UPDATE SET
-            entity_type = EXCLUDED.entity_type,
-            name        = EXCLUDED.name,
-            doc_text    = EXCLUDED.doc_text,
-            embedding   = EXCLUDED.embedding
+        INSERT INTO search_doc (record_id, doc_text, embedding, doc_tsv, content_sha256, indexed_at)
+        VALUES (%s, %s, %s::vector, to_tsvector('english', %s), %s, now())
+        ON CONFLICT (record_id) DO UPDATE SET
+            doc_text       = EXCLUDED.doc_text,
+            embedding      = EXCLUDED.embedding,
+            doc_tsv        = EXCLUDED.doc_tsv,
+            content_sha256 = EXCLUDED.content_sha256,
+            indexed_at     = EXCLUDED.indexed_at
     """
     with get_connection() as conn, conn.cursor() as cur:
-        for d, emb in zip(docs, embeddings):
-            cur.execute(upsert, (
-                d["entity_id"], d["entity_type"], d["name"],
-                d["doc_text"], _to_pgvector(emb),
-            ))
-        # Drop documents for actors, hubs and events that are no longer on the map
-        # (merged, GHUS-rejected or retired), so Ask never cites them.
-        cur.execute(
-            "DELETE FROM search_doc WHERE entity_type IN ('actor','hub','event') "
-            "AND NOT (entity_id = ANY(%s::uuid[]))",
-            ([str(d["entity_id"]) for d in docs],),
-        )
+        for d, emb in zip(changed, embeddings):
+            cur.execute(upsert, (d["entity_id"], d["doc_text"], _to_pgvector(emb),
+                                 d["doc_text"], d["sha"]))
+        # Drop the documents of records that are no longer live (deleted, merged,
+        # Rejected), so Ask never cites them.
+        cur.execute("DELETE FROM search_doc WHERE NOT (record_id = ANY(%s::uuid[]))",
+                    ([str(d["entity_id"]) for d in docs],))
         conn.commit()
-    return len(docs)
+    return len(changed)
 
 
 if __name__ == "__main__":
@@ -92,4 +97,4 @@ if __name__ == "__main__":
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM search_doc")
         stored = cur.fetchone()[0]
-    print(f"Done. Embedded {n} docs; search_doc now holds {stored} rows.")
+    print(f"Done. Embedded {n} new or changed docs; search_doc now holds {stored} rows.")

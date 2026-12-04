@@ -41,12 +41,18 @@ class ActorCategoryCompatibilityTests(unittest.TestCase):
             actor_filter_options(actors)["types"], ["company", "research_center"]
         )
 
-    def test_rag_assembly_uses_category_first_dual_read(self):
-        source = Path("src/assemble.py").read_text(encoding="utf-8")
-        self.assertIn("to_jsonb(a)->>'actor_category'", source)
-        self.assertIn("to_jsonb(a)->>'actor_type'", source)
-        self.assertIn('_section("Organization category", r["actor_category"])', source)   # 24 Nov 2026
-        self.assertIn('_section("Category type", r["category_type"])', source)
+    def test_rag_assembly_labels_fields_by_their_approved_names(self):
+        """New database (4 Dec 2026): Ask's text names each field as the field
+        definitions do, read from the column comments (migration 001)."""
+        from src.assemble import _label
+
+        self.assertEqual(_label("category", "Category: What the organization IS"), "Category")
+        self.assertEqual(_label("category_type", "Category Type: Which kind"), "Category Type")
+        self.assertEqual(_label("founding_year", "Startup: Founding Year: The year it was founded"),
+                         "Founding Year")
+        self.assertEqual(_label("geographic_focus", "Investor or Foundation: Geographic Focus: Where"),
+                         "Geographic Focus")
+        self.assertEqual(_label("composition_narrative", None), "Composition")
 
     def test_browse_reads_columns_migration_500_drops_or_renames_through_to_jsonb(self):
         """Browse raised UndefinedColumn on production after 500 and showed no actors."""

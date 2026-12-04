@@ -20,11 +20,16 @@ from src.embed import embed_texts, _to_pgvector
 RRF_K = 60  # RRF constant; 60 is the standard default, tune against evals later
 
 # search_doc is a snapshot rebuilt offline (python -m src.embed). Between rebuilds
-# it can still hold actors that were since rejected or merged, so an actor only
-# counts when it is live in actor_read. Hubs and events are not reviewed.
-LIVE_ONLY = """(entity_type <> 'actor' OR EXISTS (
-    SELECT 1 FROM actor_read a
-    WHERE a.actor_id = search_doc.entity_id AND a.merged_into_actor_id IS NULL))"""
+# it can still hold records that were since deleted, merged or Rejected, so every
+# search reads it through `record` and keeps only live records. Organizations are
+# labelled "actor", the word the page and the answer writer use.
+DOCS = """(SELECT d.record_id AS entity_id,
+                  CASE r.record_type WHEN 'organization' THEN 'actor' ELSE r.record_type END
+                      AS entity_type,
+                  r.name, d.doc_text, d.embedding, d.doc_tsv
+             FROM search_doc d JOIN record r ON r.record_id = d.record_id
+            WHERE r.deleted_at IS NULL AND r.merged_into IS NULL
+              AND r.status <> 'Rejected') AS docs"""
 
 
 def vector_search(question: str, limit: int = 20) -> list[dict]:
@@ -33,8 +38,7 @@ def vector_search(question: str, limit: int = 20) -> list[dict]:
     sql = f"""
         SELECT entity_id, entity_type, name, doc_text,
                embedding <=> %s::vector AS distance
-        FROM search_doc
-        WHERE {LIVE_ONLY}
+        FROM {DOCS}
         ORDER BY distance ASC
         LIMIT %s
     """
@@ -50,8 +54,8 @@ def keyword_search(question: str, limit: int = 20) -> list[dict]:
     sql = f"""
         SELECT entity_id, entity_type, name, doc_text,
                ts_rank(doc_tsv, websearch_to_tsquery('english', %s)) AS rank
-        FROM search_doc
-        WHERE doc_tsv @@ websearch_to_tsquery('english', %s) AND {LIVE_ONLY}
+        FROM {DOCS}
+        WHERE doc_tsv @@ websearch_to_tsquery('english', %s)
         ORDER BY rank DESC
         LIMIT %s
     """
@@ -119,8 +123,8 @@ def by_names(names: list[str], limit: int = 8) -> list[dict]:
         return []
     sql = f"""
         SELECT entity_id, entity_type, name, doc_text
-        FROM search_doc
-        WHERE name = ANY(%s) AND {LIVE_ONLY}
+        FROM {DOCS}
+        WHERE name = ANY(%s)
         LIMIT %s
     """
     with get_connection() as conn, conn.cursor() as cur:
@@ -135,7 +139,8 @@ def by_names(names: list[str], limit: int = 8) -> list[dict]:
 # status, place and dates are read from the live tables for the records found.
 _STATUS_WORDS = {"verified": "Verified",
                  "parked": "Parked (in Compass, not yet verified by the team)",
-                 "imported": "Imported (not yet verified by the team)"}
+                 "imported": "Imported (not yet verified by the team)",
+                 "pending review": "Pending review (not yet verified by the team)"}
 
 
 def _status_words(status) -> str:
@@ -185,16 +190,18 @@ def with_live_facts(hits: list[dict], today=None) -> list[dict]:
     try:
         with get_connection() as conn, conn.cursor() as cur:
             if ids["actor"]:
-                cur.execute("SELECT actor_id::text AS id, status, city, state_code, country "
-                            "FROM actor_read WHERE actor_id = ANY(%s::uuid[])", (ids["actor"],))
+                cur.execute("SELECT o.record_id::text AS id, r.status, o.city, o.state AS state_code, "
+                            "o.country FROM organization o JOIN record r ON r.record_id = o.record_id "
+                            "WHERE o.record_id = ANY(%s::uuid[])", (ids["actor"],))
                 cols = [c.name for c in cur.description]
                 for row in cur.fetchall():
                     r = dict(zip(cols, row))
                     live[("actor", r["id"])] = r
             if ids["event"]:
-                cur.execute("SELECT event_id::text AS id, record_status AS status, start_date, "
-                            "end_date, next_date, venue, city, state_code, country "
-                            "FROM event WHERE event_id = ANY(%s::uuid[])", (ids["event"],))
+                cur.execute("SELECT e.record_id::text AS id, r.status, e.start_date, e.end_date, "
+                            "NULL::date AS next_date, e.venue, e.city, e.state AS state_code, e.country "
+                            "FROM event e JOIN record r ON r.record_id = e.record_id "
+                            "WHERE e.record_id = ANY(%s::uuid[])", (ids["event"],))
                 cols = [c.name for c in cur.description]
                 for row in cur.fetchall():
                     r = dict(zip(cols, row))

@@ -27,38 +27,56 @@ from src.generate import _get_client, MODEL
 SCHEMA = """\
 Postgres schema (answer with standard PostgreSQL). Key tables and columns:
 
-actor_read(actor_id uuid, name text, actor_category text, description text,
-      city text, state_code text, region_code text, country text,
-      status text, merged_into_actor_id uuid)
-  - ALWAYS query actors through actor_read, never the actor table: it excludes
-    records GHUS rejected. ALWAYS add WHERE merged_into_actor_id IS NULL when
-    counting/listing (the rest are merged duplicates).
-  - actor_category is one of: 'university_academic', 'research_center',
-    'national_laboratory', 'applied_facility', 'hospital_clinical', 'company',
-    'startup', 'innovation_platform', 'investor', 'government',
-    'foundation_nonprofit', 'association_network'.
-    "universities" means 'university_academic'; "labs" usually means
-    'research_center' or 'national_laboratory'.
-  - state_code is the two-letter code ('TX', 'CA', 'DC'), never a full name.
-  - region_code is one of: 'northeast', 'mid_atlantic', 'southeast',
-    'midwest_great_lakes', 'south_central_texas_gulf', 'mountain_west',
-    'west_coast_pacific'.
-  - status is 'verified', 'imported', 'parked' or 'rejected'.
-  - actor_read has no TRL column: a startup's published stage or TRL is a box
-    fact (migration 860), so a TRL question is SEMANTIC. country is free text and inconsistent ('USA' vs 'United States')
-    — match with ILIKE/IN when needed.
+record(record_id uuid PK, record_type text, name text, status text, origin text,
+       deleted_at timestamptz, merged_into uuid)
+  - One row per organization, event, person and hub; the type tables below share
+    its record_id. ALWAYS join record r and keep only live records:
+        r.deleted_at IS NULL AND r.merged_into IS NULL AND r.status <> 'Rejected'
+  - status is one of 'Verified', 'Parked', 'Imported', 'Pending review' (and for
+    hubs 'Approved', 'Proposed'). "verified" means r.status = 'Verified'.
+  - origin is 'Explore and Map', 'Data Feed', 'Updating agent', 'Manual' or
+    'Imported' (the original mapping).
 
-hub(hub_id uuid PK, name text, primary_city text, state text, country text, region text)
+organization(record_id uuid, name text, category text, category_type text,
+      primary_sector text, other_sectors text[], topics text[], description text,
+      city text, state text, region text, country text, website text,
+      technical_focus text, founding_year smallint, trl smallint)
+  - category is one of: 'University / Academic Institution',
+    'Research Center / Institute / Laboratory', 'National Laboratory',
+    'Applied Research Facility / Testbed / Field Site',
+    'Hospital / Clinical System / Medical Center', 'Company / Corporate Organization',
+    'Startup / Emerging Technology Company', 'Innovation & Entrepreneurship (E&I) Platform',
+    'Investor / Funding Platform', 'Government Agency / Public Authority',
+    'Foundation / Nonprofit', 'Association / Consortium / Network'.
+    "universities" means 'University / Academic Institution'; "labs" usually means
+    'Research Center / Institute / Laboratory' or 'National Laboratory'.
+  - primary_sector is one of: 'Agriculture', 'Water', 'Energy Transition',
+    'Healthcare', 'Artificial Intelligence', 'Mining', 'Specialty Chemicals',
+    'Sustainability'. An organization is "in" a sector when it is its
+    primary_sector OR in other_sectors (s = ANY(other_sectors)).
+  - state is the two-letter code ('TX', 'CA', 'DC'), never a full name.
+  - region is one of: 'Northeast', 'Mid-Atlantic', 'Southeast',
+    'Midwest / Great Lakes', 'South Central / Texas Gulf',
+    'Mountain West / Rocky Mountain', 'West Coast / Pacific'.
+  - country is written in full: 'United States'.
 
-hub_actor(hub_id uuid, actor_id uuid, relationship_type text, is_primary bool)
-  - many-to-many: which actors belong to which hub. Join actor_read to exclude
-    merged and rejected actors.
+hub(record_id uuid, name text, city text, state text, country text,
+    primary_sectors text[], secondary_sectors text[])
 
-event(event_id uuid PK, name text, event_type text, location text,
-      next_date date, host_actor_id uuid)
+relationship(from_record_id uuid, type text, to_record_id uuid, role text)
+  - Hub membership: type = 'member of hub', from = the organization, to = the hub.
+    Join record for both sides to keep only live records.
 
-partnership_profile(actor_id uuid, why_valuable_for_um6p text,
-      africa_specific_mandate text, key_entry_points text)   -- ~1 row per profiled actor
+event(record_id uuid, name text, event_type text, start_date date, end_date date,
+      event_status text, event_format text, city text, state text, country text,
+      sectors text[], topics text[], organizers text[], sponsors text[])
+  - event_type is one of 'Conference', 'Summit', 'Workshop', 'Forum', 'Symposium',
+    'Expo', 'Webinar', 'Hackathon', 'Training'.
+  - event_status is 'Scheduled', 'Postponed', 'Cancelled', 'Unannounced' or
+    'Completed'. "Upcoming" means start_date >= current_date.
+
+person(record_id uuid, full_name text, title text, organization text, city text,
+       state text, country text, sectors text[], topics text[])
 
 """
 
@@ -77,9 +95,9 @@ about Mosaic", "which labs research soil health?".
 
 Respond in EXACTLY one of two ways:
 - If STRUCTURED: output only a single SQL statement inside a ```sql code block. \
-Use a SELECT only. Query actors through actor_read and always filter \
-merged_into_actor_id IS NULL when \
-counting/listing actors. Add a LIMIT (<=100) to list queries.
+Use a SELECT only. Always join record and keep only live records \
+(deleted_at IS NULL, merged_into IS NULL, status <> 'Rejected') when \
+counting/listing. Add a LIMIT (<=100) to list queries. Never select email or phone.
 
   CRITICAL name-matching rule: when filtering by a name (hub, actor, event), you \
 MUST use ILIKE with surrounding wildcards on the SHORTEST distinctive fragment, \
