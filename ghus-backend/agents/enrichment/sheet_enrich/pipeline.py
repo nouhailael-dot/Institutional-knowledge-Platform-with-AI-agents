@@ -11,7 +11,15 @@ from pathlib import Path
 from typing import Any
 
 from . import claude_calls as cc
-from .catalog import FOLLOW_UP, NO_PAGES_EXTRA, NUMERIC, OPUS_CHECKED, Catalog, derive_region
+from .catalog import (
+    FOLLOW_UP,
+    NEVER_FILLED,
+    NO_PAGES_EXTRA,
+    NUMERIC,
+    OPUS_CHECKED,
+    Catalog,
+    derive_region,
+)
 from .pages import (
     Fetcher,
     Page,
@@ -460,6 +468,8 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
     out: list[Decision] = []
     kept: dict[str, tuple[str, dict]] = {}
     for key, f in s.findings.items():
+        if key in NEVER_FILLED:  # e.g. saved by an earlier run, before the rule changed
+            continue
         verified = [e for e in f["evidence"] if e.get("verified")]
         first = (verified or f["evidence"] or [{"url": "", "quote": ""}])[0]
         check = f.get("check") or {}

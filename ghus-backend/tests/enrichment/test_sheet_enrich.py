@@ -119,7 +119,7 @@ def _state(**values) -> OrgState:
 def test_reader_never_asks_for_names_notes_or_derived_fields(catalog):
     keys = catalog.read_keys("startup")
     for k in ("name", "ghus_notes", "region", "source_urls", "is_multi_location",
-              "category", "website"):
+              "category", "website", "match_reason", "match_strength"):
         assert k not in keys
     assert {"description", "founding_year", "funding_stage"} <= set(keys)
     assert "deep_only" not in catalog.fields
@@ -386,3 +386,14 @@ def test_nested_json_answers_are_read_whole():
     text = ('Found these. {"fields": [{"key": "city", "value": "Davis", '
             '"evidence": [{"url": "https://x.edu", "quote": "In Davis."}]}]}')
     assert cc.parse_json(text)["fields"][0]["value"] == "Davis"
+
+
+def test_match_fields_saved_by_an_earlier_run_are_not_written(catalog, tmp_path):
+    pipe, _ = _pipeline(catalog, tmp_path)
+    state = _state()
+    pipe.run([state])
+    state.findings["match_reason"] = {
+        "value": "Works on water", "source": "read",
+        "evidence": [{"url": "https://acme.example/about", "quote": "x", "verified": True,
+                      "how": "exact"}]}
+    assert "match_reason" not in {x.key for x in decide(state, catalog)}

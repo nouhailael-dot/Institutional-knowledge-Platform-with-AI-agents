@@ -57,13 +57,9 @@ def reader_request(catalog: Catalog, category: Category | None, name: str,
     if category is not None:
         extra = (f"This organization's category: {category.label} - {category.definition}\n"
                  f"Its category's own fields:\n{catalog.definitions_text(own)}")
-    topic = "; ".join(str(values.get(k)) for k in ("primary_sector", "technical_focus")
-                      if values.get(k))
     task = (
         f"Organization: {name}\n"
-        f"Current spreadsheet values (hints only): {known_values(values)}\n"
-        f"Topic it was mapped for (for match_reason and match_strength): "
-        f"{topic or 'none given - leave match_reason and match_strength out'}\n\n"
+        f"Current spreadsheet values (hints only): {known_values(values)}\n\n"
         "Read the pages above and list every field you can fill for this organization, "
         "each with its evidence. Leave out every field the pages do not state. Set "
         "pages_are_about_this_organization to false if the pages are about a different "

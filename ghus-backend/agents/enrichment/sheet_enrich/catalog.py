@@ -14,8 +14,9 @@ BACKEND = Path(__file__).resolve().parents[3]
 DEFAULT_DEFINITIONS = BACKEND / "agents" / "collection" / "definitions" / "field_definitions.json"
 DEFAULT_CATEGORIES = BACKEND / "config" / "actor_categories.yaml"
 
-# Never filled by the agent.
-NEVER_FILLED = {"name", "ghus_notes"}
+# Never filled by the agent. match_reason and match_strength belong to topic
+# mapping, not to this general enrichment.
+NEVER_FILLED = {"name", "ghus_notes", "match_reason", "match_strength"}
 # Set by code, not researched.
 DERIVED = {"region", "source_urls", "is_multi_location"}
 # Asked only in the classify step.
@@ -26,7 +27,7 @@ NOT_READ = NEVER_FILLED | DERIVED | CLASSIFY_FIELDS | {"website"}
 # Fields Claude Opus 5.5 always checks, whatever the quote check says.
 OPUS_CHECKED = {
     "description", "category", "category_type", "parent_organization", "operated_by",
-    "match_reason", "match_strength", "funding_signal", "funding_summary",
+    "funding_signal", "funding_summary",
     "um6p_ocp_connection", "founding_year", "development_stage", "trl", "funding_stage",
     "fund_size", "assets_under_management", "company_public_private",
     "institution_control", "national_designation", "sponsoring_agency",
@@ -43,7 +44,7 @@ FOLLOW_UP = (
 # Also searched when none of the organization's own pages could be read.
 NO_PAGES_EXTRA = (
     "other_names", "primary_sector", "topics", "technical_focus", "other_locations",
-    "international_connections", "match_reason", "match_strength",
+    "international_connections",
 )
 # Values that must contain a number taken from their quote.
 NUMERIC = {"founding_year", "fund_size", "assets_under_management", "trl", "financial_scale"}
