@@ -238,3 +238,34 @@ def test_the_organization_prompt_names_no_page_count_and_asks_for_the_definition
     for reader in (LightPullReader, DeepPullReader, DefinitionsUpdateReader):
         assert "three" not in reader.system and "from the web pages given" in reader.system
     assert DefinitionsUpdateReader.system.endswith("follow it exactly.")
+
+
+def test_events_and_people_have_their_own_prompt_and_a_dated_message():
+    assert cu.SYSTEMS["event"] != cu.SYSTEMS["person"]
+    assert "edition" in cu.SYSTEMS["event"] and "namesake" in cu.SYSTEMS["person"]
+    for prompt in cu.SYSTEMS.values():
+        assert "{" not in prompt.replace("{source_url, quote}", "")   # nothing left to fill
+        assert "untrusted" in prompt and "not_stated" in prompt
+    client = Client(answer())
+    cu.RecordReader(client, Fetch()).read(
+        "event", {"name": "Water Week 2027", "website": "https://waterweek.org"},
+        fd.criteria("event"))
+    call = client.calls[0]
+    assert call["system"] == cu.EVENT_SYSTEM
+    assert call["user"].startswith("Today's date: ") and "{today}" not in call["user"]
+    assert "Source: the record's own page" in call["user"]
+
+
+def test_extra_evidence_is_kept_only_when_its_quote_is_on_its_page():
+    client = Client(answer(sponsoring_orgs={
+        "value": ["National Science Foundation", "Department of Energy"],
+        "quote": "Sponsored by the National Science Foundation",
+        "source_url": "https://waterweek.org",
+        "more_evidence": [
+            {"source_url": "https://waterweek.org", "quote": "and the Department of Energy"},
+            {"source_url": "https://waterweek.org", "quote": "a sentence that is not there at all"}]}))
+    read = cu.RecordReader(client, Fetch()).read(
+        "event", {"name": "Water Week 2027", "website": "https://waterweek.org"},
+        fd.criteria("event"))
+    assert read.evidence["sponsoring_orgs"]["more_evidence"] == [
+        {"source_url": "https://waterweek.org", "quote": "and the Department of Energy"}]
