@@ -122,10 +122,13 @@ def readonly_connector(url: str | None = None) -> Callable[[], Any] | None:
     conninfo = raw.replace("postgresql+psycopg://", "postgresql://", 1)
 
     def connect():
-        from src.db import connect_resilient
+        from src.db import apply_session_settings, connect_resilient
 
-        return connect_resilient(conninfo, options="-c default_transaction_read_only=on",
+        conn = connect_resilient(conninfo, options="-c default_transaction_read_only=on",
                                  connect_timeout=15)
+        apply_session_settings(conn)          # the new tables when DATABASE_SCHEMA is set
+        conn.read_only = True
+        return conn
     return connect
 
 

@@ -13,7 +13,8 @@ GONE = {"deleted_at": "2026-11-23", "purge_after": "2026-12-23", "deleted_by": "
 
 
 class Conn:
-    """Answers the matcher's queries: the deletions table exists; one record waits."""
+    """Answers the matcher's queries: one record waits in deletion (new database:
+    record.deleted_at, who from app_user, 4 Dec 2026)."""
 
     def __init__(self, pending=True):
         self.pending, self.sql = pending, []
@@ -21,11 +22,7 @@ class Conn:
     def execute(self, sql, params=None):
         self.sql.append(sql)
         rows = []
-        if "information_schema.columns" in sql:
-            rows = [("alt_names",)]
-        elif "to_regclass('compass.deleted_record')" in sql:
-            rows = [(True,)]
-        elif "FROM compass.deleted_record" in sql:
+        if "FROM record r" in sql and "deleted_at IS NOT NULL" in sql:
             rows = [("2026-11-23", "2026-12-23", "Ismail Sabbar")] if self.pending else []
 
         class Result:

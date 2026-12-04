@@ -129,22 +129,30 @@ def _connect(*, read_only: bool = False) -> psycopg.Connection:
     if any(options):
         kwargs["options"] = " ".join(o for o in options if o)
     conn = connect_resilient(conninfo, **kwargs)
-    # The Supabase pooler does not always pass the options above on (checked
-    # 4 Dec 2026: the 8-second limit arrived as 2 minutes), so they are set again
-    # on the session itself.
+    apply_session_settings(conn, timeout_ms=8000 if read_only else None)
+    if read_only:
+        conn.read_only = True
+    return conn
+
+
+def apply_session_settings(conn, *, timeout_ms: int | None = None) -> None:
+    """Put DATABASE_SCHEMA first and, when given, a statement time limit, on an open
+    connection. Every connection the platform opens goes through this, including
+    the ones that use their own URL (Browse, the Data Feed).
+
+    The Supabase pooler does not always pass connection options on (checked 4 Dec
+    2026: the 8-second limit arrived as 2 minutes), so they are set on the session."""
     settings = []
     if DATABASE_SCHEMA:
+        search_path_option()                      # checks the name
         settings.append(f"SET search_path = {DATABASE_SCHEMA}, extensions, public")
-    if read_only:
-        settings.append("SET statement_timeout = 8000")
+    if timeout_ms:
+        settings.append(f"SET statement_timeout = {int(timeout_ms)}")
     if settings:
         with conn.cursor() as cur:
             for statement in settings:
                 cur.execute(statement)
         conn.commit()
-    if read_only:
-        conn.read_only = True
-    return conn
 
 
 def get_connection() -> psycopg.Connection:

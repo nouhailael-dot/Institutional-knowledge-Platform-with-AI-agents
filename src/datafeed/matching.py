@@ -6,7 +6,8 @@
     new       - nothing close
 
 A match only suggests; Review decides identity, and the backend's admission
-routes every record through entity resolution again. Parent organisations are
+routes every record through entity resolution again. Reads the new database's
+record, organization, event, person and relationship tables (4 Dec 2026). Parent organisations are
 resolved here to an actor already on the map, or the row says why not.
 """
 
@@ -66,19 +67,21 @@ def _first_token(name: str) -> str:
     return words[0] if words else core_name(name)
 
 
+# The records a match may be: every record not merged into another one. A record
+# waiting for permanent deletion is still found, and flagged (see Matcher.flag).
+_NOT_MERGED = "r.merged_into IS NULL"
+
+
 class Matcher:
-    """One read-only connection; ``conn.execute(sql, params).fetchall()``."""
+    """One read-only connection; ``conn.execute(sql, params).fetchall()``.
+
+    New database (4 Dec 2026): records are `record` plus their organization, event
+    or person row; a person's organization is their row's `organization` or an
+    'affiliated with' link. The matching rules are unchanged."""
 
     def __init__(self, conn):
         self.conn = conn
-        # V2 final name, or its pre-cutover name on an older copy.
-        columns = {r[0] for r in conn.execute(
-            "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' "
-            "AND table_name = 'actor'").fetchall()}
-        self.alt = "alt_names" if "alt_names" in columns else "alternate_names"
-        # Records waiting for permanent deletion (migration 710), when the table exists.
-        self.deletions = bool(conn.execute(
-            "SELECT to_regclass('compass.deleted_record') IS NOT NULL").fetchall()[0][0])
+        self.deletions = True
 
     def flag(self, record_type: str, match: dict[str, Any]) -> dict[str, Any]:
         """A match to a record waiting for permanent deletion is kept, and says so
@@ -87,10 +90,10 @@ class Matcher:
         if not self.deletions or match.get("kind") not in ("existing", "possible") or not match.get("entity_id"):
             return match
         rows = self._rows(
-            "SELECT d.deleted_at::date::text, d.purge_after::date::text, p.full_name "
-            "FROM compass.deleted_record d LEFT JOIN compass.user_profile p ON p.user_id = d.deleted_by "
-            "WHERE d.entity_type = %s AND d.entity_id = %s::uuid "
-            "AND d.restored_at IS NULL AND d.purged_at IS NULL", (record_type, match["entity_id"]))
+            "SELECT r.deleted_at::date::text, r.purge_after::date::text, "
+            "coalesce(u.full_name, u.email) FROM record r "
+            "LEFT JOIN app_user u ON u.user_id = r.deleted_by "
+            "WHERE r.record_id = %s::uuid AND r.deleted_at IS NOT NULL", (match["entity_id"],))
         if rows:
             deleted_at, purge_after, who = rows[0]
             match = {**match, "pending_deletion": {"deleted_at": deleted_at, "purge_after": purge_after,
@@ -105,19 +108,21 @@ class Matcher:
         site = domain(payload.get("website"))
         if site:
             rows = self._rows(
-                "SELECT actor_id::text, name, status FROM actor WHERE merged_into_actor_id IS NULL "
-                "AND (lower(website_domain) = %s OR lower(website) LIKE %s OR lower(website) "
-                "LIKE %s) ORDER BY name LIMIT 3", (site, f"%//{site}%", f"%.{site}%"))
+                "SELECT o.record_id::text, o.name, r.status FROM organization o "
+                f"JOIN record r ON r.record_id = o.record_id WHERE {_NOT_MERGED} "
+                "AND (lower(o.website_domain) = %s OR lower(o.website) LIKE %s OR lower(o.website) "
+                "LIKE %s) ORDER BY o.name LIMIT 3", (site, f"%//{site}%", f"%.{site}%"))
             if rows:
                 return self._found("existing", rows[0], 1.0, f"same website ({site})", rows)
         names = [payload.get("name"), *(payload.get("alternate_names") or [])]
         wanted = {core_name(n) for n in names if core_name(n)}
         token = _first_token(payload.get("name"))
         candidates = self._rows(
-            f"SELECT actor_id::text, name, status, COALESCE({self.alt}, ARRAY[]::text[]), "
-            f"state_code FROM actor WHERE merged_into_actor_id IS NULL AND (name ILIKE %s OR "
-            f"EXISTS (SELECT 1 FROM unnest(COALESCE({self.alt}, ARRAY[]::text[])) a "
-            f"WHERE a ILIKE %s)) LIMIT 200", (f"%{token}%", f"%{token}%")) if token else []
+            "SELECT o.record_id::text, o.name, r.status, COALESCE(o.other_names, ARRAY[]::text[]), "
+            f"o.state FROM organization o JOIN record r ON r.record_id = o.record_id "
+            f"WHERE {_NOT_MERGED} AND (o.name ILIKE %s OR "
+            "EXISTS (SELECT 1 FROM unnest(COALESCE(o.other_names, ARRAY[]::text[])) a "
+            "WHERE a ILIKE %s)) LIMIT 200", (f"%{token}%", f"%{token}%")) if token else []
         exact = [r for r in candidates
                  if wanted & {core_name(r[1]), *(core_name(a) for a in r[3])}]
         if exact:
@@ -139,15 +144,18 @@ class Matcher:
             return {}
         site = domain(raw) if ("." in raw and " " not in raw) else ""
         if site:
-            rows = self._rows("SELECT actor_id::text, name FROM actor WHERE merged_into_actor_id "
-                              "IS NULL AND (lower(website_domain) = %s OR lower(website) LIKE %s "
-                              "OR lower(website) LIKE %s) LIMIT 3",
+            rows = self._rows("SELECT o.record_id::text, o.name FROM organization o "
+                              f"JOIN record r ON r.record_id = o.record_id WHERE {_NOT_MERGED} "
+                              "AND r.deleted_at IS NULL AND (lower(o.website_domain) = %s OR "
+                              "lower(o.website) LIKE %s OR lower(o.website) LIKE %s) LIMIT 3",
                               (site, f"%//{site}%", f"%.{site}%"))
         else:
             rows = self._rows(
-                f"SELECT actor_id::text, name FROM actor WHERE merged_into_actor_id IS NULL AND "
-                f"(lower(name) = lower(%s) OR EXISTS (SELECT 1 FROM unnest(COALESCE({self.alt}, "
-                f"ARRAY[]::text[])) a WHERE lower(a) = lower(%s))) LIMIT 3", (raw, raw))
+                "SELECT o.record_id::text, o.name FROM organization o "
+                f"JOIN record r ON r.record_id = o.record_id WHERE {_NOT_MERGED} "
+                "AND r.deleted_at IS NULL AND (lower(o.name) = lower(%s) OR EXISTS (SELECT 1 FROM "
+                "unnest(COALESCE(o.other_names, ARRAY[]::text[])) a WHERE lower(a) = lower(%s))) "
+                "LIMIT 3", (raw, raw))
         if len(rows) == 1:
             return {"actor_id": rows[0][0], "name": rows[0][1]}
         if len(rows) > 1:
@@ -163,8 +171,9 @@ class Matcher:
         if not token:
             return {"kind": "new"}
         rows = self._rows(
-            "SELECT event_id::text, name, COALESCE(start_date, next_date)::text FROM event "
-            "WHERE name ILIKE %s LIMIT 200", (f"%{token}%",))
+            "SELECT e.record_id::text, e.name, e.start_date::text FROM event e "
+            f"JOIN record r ON r.record_id = e.record_id WHERE {_NOT_MERGED} "
+            "AND e.name ILIKE %s LIMIT 200", (f"%{token}%",))
         best: tuple[float, tuple] | None = None
         for row in rows:
             same_day = bool(start and row[2] and row[2][:10] == start)
@@ -187,10 +196,12 @@ class Matcher:
         if not name:
             return {"kind": "new"}
         rows = self._rows(
-            "SELECT p.person_id::text, p.full_name, COALESCE(string_agg(a.name, '; '), '') "
-            "FROM person p LEFT JOIN actor_person ap ON ap.person_id = p.person_id "
-            "LEFT JOIN actor a ON a.actor_id = ap.actor_id "
-            "WHERE lower(p.full_name) = lower(%s) GROUP BY 1, 2 LIMIT 5",
+            "SELECT p.record_id::text, p.full_name, concat_ws('; ', p.organization, "
+            "(SELECT string_agg(o.name, '; ') FROM relationship m "
+            "JOIN organization o ON o.record_id = m.to_record_id "
+            "WHERE m.from_record_id = p.record_id AND m.type = 'affiliated with')) "
+            f"FROM person p JOIN record r ON r.record_id = p.record_id WHERE {_NOT_MERGED} "
+            "AND lower(p.full_name) = lower(%s) LIMIT 5",
             (" ".join(str(payload.get("name") or "").split()),))
         affiliation = core_name(payload.get("affiliation"))
         for row in rows:

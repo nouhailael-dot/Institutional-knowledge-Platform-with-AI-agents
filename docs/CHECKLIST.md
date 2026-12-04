@@ -432,3 +432,11 @@ or only part of one:
       the safety rules (004) off with `session_replication_role`: the rules protect against
       mistakes in code, not against someone bypassing them on purpose. A platform login
       without that right would close it. N
+
+## Explore and Map on the new database (4 Dec 2026, branch new-database)
+
+- [ ] **4 Dec 2026** - Explore and Map's save check also asks the backend to check the cards
+      (`service._backend_check`, through the bridge); the backend still reads the old tables,
+      so on the new database that check is skipped with a note. It moves into the new writer. N
+- [ ] **4 Dec 2026** - Map event cards keep their start date as `next_date`, while the agent's
+      data fields and the new tables say `start_date` (save.py maps one to the other). N

@@ -26,7 +26,7 @@ import os
 import re
 
 from src.assemble import _text
-from src.db import DATABASE_SCHEMA, get_readonly_connection, psycopg_database_url
+from src.db import apply_session_settings, get_readonly_connection, psycopg_database_url
 
 # hub names contain commas, so we join them with a delimiter that can't appear in
 # the data and split it back in Python.
@@ -84,12 +84,7 @@ def _readonly():
 
     conn = connect_resilient(psycopg_database_url(url), connect_timeout=10,
                              options="-c statement_timeout=8000")
-    # As in src.db: set on the session too, as the Supabase pooler drops options.
-    with conn.cursor() as cur:
-        if DATABASE_SCHEMA:
-            cur.execute(f"SET search_path = {DATABASE_SCHEMA}, extensions, public")
-        cur.execute("SET statement_timeout = 8000")
-    conn.commit()
+    apply_session_settings(conn, timeout_ms=8000)   # the new tables, and the time limit
     conn.read_only = True
     return conn
 
