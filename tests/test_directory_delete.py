@@ -62,8 +62,11 @@ class DirectoryDeleteTests(unittest.TestCase):
 
     def test_the_removed_list_only_reads(self):
         sql = inspect.getsource(browse.load_removed_actors)
-        self.assertIn("status = 'rejected'", sql)
+        self.assertIn("r.status = 'Rejected'", sql)
         self.assertIn("REMOVED_REASON_PREFIX", sql)
+        for word in ("INSERT", "UPDATE ", "DELETE"):
+            self.assertNotIn(word, sql)
+
 
 
 if __name__ == "__main__":

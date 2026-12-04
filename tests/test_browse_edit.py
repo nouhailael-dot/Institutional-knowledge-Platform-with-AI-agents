@@ -18,8 +18,8 @@ class BrowseEditTests(unittest.TestCase):
 
     def test_the_event_detail_reads_the_columns_it_shows(self):
         sql = inspect.getsource(browse.load_events)
-        for column in ("website", "recurring_pattern", "description", "record_status"):
-            self.assertIn(column, sql)
+        for column in ("website", "frequency", "description", "status"):
+            self.assertIn(f'r["{column}"]', sql)
 
     def test_save_goes_through_the_backend_writer(self):
         # 10 Nov 2026: Save sends the changed fields to /api/browse/<type>/<id>/edit,
@@ -31,15 +31,16 @@ class BrowseEditTests(unittest.TestCase):
             self.assertIn(kind, page)
 
     def test_the_edit_form_reads_every_field_it_shows(self):
-        # Every field the database holds is editable (27 Oct 2026).
+        # Every field the database holds is shown and editable (27 Oct 2026); on the
+        # new database (4 Dec 2026) they are columns of the record's own row.
         sql = inspect.getsource(browse.load_actors)
-        for column in ("primary_technical_focus", "technical_approach", "current_activities",
-                       "funding_summary", "alt_names", "region_code", "ghus_notes"):
-            self.assertIn(column, sql)
+        for column in ("technical_focus", "technical_approach", "current_activities",
+                       "funding_summary", "other_names", "region", "ghus_notes"):
+            self.assertIn(f'r["{column}"]', sql)
         sql = inspect.getsource(browse.load_events)
-        for column in ("start_date", "end_date", "thematic_focus", "expected_attendance",
-                       "access_type", "sponsoring_orgs", "source_origin", "host_actor_id"):
-            self.assertIn(column, sql)
+        for column in ("start_date", "end_date", "topics", "attendance", "access_type",
+                       "sponsors", "organizers", "origin"):
+            self.assertIn(f'r["{column}"]', sql)
 
     def test_every_tab_has_an_owner_that_reads_not_recorded_until_logins(self):
         self.assertIsNone(browse.OWNER_NOT_RECORDED)

@@ -67,13 +67,12 @@ class DirectoryEditTests(unittest.TestCase):
             save(changes={}, ghus_notes=None)
         self.assertEqual(raised.exception.status_code, 400)
 
-    def test_people_s_notes_are_read_for_the_directory(self):
-        # Migration 625 put person.ghus_notes on Supabase; read through to_jsonb so
-        # a database without it still loads.
+    def test_people_have_the_notes_key_the_page_reads(self):
+        # The new person table has no GHUS notes column (field definitions, 3 Dec
+        # 2026): the key stays, empty, so the page still opens.
         from src import browse
         source = inspect.getsource(browse.load_people)
-        self.assertIn("NULLIF(to_jsonb(p)->>'ghus_notes', '') AS ghus_notes", source)
-        self.assertIn('"ghus_notes": r["ghus_notes"]', source)
+        self.assertIn('"ghus_notes": None', source)
 
     def test_the_route_never_writes_the_database_itself(self):
         source = inspect.getsource(app.directory_edit)

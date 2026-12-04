@@ -54,18 +54,15 @@ class ActorCategoryCompatibilityTests(unittest.TestCase):
                          "Geographic Focus")
         self.assertEqual(_label("composition_narrative", None), "Composition")
 
-    def test_browse_reads_columns_migration_500_drops_or_renames_through_to_jsonb(self):
-        """Browse raised UndefinedColumn on production after 500 and showed no actors."""
-        import re
-
+    def test_browse_reads_the_new_tables_only(self):
+        """New database (4 Dec 2026): the Directory reads record and organization,
+        never the old view or the fact store."""
         source = Path("src/browse.py").read_text(encoding="utf-8")
-        sql = source[source.index("def load_actors"):source.index("def load_hubs")]
-        for column in ("verification_status", "location_city", "estimated_trl"):
-            self.assertNotRegex(sql, rf"\ba\.{column}\b")
-        self.assertIsNone(re.search(r"\ba\.state\b", sql))
-        for column in ("verification_status", "status", "location_city", "city",
-                       "state", "state_code"):
-            self.assertIn(f"to_jsonb(a)->>'{column}'", sql)
+        sql = source[source.index("def load_actors"):source.index("def _live")]
+        self.assertIn("FROM organization o", sql)
+        self.assertIn("JOIN record r", sql)
+        for old in ("actor_read", "actor_fact", "partnership_profile", "region_state"):
+            self.assertNotIn(old, sql)
 
 
 if __name__ == "__main__":

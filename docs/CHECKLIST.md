@@ -382,3 +382,25 @@ organizations 75 light + 37 deep, events 27, people 18). Found while starting th
       `test_review_runs.py::test_every_actor_review_kind_the_database_allows_reaches_the_screen`,
       and `test_discovery_bridge.py::test_plan_and_check_never_set_the_write_switch_and_only_apply_does`
       (passes alone, fails in the full run: another test leaves something behind). I
+
+## Ecosystem Directory on the new database (4 Dec 2026, branch new-database)
+
+- [ ] **4 Dec 2026** - People and events have no GHUS Notes column in the new tables (only
+      organizations have `ghus_notes`; events have the four GHUS event-note fields). The
+      Directory's notes box for a person or an event shows empty and cannot be saved. N
+- [ ] **4 Dec 2026** - The Directory buttons record who decided (`decision.by_user_id`, required):
+      they cannot work on the new database until people have accounts there (`app_user`,
+      linked to the new project's Supabase Auth). N
+- [ ] **4 Dec 2026** - The card's "Sources" and "Verified on ... by ..." are empty for the
+      sample: the copy brings no sources (`record_source`) and no decisions. The real load
+      should bring the sources. N
+- [ ] **4 Dec 2026** - The page still shows two origin labels ("AI mapped", "Imported"): Data
+      Feed records show as "Imported". The 2 Dec names (Data Feed, Explore and Map, Original
+      Mapping) are a page change still to make. N
+- [ ] **4 Dec 2026** - Ismail pushed 2 Data Feed commits to GitHub `main` on 3 Dec
+      (`1cf9171`, `3d10b60`) that are not in this computer's `main` or the `new-database`
+      branch. No file overlaps with the branch; pull them before the next merge of `main`
+      into the branch. N
+- [ ] **4 Dec 2026** - The backend's own tests (run with `ghus-backend/.venv`) have 3 failures
+      that were already there before the new-database work: the generated-migration checks
+      for 800, the organization package and 484. I

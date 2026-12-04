@@ -3,10 +3,10 @@
 The Ask tab answers a question; Browse lets you *walk* the data: "show me the
 startups in the Bay Area AI Hub".
 
-Reads actors through `actor_read`, the Architecture V2 read view (migrated
-6 Oct 2026): the 12-category code is shown by its display name and the state
-code by its full name. The API keeps its pre-V2 keys (`actor_type`, `state`,
-`verification_status`) so the page did not have to change.
+Reads the new database (directory schema, 4 Dec 2026): each record's status
+and origin from `record`, its data from `organization`, `event`, `person` or
+`hub`, links from `relationship`. The API keeps its pre-V2 keys (`actor_type`,
+`state`, `verification_status`) so the page did not have to change.
 
   - We browse the dimensions that are POPULATED: hub membership, category and
     status. Sector is not offered (the sector table is empty); country is an
@@ -25,7 +25,8 @@ from uuid import UUID
 import os
 import re
 
-from src.db import get_readonly_connection, psycopg_database_url
+from src.assemble import _text
+from src.db import DATABASE_SCHEMA, get_readonly_connection, psycopg_database_url
 
 # hub names contain commas, so we join them with a delimiter that can't appear in
 # the data and split it back in Python.
@@ -55,6 +56,9 @@ ORIGIN_LABELS = {
     "imported_phase1": "Imported", "imported": "Imported",
     "ghus_uploaded_doc": "Imported", "uploaded_document": "Imported",
     "ghus_manual": "Imported",
+    # The new database's words (4 Dec 2026); the page still shows its two labels.
+    "Explore and Map": "AI-Mapped", "Updating agent": "AI-Mapped",
+    "Imported": "Imported", "Data Feed": "Imported", "Manual": "Imported",
 }
 
 
@@ -80,6 +84,12 @@ def _readonly():
 
     conn = connect_resilient(psycopg_database_url(url), connect_timeout=10,
                              options="-c statement_timeout=8000")
+    # As in src.db: set on the session too, as the Supabase pooler drops options.
+    with conn.cursor() as cur:
+        if DATABASE_SCHEMA:
+            cur.execute(f"SET search_path = {DATABASE_SCHEMA}, extensions, public")
+        cur.execute("SET statement_timeout = 8000")
+    conn.commit()
     conn.read_only = True
     return conn
 
@@ -139,231 +149,179 @@ def normalize_country(raw: str | None) -> str | None:
 # --- loaders ---------------------------------------------------------------
 
 def load_actors() -> list[dict]:
-    """Every live actor with the fields Browse needs. One read-only query.
+    """Every live organization with the fields the Directory shows. One read.
 
-    `has_profile` marks the ~28 deeply-profiled actors — those with a
-    'why valuable for UM6P' write-up. These are the hand-curated, richest
-    records, so Browse lets you filter down to just them."""
-    # actor_read is the Architecture V2 read view: it excludes rejected records
-    # (the 153 "collection of organizations" placeholders GHUS rejected) and
-    # brings the descriptive fields back from actor_fact.
+    New database (4 Dec 2026): a record (status, origin) and its organization
+    row, which holds what the old tables spread over six joins and the fact
+    store: sectors, notes, the descriptive fields and GHUS's own edits. The
+    page keeps its old keys (actor_type, verification_status...)."""
     sql = f"""
-        SELECT a.actor_id, a.name,
-               -- The word on screen is organization; the reference row keeps its old label.
-               replace(coalesce(cd.display_name, a.actor_category), 'Corporate Actor',
-                       'Corporate Organization') AS category,
-               NULLIF(to_jsonb(a)->>'category_type', '') AS category_type,
-               -- Migration 500 drops verification_status, estimated_trl and
-               -- renames location_city -> city, state -> state_code, so each is
-               -- read through to_jsonb. V2 status is authoritative.
-               COALESCE(NULLIF(to_jsonb(a)->>'status', ''),
-                        NULLIF(to_jsonb(a)->>'verification_status', '')) AS verification_status,
-               NULLIF(to_jsonb(a)->>'source_origin', '') AS source_origin,
-               COALESCE(NULLIF(to_jsonb(a)->>'location_city', ''),
-                        NULLIF(to_jsonb(a)->>'city', '')) AS location_city,
-               coalesce(rs.state_name,
-                        NULLIF(to_jsonb(a)->>'state', ''),
-                        NULLIF(to_jsonb(a)->>'state_code', '')) AS state,
-               a.country,
-               a.website, a.description,
-               -- Every field the edit form shows (asked for on 27 Oct 2026),
-               -- read through to_jsonb so a schema rename never breaks Browse.
-               NULLIF(to_jsonb(a)->>'region_code', '') AS region_code,
-               rd.display_name AS region,
-               NULLIF(to_jsonb(a)->>'primary_technical_focus', '') AS primary_technical_focus,
-               NULLIF(to_jsonb(a)->>'technical_approach', '') AS technical_approach,
-               NULLIF(to_jsonb(a)->>'current_activities', '') AS current_activities,
-               NULLIF(to_jsonb(a)->>'funding_summary', '') AS funding_summary,
-               to_jsonb(a)->'alt_names' AS alt_names,
-               NULLIF(to_jsonb(ac)->>'ghus_notes', '') AS ghus_notes,
-               a.updated_at,
-               (pp.why_valuable_for_um6p IS NOT NULL
-                AND btrim(pp.why_valuable_for_um6p) <> '') AS has_profile,
-               (SELECT string_agg(h.name, '{_HUB_SEP}')
-                  FROM hub_actor ha JOIN hub h ON h.hub_id = ha.hub_id
-                 WHERE ha.actor_id = a.actor_id) AS hub_names
-               __SECTORS__
-        FROM actor_read a
-        LEFT JOIN actor_category_definition cd ON cd.category_code = a.actor_category
-        LEFT JOIN region_state rs ON rs.state_code = a.state_code
-        LEFT JOIN partnership_profile pp ON pp.actor_id = a.actor_id
-        LEFT JOIN region_definition rd ON rd.region_code = to_jsonb(a)->>'region_code'
-        LEFT JOIN actor ac ON ac.actor_id = a.actor_id
-        WHERE a.merged_into_actor_id IS NULL
-          -- GHUS-rejected records (e.g. collections of organizations) are not on the map.
-          AND COALESCE(to_jsonb(a)->>'status', '') <> 'rejected'
-        ORDER BY a.name
+        SELECT o.*, r.status, r.origin, r.updated_at, s.name AS state_name,
+               (SELECT string_agg(h.name, '{_HUB_SEP}' ORDER BY h.name)
+                  FROM relationship m
+                  JOIN hub h ON h.record_id = m.to_record_id
+                  JOIN record hr ON hr.record_id = h.record_id
+                 WHERE m.from_record_id = o.record_id AND m.type = 'member of hub'
+                   AND {_live('hr')}) AS hub_names
+        FROM organization o
+        JOIN record r ON r.record_id = o.record_id
+        LEFT JOIN state s ON s.state_code = o.state
+        WHERE {_live('r')}
+        ORDER BY r.name
     """
     out = []
     with _readonly() as conn, conn.cursor() as cur:
-        # An organization's own sectors (actor_sector, primary first; 29 Nov 2026).
-        # A database without the table reads no sectors, and the hubs' are used.
-        cur.execute("SELECT to_regclass('public.actor_sector') IS NOT NULL")
-        own_sectors = bool(cur.fetchone()[0])
-        cur.execute(sql.replace("__SECTORS__", (
-            f", (SELECT string_agg(s.name, '{_HUB_SEP}' ORDER BY x.is_primary DESC, s.name) "
-            "FROM actor_sector x JOIN sector s ON s.sector_id = x.sector_id "
-            "WHERE x.actor_id = a.actor_id) AS sector_names")
-            if own_sectors else ", NULL AS sector_names"))
+        cur.execute(sql)
         cols = [c.name for c in cur.description]
         for row in cur.fetchall():
             r = dict(zip(cols, row))
-            hubs = r["hub_names"].split(_HUB_SEP) if r["hub_names"] else []
+            sectors = [s for s in [r["primary_sector"], *(r["other_sectors"] or [])] if s]
             out.append({
-                "id": str(r["actor_id"]),
+                "id": str(r["record_id"]),
                 "name": r["name"],
-                # Category display name under the pre-V2 key, so Browse shows
-                # guide names rather than codes.
                 "actor_type": r["category"],
                 "category_type": r["category_type"],
-                "verification_status": r["verification_status"],
-                "origin": origin_label(r["source_origin"]),
-                "city": r["location_city"],
-                "state": r["state"],
+                "verification_status": _status_code(r["status"]),
+                "origin": origin_label(r["origin"]),
+                "city": r["city"],
+                "state": r["state_name"] or r["state"],
                 "country_raw": r["country"],
                 "country": normalize_country(r["country"]),
                 "website": r["website"],
                 "description": r["description"],
-                "has_profile": bool(r["has_profile"]),
-                "hubs": hubs,
-                "own_sectors": r["sector_names"].split(_HUB_SEP) if r["sector_names"] else [],
+                # The partnership profiles were dropped (4 Dec 2026).
+                "has_profile": False,
+                "hubs": r["hub_names"].split(_HUB_SEP) if r["hub_names"] else [],
+                "own_sectors": sectors,
                 "region": r["region"],
-                "primary_technical_focus": r["primary_technical_focus"],
+                "primary_technical_focus": r["technical_focus"],
                 "technical_approach": r["technical_approach"],
-                "current_activities": r["current_activities"],
+                "current_activities": _text(r["current_activities"]) or None,
                 "funding_summary": r["funding_summary"],
-                "alt_names": ", ".join(r["alt_names"]) if isinstance(r["alt_names"], list) else "",
+                "alt_names": ", ".join(r["other_names"] or []),
                 "ghus_notes": r["ghus_notes"],
                 "updated_at": r["updated_at"].isoformat() if r.get("updated_at") else None,
                 "owner": OWNER_NOT_RECORDED,
             })
-        # A GHUS edit of a descriptive field (Directory Edit, 10 Nov 2026) is
-        # read before the imported value: the newest 'ghus_edit' fact wins.
-        cur.execute("""
-            SELECT DISTINCT ON (actor_id, fact_key) actor_id::text, fact_key,
-                   fact_value #>> '{}' AS value
-              FROM actor_fact
-             WHERE fact_type = 'ghus_edit' AND topic_id IS NULL AND fact_key = ANY(%s)
-             ORDER BY actor_id, fact_key, created_at DESC
-        """, (list(GHUS_EDIT_FACT_KEYS),))
-        edits: dict[str, dict] = {}
-        for actor_id, key, value in cur.fetchall():
-            edits.setdefault(actor_id, {})[key] = value
-    for item in out:
-        item.update(edits.get(item["id"], {}))
     return out
 
 
-# The descriptive fields an organization keeps in actor_fact; mirrors the
-# backend's decisions.DIRECTORY_EDIT_ACTOR_FACTS.
-GHUS_EDIT_FACT_KEYS = ("primary_technical_focus", "technical_approach", "current_activities",
-                       "funding_summary")
+def _live(alias: str) -> str:
+    """A record that is on the Directory: not deleted, not merged, not Rejected."""
+    return (f"{alias}.deleted_at IS NULL AND {alias}.merged_into IS NULL "
+            f"AND {alias}.status <> 'Rejected'")
 
 
-# What a Directory removal records (backend agents/review/admission.py); the
-# "Removed" view lists only these, not the placeholders rejected in September.
-REMOVED_REASON_PREFIX = "Removed from the Ecosystem Directory"
+def _status_code(status: str | None) -> str | None:
+    """The page's status word ('verified', 'parked'...) from the record's ('Verified')."""
+    return str(status).strip().lower() if status else None
+
+
+# What a Directory removal records (decision action); the "Removed" view lists
+# only these, not records rejected in Review.
+REMOVED_REASON_PREFIX = "Remove from directory"
 
 
 def load_removed_actors() -> list[dict]:
-    """Organizations removed from the Directory with its Delete, newest first,
-    with who removed them, when and why (29 Oct 2026). Read-only."""
+    """Organizations removed from the Directory, newest first, with who removed
+    them, when and why. Read-only."""
     sql = """
-        SELECT a.actor_id, a.name, coalesce(cd.display_name, a.actor_category) AS category,
-               COALESCE(NULLIF(to_jsonb(a)->>'city', ''), NULLIF(to_jsonb(a)->>'location_city', '')) AS city,
-               coalesce(rs.state_name, NULLIF(to_jsonb(a)->>'state_code', '')) AS state,
-               a.website, a.description, a.source_origin,
-               e.decided_by, e.decided_at, e.rejection_reason
-        FROM actor a
+        SELECT o.record_id, o.name, o.category, o.city, coalesce(s.name, o.state) AS state,
+               o.website, o.description, r.origin,
+               coalesce(u.full_name, u.email) AS decided_by, d.decided_at, d.reason
+        FROM organization o
+        JOIN record r ON r.record_id = o.record_id
         JOIN LATERAL (
-            SELECT decided_by, decided_at, rejection_reason, reason
-              FROM actor_verification_event v
-             WHERE v.actor_id = a.actor_id
-             ORDER BY v.recorded_at DESC NULLS LAST, v.decided_at DESC NULLS LAST
-             LIMIT 1) e ON true
-        LEFT JOIN actor_category_definition cd ON cd.category_code = a.actor_category
-        LEFT JOIN region_state rs ON rs.state_code = to_jsonb(a)->>'state_code'
-        WHERE a.status = 'rejected' AND a.merged_into_actor_id IS NULL
-          AND e.reason LIKE %s
-        ORDER BY e.decided_at DESC
+            SELECT action, by_user_id, decided_at, reason FROM decision d
+             WHERE d.record_id = o.record_id
+             ORDER BY d.decided_at DESC LIMIT 1) d ON true
+        LEFT JOIN app_user u ON u.user_id = d.by_user_id
+        LEFT JOIN state s ON s.state_code = o.state
+        WHERE r.status = 'Rejected' AND r.merged_into IS NULL AND r.deleted_at IS NULL
+          AND d.action = %s
+        ORDER BY d.decided_at DESC
     """
     out = []
     with _readonly() as conn, conn.cursor() as cur:
-        cur.execute(sql, (REMOVED_REASON_PREFIX + "%",))
+        cur.execute(sql, (REMOVED_REASON_PREFIX,))
         cols = [c.name for c in cur.description]
         for row in cur.fetchall():
             r = dict(zip(cols, row))
             out.append({
-                "id": str(r["actor_id"]), "name": r["name"], "actor_type": r["category"],
+                "id": str(r["record_id"]), "name": r["name"], "actor_type": r["category"],
                 "city": r["city"], "state": r["state"], "website": r["website"],
-                "description": r["description"], "origin": origin_label(r["source_origin"]),
+                "description": r["description"], "origin": origin_label(r["origin"]),
                 "status": "removed", "hubs": [], "sectors": [], "owner": OWNER_NOT_RECORDED,
-                "removed_by": r["decided_by"], "removed_reason": r["rejection_reason"],
+                "removed_by": r["decided_by"], "removed_reason": r["reason"],
                 "removed_at": r["decided_at"].isoformat() if r["decided_at"] else None,
             })
     return out
 
 
+_DECISION_WORDS = {"Verify": "verified", "Park": "parked", "Reject": "rejected",
+                   "Remove from directory": "rejected", "Restore": "verified"}
+
+
 def load_actor_profile(actor_id: str) -> dict:
-    """What an organization's profile adds to the list (29 Oct 2026): the sources
-    behind its facts, its latest verification, the events it organizes and its
-    sourced relationships. Read-only; unknown ids give empty lists."""
+    """What an organization's card adds to the list: the sources behind its
+    fields, its latest decision, the events it organizes and its links to other
+    organizations. Read-only; unknown ids give empty lists."""
+    empty = {"sources": [], "verification": None, "events": [], "relationships": [],
+             "origin_source": None}
     try:
         actor_id = str(UUID(str(actor_id)))
     except ValueError:
-        return {"sources": [], "verification": None, "events": [], "relationships": []}
+        return empty
     with _readonly() as conn, conn.cursor() as cur:
         cur.execute("""
-            SELECT s.url, array_agg(DISTINCT f.fact_key ORDER BY f.fact_key), max(s.retrieved_at)
-              FROM actor_fact f JOIN source s ON s.source_id = f.source_id
-             WHERE f.actor_id = %s::uuid AND s.url IS NOT NULL AND s.url <> ''
+            SELECT s.url, array_remove(array_agg(DISTINCT x.field_name ORDER BY x.field_name), NULL),
+                   max(s.read_at)
+              FROM record_source x JOIN source s ON s.source_id = x.source_id
+             WHERE x.record_id = %s::uuid AND s.url IS NOT NULL AND s.url <> ''
              GROUP BY s.url ORDER BY count(*) DESC LIMIT 12""", (actor_id,))
         sources = [{"url": url, "supports": keys or [],
                     "retrieved_at": when.isoformat() if when else None}
                    for url, keys, when in cur.fetchall()]
         cur.execute("""
-            SELECT decision, decided_by, decided_at, recorded_at, decision_origin
-              FROM actor_verification_event WHERE actor_id = %s::uuid
-             ORDER BY recorded_at DESC NULLS LAST LIMIT 1""", (actor_id,))
+            SELECT d.action, coalesce(u.full_name, u.email), d.decided_at
+              FROM decision d LEFT JOIN app_user u ON u.user_id = d.by_user_id
+             WHERE d.record_id = %s::uuid ORDER BY d.decided_at DESC LIMIT 1""", (actor_id,))
         row = cur.fetchone()
         verification = None if row is None else {
-            "decision": row[0], "decided_by": row[1], "origin": row[4],
-            "at": (row[2] or row[3]).isoformat() if (row[2] or row[3]) else None}
-        cur.execute("""
-            SELECT DISTINCT e.event_id::text, e.name, e.next_date
-              FROM event e
-              LEFT JOIN entity_edge g ON g.object_type = 'event' AND g.object_id = e.event_id
-                   AND g.subject_type = 'actor' AND g.relationship_type = 'organizes'
-             WHERE e.host_actor_id = %s::uuid OR g.subject_id = %s::uuid
-             ORDER BY e.next_date DESC NULLS LAST LIMIT 20""", (actor_id, actor_id))
+            "decision": _DECISION_WORDS.get(row[0], str(row[0]).lower()), "decided_by": row[1],
+            "origin": None, "at": row[2].isoformat() if row[2] else None}
+        # Events it organizes: a link, or its name among the event's organizers.
+        cur.execute(f"""
+            SELECT DISTINCT e.record_id::text, e.name, e.start_date
+              FROM event e JOIN record er ON er.record_id = e.record_id
+              JOIN organization o ON o.record_id = %s::uuid
+             WHERE {_live('er')}
+               AND (EXISTS (SELECT 1 FROM relationship m WHERE m.from_record_id = o.record_id
+                              AND m.to_record_id = e.record_id AND m.type = 'organizes')
+                    OR o.name = ANY(e.organizers))
+             ORDER BY e.start_date DESC NULLS LAST LIMIT 20""", (actor_id,))
         events = [{"id": i, "name": n, "start_date": d.isoformat() if d else None}
                   for i, n, d in cur.fetchall()]
-        cur.execute("""
-            SELECT g.relationship_type, (g.subject_id = %s::uuid) AS outgoing, o.name
-              FROM entity_edge g
-              JOIN actor o ON o.actor_id = CASE WHEN g.subject_id = %s::uuid
-                                                THEN g.object_id ELSE g.subject_id END
-             WHERE g.subject_type = 'actor' AND g.object_type = 'actor'
-               AND (g.subject_id = %s::uuid OR g.object_id = %s::uuid)
+        cur.execute(f"""
+            SELECT m.type, (m.from_record_id = %s::uuid) AS outgoing, o.name
+              FROM relationship m
+              JOIN organization o ON o.record_id = CASE WHEN m.from_record_id = %s::uuid
+                                                       THEN m.to_record_id ELSE m.from_record_id END
+              JOIN record r ON r.record_id = o.record_id
+             WHERE (m.from_record_id = %s::uuid OR m.to_record_id = %s::uuid) AND {_live('r')}
              LIMIT 30""", (actor_id,) * 4)
-        relationships = [{"type": t, "outgoing": bool(out), "name": n} for t, out, n in cur.fetchall()]
-        # Where the record first came from (a Phase 1 spreadsheet, an agent run...).
-        cur.execute("""
-            SELECT s.source_type, s.description FROM actor a JOIN source s ON s.source_id = a.source_id
-             WHERE a.actor_id = %s::uuid""", (actor_id,))
+        relationships = [{"type": t.replace(" ", "_"), "outgoing": bool(out), "name": n}
+                         for t, out, n in cur.fetchall()]
+        cur.execute("SELECT origin FROM record WHERE record_id = %s::uuid", (actor_id,))
         row = cur.fetchone()
-        origin_source = {"type": row[0], "description": row[1]} if row else None
+        origin_source = {"type": row[0], "description": None} if row else None
     return {"sources": sources, "verification": verification, "events": events,
             "relationships": relationships, "origin_source": origin_source}
 
 
 # Our own US city list (GHUS, 23 Nov 2026: Directory filters use our lists, not the
-# records'): the census places in us_city_coord, by state, the census word dropped
-# ("Savannah CDP" -> "Savannah"). Read once per state; the list does not change.
-_CITY_SUFFIX = re.compile(
-    r"\s+(city and borough|consolidated government|metropolitan government|unified government|"
-    r"urban county|city|town|village|borough|municipality|plantation|CDP|comunidad|zona urbana)"
-    r"(\s+\(balance\))?$", re.I)
+# records'): the census places in us_city, by state, the census word already
+# dropped there ("Savannah CDP" is "Savannah"). Read once per state.
 _cities: dict[str, list[str]] = {}
 
 
@@ -374,73 +332,37 @@ def us_cities(state_code: str) -> list[str]:
         return []
     if code not in _cities:
         with _readonly() as conn, conn.cursor() as cur:
-            cur.execute("SELECT place_name FROM us_city_coord WHERE state_code = %s", (code,))
-            names = {_CITY_SUFFIX.sub("", r[0]).strip() for r in cur.fetchall()}
-        _cities[code] = sorted(n for n in names if n)
+            cur.execute("SELECT DISTINCT name FROM us_city WHERE state_code = %s", (code,))
+            _cities[code] = sorted(r[0] for r in cur.fetchall() if r[0])
     return _cities[code]
 
 
+# The hub keys the page reads, from the new hub row.
+_HUB_KEYS = ("hub_id", "name", "description", "primary_city", "center_city", "state",
+             "center_state_code", "region", "country", "sector", "primary_sectors",
+             "secondary_sectors", "official_websites", "actor_count", "approved_at",
+             "approved_by", "origin", "owner")
+
+
 def load_hubs() -> list[dict]:
-    """Every hub with EVERY column from the hub table (plus a live-actor count).
-
-    Browse shows the full record, so we SELECT * and pass all columns through.
-    Array columns (primary_sectors, secondary_sectors) are joined to a string for
-    display; everything else is returned as-is."""
-    sql = """
-        SELECT h.*, t.name AS sector,
-               (SELECT count(*) FROM hub_actor ha JOIN actor a
-                  ON a.actor_id = ha.actor_id AND a.merged_into_actor_id IS NULL
-                 -- A rejected record (an aggregate set aside, 30 Nov 2026) is not a member shown.
-                 AND COALESCE(to_jsonb(a)->>'status', '') <> 'rejected'
-                 WHERE ha.hub_id = h.hub_id) AS actor_count
-        FROM hub h LEFT JOIN {topics} t ON t.topic_id = h.topic_id
-        ORDER BY h.name
-    """
-    out = []
-    with _readonly() as conn, conn.cursor() as cur:
-        from src.topics import topic_rows
-        cur.execute(sql.replace("{topics}", topic_rows(cur)))
-        cols = [c.name for c in cur.description]
-        for row in cur.fetchall():
-            r = dict(zip(cols, row))
-            for k, v in r.items():
-                if isinstance(v, list):          # Postgres ARRAY columns
-                    r[k] = ", ".join(str(x) for x in v)
-                elif isinstance(v, UUID):        # else Arrow renders it as junk
-                    r[k] = str(v)
-            r["origin"] = origin_label(r.get("source_origin"))
-            r["owner"] = OWNER_NOT_RECORDED
-            out.append(r)
-    return out
-
-
-def hub_columns() -> list[str]:
-    """Ordered column names for the hub table, for laying out the Browse view."""
-    with _readonly() as conn, conn.cursor() as cur:
-        cur.execute("""SELECT column_name FROM information_schema.columns
-                       WHERE table_name = 'hub' ORDER BY ordinal_position""")
-        return [r[0] for r in cur.fetchall()]
-
-
-def load_events() -> list[dict]:
-    sql = """
-        SELECT e.event_id, e.name, e.event_type, e.location, e.next_date, e.website,
-               e.recurring_pattern, e.description, e.record_status,
-               NULLIF(to_jsonb(e)->>'start_date', '') AS start_date,
-               NULLIF(to_jsonb(e)->>'end_date', '') AS end_date,
-               NULLIF(to_jsonb(e)->>'thematic_focus', '') AS thematic_focus,
-               NULLIF(to_jsonb(e)->>'expected_attendance', '') AS expected_attendance,
-               NULLIF(to_jsonb(e)->>'access_type', '') AS access_type,
-               NULLIF(to_jsonb(e)->>'sponsoring_orgs', '') AS sponsoring_orgs,
-               NULLIF(to_jsonb(e)->>'source_origin', '') AS source_origin,
-               NULLIF(to_jsonb(e)->>'ghus_notes', '') AS ghus_notes,
-               host.name AS organizer
-        FROM event e
-        LEFT JOIN actor_read host ON host.actor_id::text = to_jsonb(e)->>'host_actor_id'
-        -- A rejected event leaves the Directory, as a rejected organization or
-        -- person does (re-review, 25 Nov 2026).
-        WHERE COALESCE(e.record_status, '') <> 'rejected'
-        ORDER BY e.name
+    """Every live hub with all its columns, the names the page uses (hub_id,
+    center_city...) and its number of live member organizations."""
+    sql = f"""
+        SELECT h.*, r.status, r.origin, s.name AS state_name, s.region AS state_region,
+               (SELECT count(*) FROM relationship m JOIN record mr ON mr.record_id = m.from_record_id
+                 WHERE m.to_record_id = h.record_id AND m.type = 'member of hub'
+                   AND {_live('mr')}) AS actor_count,
+               (SELECT d.decided_at FROM decision d WHERE d.record_id = h.record_id
+                   AND d.action = 'Approve hub' ORDER BY d.decided_at DESC LIMIT 1) AS approved_at,
+               (SELECT coalesce(u.full_name, u.email) FROM decision d
+                  LEFT JOIN app_user u ON u.user_id = d.by_user_id
+                 WHERE d.record_id = h.record_id AND d.action = 'Approve hub'
+                 ORDER BY d.decided_at DESC LIMIT 1) AS approved_by
+        FROM hub h
+        JOIN record r ON r.record_id = h.record_id
+        LEFT JOIN state s ON s.state_code = h.state
+        WHERE {_live('r')}
+        ORDER BY r.name
     """
     out = []
     with _readonly() as conn, conn.cursor() as cur:
@@ -448,89 +370,128 @@ def load_events() -> list[dict]:
         cols = [c.name for c in cur.description]
         for row in cur.fetchall():
             r = dict(zip(cols, row))
+            sectors = r.get("primary_sectors") or []
+            hub = {k: v for k, v in r.items() if k not in ("record_id", "record_type")}
+            for k, v in hub.items():
+                if isinstance(v, list):          # Postgres ARRAY columns
+                    hub[k] = ", ".join(str(x) for x in v)
+                elif isinstance(v, UUID):
+                    hub[k] = str(v)
+            hub.update({
+                "hub_id": str(r["record_id"]), "primary_city": r["city"], "center_city": r["city"],
+                "center_state_code": r["state"], "state": r["state_name"] or r["state"],
+                "region": r["state_region"], "sector": sectors[0] if sectors else None,
+                # The page knows Verified, not Approved: an approved hub shows as Verified,
+                # as the Phase 1 hubs did.
+                "status": "verified" if r["status"] == "Approved" else _status_code(r["status"]),
+                "origin": origin_label(r["origin"]), "owner": OWNER_NOT_RECORDED,
+            })
+            out.append(hub)
+    return out
+
+
+def hub_columns() -> list[str]:
+    """Ordered column names for the hub view: the page's names, then the hub table's."""
+    with _readonly() as conn, conn.cursor() as cur:
+        cur.execute("""SELECT column_name FROM information_schema.columns
+                       WHERE table_schema = current_schema() AND table_name = 'hub'
+                       ORDER BY ordinal_position""")
+        table = [r[0] for r in cur.fetchall() if r[0] not in ("record_id", "record_type")]
+    return list(dict.fromkeys([*_HUB_KEYS, *table]))
+
+
+_DATE_STATUS = {"Scheduled": "upcoming", "Completed": "past", "Unannounced": "unconfirmed"}
+
+
+def load_events() -> list[dict]:
+    """Every live event, with the page's keys and the new event fields."""
+    sql = f"""
+        SELECT e.*, r.status, r.origin, s.name AS state_name
+        FROM event e
+        JOIN record r ON r.record_id = e.record_id
+        LEFT JOIN state s ON s.state_code = e.state
+        WHERE {_live('r')}
+        ORDER BY r.name
+    """
+    out = []
+    join = lambda v: "; ".join(v) if v else None
+    with _readonly() as conn, conn.cursor() as cur:
+        cur.execute(sql)
+        cols = [c.name for c in cur.description]
+        for row in cur.fetchall():
+            r = dict(zip(cols, row))
+            place = ", ".join(p for p in (r["venue"], r["city"], r["state"], r["country"]) if p)
             out.append({
-                "id": str(r["event_id"]),
+                "id": str(r["record_id"]),
                 "name": r["name"],
                 "event_type": r["event_type"],
-                "location": r["location"],
-                "next_date": r["next_date"],
+                "location": place or None,
+                "next_date": r["start_date"],
                 "website": r["website"],
-                "recurring_pattern": r["recurring_pattern"],
+                "recurring_pattern": r["frequency"],
                 "description": r["description"],
-                "status": r["record_status"],
-                "start_date": r["start_date"] or (str(r["next_date"]) if r["next_date"] else None),
-                "end_date": r["end_date"],
-                "thematic_focus": r["thematic_focus"],
-                "expected_attendance": r["expected_attendance"],
-                "access_type": r["access_type"],
-                "sponsoring_orgs": r["sponsoring_orgs"],
-                "organizer": r["organizer"],
-                "origin": origin_label(r["source_origin"]),
-                "ghus_notes": r["ghus_notes"],
+                "status": _status_code(r["status"]),
+                "start_date": r["start_date"].isoformat() if r["start_date"] else None,
+                "end_date": r["end_date"].isoformat() if r["end_date"] else None,
+                "thematic_focus": join(r["topics"]),
+                "expected_attendance": _text(r["attendance"]) or None,
+                "access_type": join(r["access_type"]),
+                "sponsoring_orgs": join(r["sponsors"]),
+                "organizer": join(r["organizers"]),
+                "origin": origin_label(r["origin"]),
+                "ghus_notes": None,
                 "owner": OWNER_NOT_RECORDED,
+                # New event fields (field definitions, 3 Dec 2026).
+                "event_status": r["event_status"],
+                "date_status": _DATE_STATUS.get(r["event_status"] or ""),
+                "event_format": r["event_format"],
+                "venue": r["venue"], "city": r["city"], "state": r["state_name"] or r["state"],
+                "country": r["country"], "registration_url": r["registration_url"],
+                "audience": r["audience"], "sectors": r["sectors"] or [],
             })
     return out
 
 
 def load_people() -> list[dict]:
-    """Every person in the database who is not rejected, with their current
-    organizations (live actors only), those organizations' locations, and topics.
+    """Every live person: their organization, place, sectors and topics.
 
-    Read-only. Email and phone are never selected: Browse is a directory, and the
-    people-privacy rules keep contact details out of general views."""
+    Read-only. Email and phone are never selected: the Directory is a directory,
+    and the people-privacy rules keep contact details out of general views."""
     sql = f"""
-        SELECT p.person_id, p.full_name, p.title, p.linkedin_url,
-               COALESCE(NULLIF(p.record_status, ''), p.verification_status) AS status,
-               p.source_origin,
-               NULLIF(to_jsonb(p)->>'ghus_notes', '') AS ghus_notes,
-               (SELECT string_agg(DISTINCT a.name, '{_HUB_SEP}')
-                  FROM actor_person ap JOIN actor_read a ON a.actor_id = ap.actor_id
-                 WHERE ap.person_id = p.person_id AND ap.is_current IS NOT FALSE
-                   AND a.merged_into_actor_id IS NULL) AS organizations,
-               (SELECT string_agg(DISTINCT coalesce(rs.state_name, a.state_code), '{_HUB_SEP}')
-                  FROM actor_person ap JOIN actor_read a ON a.actor_id = ap.actor_id
-                  LEFT JOIN region_state rs ON rs.state_code = a.state_code
-                 WHERE ap.person_id = p.person_id AND ap.is_current IS NOT FALSE
-                   AND a.merged_into_actor_id IS NULL) AS states,
-               NULL::text AS topics,  -- person_topic was never filled; migration 810 removes it
-               -- 820: research area and profile page are columns of person.
-               NULLIF(to_jsonb(p)->>'research_area', '') AS research_areas,
-               NULLIF(to_jsonb(p)->>'public_profile_url', '') AS profile_url
-               {{pending}}
+        SELECT p.record_id, p.full_name, p.title, p.organization, p.state, s.name AS state_name,
+               p.sectors, p.topics, p.public_profile_url, p.linkedin_url, r.status, r.origin,
+               (SELECT array_agg(o.name ORDER BY o.name) FROM relationship m
+                  JOIN organization o ON o.record_id = m.to_record_id
+                  JOIN record orr ON orr.record_id = o.record_id
+                 WHERE m.from_record_id = p.record_id AND m.type = 'affiliated with'
+                   AND m.is_current AND {_live('orr')}) AS linked_organizations
         FROM person p
-        WHERE COALESCE(p.record_status, '') <> 'rejected'
-          AND COALESCE(p.verification_status, '') <> 'rejected'
-        ORDER BY p.full_name
+        JOIN record r ON r.record_id = p.record_id
+        LEFT JOIN state s ON s.state_code = p.state
+        WHERE {_live('r')}
+        ORDER BY r.name
     """
-    split = lambda value: value.split(_HUB_SEP) if value else []
     out = []
-    with get_readonly_connection() as conn, conn.cursor() as cur:
-        # 13 Nov 2026: a person stored before their organization is in the
-        # directory keeps its name as a fact; shown, marked, until it is linked.
-        cur.execute("SELECT to_regclass('public.person_fact') IS NOT NULL")
-        has_facts = bool(cur.fetchone()[0])
-        cur.execute(sql.replace("{pending}", (
-            ", (SELECT f.fact_value #>> '{}' FROM person_fact f WHERE f.person_id = p.person_id "
-            "AND f.fact_key = 'affiliation_not_in_directory' ORDER BY f.created_at DESC LIMIT 1) "
-            "AS pending_organization") if has_facts else ", NULL AS pending_organization"))
+    with _readonly() as conn, conn.cursor() as cur:
+        cur.execute(sql)
         cols = [c.name for c in cur.description]
         for row in cur.fetchall():
             r = dict(zip(cols, row))
-            pending = str(r.get("pending_organization") or "").strip()
-            organizations = split(r["organizations"]) or (
-                [f"{pending} (not in the Directory yet)"] if pending else [])
+            organizations = list(r["linked_organizations"] or [])
+            if r["organization"] and r["organization"] not in organizations:
+                organizations.append(r["organization"])
             out.append({
-                "id": str(r["person_id"]),
+                "id": str(r["record_id"]),
                 "name": r["full_name"],
                 "title": r["title"],
-                "status": r["status"],
+                "status": _status_code(r["status"]),
                 "organizations": organizations,
-                "states": split(r["states"]),
-                "topics": split(r["topics"]),
-                "research_areas": split(r["research_areas"]),
-                "profile_url": r["profile_url"] or r["linkedin_url"],
-                "ghus_notes": r["ghus_notes"],
-                "origin": origin_label(r["source_origin"]),
+                "states": [r["state_name"] or r["state"]] if r["state"] else [],
+                "topics": list(r["topics"] or []),
+                "research_areas": list(r["sectors"] or []),
+                "profile_url": r["public_profile_url"] or r["linkedin_url"],
+                "ghus_notes": None,
+                "origin": origin_label(r["origin"]),
                 "owner": OWNER_NOT_RECORDED,
             })
     return out
