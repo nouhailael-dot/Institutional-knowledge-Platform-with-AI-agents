@@ -542,3 +542,37 @@ def test_rows_can_be_a_list_of_rows_and_ranges():
     assert parse_rows("2-4") == {2, 3, 4}
     assert parse_rows("40, 77,130-131") == {40, 77, 130, 131}
     assert parse_rows(None) is None
+
+
+def test_a_found_website_that_refuses_us_is_confirmed_from_its_fetched_pages(catalog, tmp_path):
+    fetcher = FakeFetcher({}, blocked=("https://acme.example",))
+    fetched = [{"url": "https://acme.example/", "title": "Acme Water | Home",
+                "text": "Acme Water builds solar desalination units for farms.\n" * 3}]
+    caller = FakeCaller({"search": {"website": "https://acme.example", "status": "active"},
+                         "fetch": fetched, "read": {"fields": [],
+                                                    "pages_are_about_this_organization": True}})
+    pipe = Pipeline(catalog, Store(tmp_path / "run"), fetcher, live_caller=caller,
+                    settings=Settings(live=True, follow_up=False))
+    state = _state(website="")
+    state.website = ""
+    pipe.run([state])
+    assert state.website == "https://acme.example"
+    assert state.findings["website"]["evidence"][0]["how"] == \
+        "page names the organization (Claude web fetch)"
+    d = {x.key: x for x in decide(state, catalog)}
+    assert d["website"].status == "written"
+
+
+def test_a_found_website_never_read_is_dropped_with_its_pages(catalog, tmp_path):
+    fetcher = FakeFetcher({}, blocked=("https://acme.example",))
+    caller = FakeCaller({"search": {"website": "https://acme.example", "status": "active"},
+                         "fetch": [], "read": {"fields": [],
+                                               "pages_are_about_this_organization": True}})
+    pipe = Pipeline(catalog, Store(tmp_path / "run"), fetcher, live_caller=caller,
+                    settings=Settings(live=True, follow_up=False))
+    state = _state(website="")
+    state.website = ""
+    pipe.run([state])
+    assert state.website == "" and "website" not in state.findings
+    assert any(r["key"] == "website" for r in state.rejected)
+    assert pipe.store.load_pages(state.key) == []

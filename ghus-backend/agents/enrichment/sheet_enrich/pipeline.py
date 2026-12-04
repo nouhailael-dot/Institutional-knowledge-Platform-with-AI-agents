@@ -224,11 +224,17 @@ class Pipeline:
                 s.notes.append(f"identity: {data.get('status')} - {data.get('note', '')}")
             if not url.startswith("http"):
                 return
+            other = [u for u in data.get("other_pages", [])
+                     if isinstance(u, str) and u.startswith("http")][:3]
             page, _ = self.fetcher.get(url)
+            if page.status in FAILED:
+                copy, _ = self.fetcher.archive_copy(url)
+                page = copy if copy.status == "ok" else page
             if page.status != "ok":
-                s.rejected.append({"key": "website", "value": url,
-                                   "why": f"page could not be opened ({page.status})",
-                                   "url": url, "quote": ""})
+                # A site that refuses us is read by the later stages (archive, web fetch)
+                # and confirmed once its pages are in (confirm_website).
+                s.website, s.other_pages = url, other
+                s.notes.append(f"identity: {url} refused our reader; to be confirmed")
                 return
             if not names_org(s.name, s.values.get("other_names"), page):
                 s.rejected.append({"key": "website", "value": url,
@@ -236,12 +242,11 @@ class Pipeline:
                                    "url": url, "quote": page.title})
                 return
             s.website, s.website_found = page.url, True
+            how = "page names the organization" + (f" ({page.via})" if page.via else "")
             s.findings["website"] = asdict(Finding(
                 page.url, [{"url": page.url, "quote": page.title or page.text[:200],
-                            "verified": True, "how": "page names the organization"}],
-                "identity"))
-            s.other_pages = [u for u in data.get("other_pages", [])
-                             if isinstance(u, str) and u.startswith("http")][:3]
+                            "verified": True, "how": how}], "identity"))
+            s.other_pages = other
 
         self._send(self.live, states, "identity", build, handle, chunk=8)
 
@@ -332,7 +337,34 @@ class Pipeline:
 
         self._send(self.live, states, "rescue", build, handle, chunk=8)
 
+    def confirm_website(self, s: OrgState) -> None:
+        """A website found by search but refused at first: confirmed from its pages."""
+        if not s.website or "website" in s.findings or not blank(s.values.get("website")):
+            return
+        pages = self.store.load_pages(s.key)
+        home = next((p for p in pages if p.status == "ok" and host(p.url) == host(s.website)
+                     and names_org(s.name, s.values.get("other_names"), p)), None)
+        if home is None:
+            s.rejected.append({"key": "website", "value": s.website,
+                               "why": "no page of it could be read that names the "
+                                      "organization", "url": s.website, "quote": ""})
+            # Its pages are not read: they may be about someone else.
+            self.store.save_pages(s.key, [p for p in pages if host(p.url) != host(s.website)])
+            s.website = ""
+            self.store.save(s)
+            return
+        s.website_found = True
+        how = "page names the organization" + (f" ({home.via})" if home.via else "")
+        s.findings["website"] = asdict(Finding(
+            s.website, [{"url": home.url, "quote": home.title or home.text[:200],
+                         "verified": True, "how": how}], "identity"))
+        self.store.save(s)
+
     def classify(self, states: list[OrgState]) -> None:
+        for s in states:
+            if "classify" not in s.done:
+                self.confirm_website(s)
+
         def build(s):
             if not blank(s.category):
                 return None
