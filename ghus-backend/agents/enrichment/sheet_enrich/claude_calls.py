@@ -51,7 +51,7 @@ def known_values(values: dict[str, Any]) -> str:
 # --- request builders -------------------------------------------------------
 def reader_request(catalog: Catalog, category: Category | None, name: str,
                    values: dict[str, Any], pages_text: str, keys: list[str],
-                   model: str = READER_MODEL, reuse_pages: bool = False) -> dict:
+                   model: str = READER_MODEL) -> dict:
     own = [k for k in keys if catalog.fields[k].category != "*"]
     extra = None
     if category is not None:
@@ -64,9 +64,9 @@ def reader_request(catalog: Catalog, category: Category | None, name: str,
         "each with its evidence. Leave out every field the pages do not state. Set "
         "pages_are_about_this_organization to false if the pages are about a different "
         "organization.")
+    # The pages are not cached: classify puts other instructions before them, so a
+    # cache written there never matched here (measured: only paid the write premium).
     pages_block: dict[str, Any] = {"type": "text", "text": pages_text or "(no pages)"}
-    if reuse_pages:
-        pages_block["cache_control"] = CACHE
     return {
         "model": model,
         "max_tokens": 8000,
@@ -99,7 +99,7 @@ def classify_request(catalog: Catalog, name: str, values: dict[str, Any], pages_
         "output_config": {"effort": "medium",
                           "format": {"type": "json_schema", "schema": classify_schema(catalog)}},
         "messages": [{"role": "user", "content": [
-            {"type": "text", "text": pages_text or "(no pages)", "cache_control": CACHE},
+            {"type": "text", "text": pages_text or "(no pages)"},
             {"type": "text", "text": task}]}],
     }
 
@@ -337,9 +337,30 @@ class LiveCaller:
         return result
 
     def run(self, requests: dict[str, dict]) -> dict[str, CallResult]:
+        """One request per shared prefix goes first: it writes the cached instructions,
+        which the others then read at a twentieth of the price. Sent all at once, every
+        request wrote its own copy (measured 4 Dec 2026: 5k of 75k tokens read). The
+        prefix includes the answer format, so each category has its own."""
+        if not requests:
+            return {}
+        first: dict[str, str] = {}
+        for cid, params in requests.items():
+            first.setdefault(prefix_key(params), cid)
+        lead = list(first.values())
+        rest = [cid for cid in requests if cid not in set(lead)]
+        out: dict[str, CallResult] = {}
         with ThreadPoolExecutor(max_workers=self.workers) as pool:
-            futures = {cid: pool.submit(self._one, params) for cid, params in requests.items()}
-            return {cid: f.result() for cid, f in futures.items()}
+            for group in (lead, rest):
+                futures = {cid: pool.submit(self._one, requests[cid]) for cid in group}
+                out.update({cid: f.result() for cid, f in futures.items()})
+        return out
+
+
+def prefix_key(params: dict) -> str:
+    """What a request's cached prefix depends on: model, tools, answer format, system."""
+    return json.dumps([params.get("model"), params.get("tools"), params.get("system"),
+                       (params.get("output_config") or {}).get("format")],
+                      sort_keys=True, default=str)
 
 
 class BatchCaller:

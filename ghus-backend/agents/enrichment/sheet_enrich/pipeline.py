@@ -413,8 +413,7 @@ class Pipeline:
                 return None
             cat = self.catalog.category_by_label(s.category)
             return cc.reader_request(self.catalog, cat, s.name, s.values, text,
-                                     self.read_keys(s), self.settings.reader_model,
-                                     reuse_pages="classify" in s.costs)
+                                     self.read_keys(s), self.settings.reader_model)
 
         def handle(s, result):
             data = result.json() or {}

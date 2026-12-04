@@ -576,3 +576,62 @@ def test_a_found_website_never_read_is_dropped_with_its_pages(catalog, tmp_path)
     assert state.website == "" and "website" not in state.findings
     assert any(r["key"] == "website" for r in state.rejected)
     assert pipe.store.load_pages(state.key) == []
+
+
+def test_the_first_live_request_goes_alone_to_warm_the_cache():
+    import threading
+    import time as _time
+
+    order, lock = [], threading.Lock()
+
+    class Messages:
+        def create(self, messages, **params):
+            with lock:
+                order.append(("start", params["metadata"]))
+            _time.sleep(0.05)
+            with lock:
+                order.append(("end", params["metadata"]))
+            return SimpleNamespace(content=[], stop_reason="end_turn",
+                                   usage={"input_tokens": 1, "output_tokens": 1})
+
+    caller = cc.LiveCaller(SimpleNamespace(messages=Messages()), workers=4)
+    reqs = {str(i): {"model": cc.READER_MODEL, "metadata": i, "messages": []} for i in range(4)}
+    out = caller.run(reqs)
+    assert set(out) == {"0", "1", "2", "3"}
+    assert order[:2] == [("start", 0), ("end", 0)]  # the rest start after it ends
+
+
+def test_pages_are_not_cached_where_no_later_request_can_reuse_them(catalog):
+    read = cc.reader_request(catalog, None, "Acme", {}, "<page>x</page>",
+                             catalog.read_keys(None))
+    classify = cc.classify_request(catalog, "Acme", {}, "<page>x</page>")
+    for req in (read, classify):
+        assert "cache_control" not in req["messages"][0]["content"][0]
+        assert req["system"][0]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_one_request_per_shared_prefix_goes_first():
+    import threading
+    import time as _time
+
+    order, lock = [], threading.Lock()
+
+    class Messages:
+        def create(self, messages, **params):
+            with lock:
+                order.append(("start", params["metadata"]))
+            _time.sleep(0.05)
+            with lock:
+                order.append(("end", params["metadata"]))
+            return SimpleNamespace(content=[], stop_reason="end_turn",
+                                   usage={"input_tokens": 1, "output_tokens": 1})
+
+    reqs = {f"{cat}{i}": {"model": cc.READER_MODEL, "metadata": f"{cat}{i}", "messages": [],
+                          "system": [{"type": "text", "text": cat}]}
+            for cat in ("company", "investor") for i in range(3)}
+    cc.LiveCaller(SimpleNamespace(messages=Messages()), workers=4).run(reqs)
+    leads = {"company0", "investor0"}
+    first_ends = [i for i, (kind, who) in enumerate(order) if kind == "end" and who in leads]
+    rest_starts = [i for i, (kind, who) in enumerate(order) if kind == "start"
+                   and who not in leads]
+    assert max(first_ends) < min(rest_starts)
