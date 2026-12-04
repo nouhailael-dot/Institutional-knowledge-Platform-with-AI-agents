@@ -36,42 +36,109 @@ def test_fields_without_a_place_today_are_named_not_dropped():
     assert {"phone", "relevant_work"} <= person
 
 
+
 # ------------------------------------------------------------ the rule
 
-def found(value, confidence="medium"):
-    return {"value": value, "source_url": "https://ex.org/a", "quote": "q", "confidence": confidence}
+def found(value, confidence="medium", **more):
+    return {"value": value, "source_url": "https://ex.org/a", "quote": "q",
+            "evidence": [{"source_url": "https://ex.org/a", "quote": "q"}],
+            "confidence": confidence, **more}
 
 
 @pytest.mark.parametrize("current, current_from, evidence, action, value", [
-    (None, None, found("Denver"), cu.FILLED, "Denver"),
+    (None, None, found("Denver"), cu.NEW, "Denver"),
     ("Denver", cu.FROM_FILE, found("denver"), cu.CONFIRMED, "Denver"),
-    ("Boulder", cu.FROM_FILE, found("Denver"), cu.REPLACED, "Denver"),       # old file data
-    ("Boulder", cu.FROM_RECORD, found("Denver"), cu.REPLACED, "Denver"),     # outside data
-    ("Boulder", cu.FROM_GHUS, found("Denver"), cu.PROPOSED, "Boulder"),      # a person's value
-    ("Boulder", cu.FROM_FILE, found("Denver", "low"), cu.PROPOSED, "Boulder"),
-    ("Boulder", cu.FROM_FILE, None, cu.UNCHANGED, "Boulder"),
+    ("Boulder", cu.FROM_FILE, found("Denver"), cu.CHANGED, "Denver"),        # old file data
+    ("Boulder", cu.FROM_GHUS, found("Denver"), cu.PROTECTED, "Boulder"),     # a person's value
+    ("Boulder", cu.FROM_FILE, found("Denver", "low"), cu.CONFLICT, "Boulder"),
+    (None, None, found("Denver", "low"), cu.CONFLICT, None),                 # never a weak fill
+    ("Boulder", cu.FROM_FILE, None, cu.UNCHANGED, "Boulder"),                # never removed
     (None, None, None, cu.NOT_FOUND, None),
+    (None, None, {"not_applicable": True}, cu.NOT_APPLICABLE, None),
+    ("Boulder", cu.FROM_FILE, found("Denver", historical="another edition"), cu.HISTORICAL, "Boulder"),
 ])
 def test_one_rule_decides_every_field(current, current_from, evidence, action, value):
     change = cu.decide("event", "city", current, evidence, current_from=current_from)
     assert (change.action, change.value) == (action, value)
-    if action == cu.REPLACED:
+    if action == cu.CHANGED:
         assert change.previous == current and change.source_url
+
+
+def test_a_richer_value_is_never_replaced_by_a_poorer_one():
+    rich = "Associate Professor, Department of Soil Science"
+    kept = cu.decide("person", "role", rich, found("Associate Professor"), current_from=cu.FROM_FILE)
+    assert (kept.action, kept.value) == (cu.CONFIRMED, rich)
+    more = cu.decide("person", "role", "Associate Professor", found(rich), current_from=cu.FROM_FILE)
+    assert (more.action, more.value) == (cu.ADDITIONAL, rich)
 
 
 def test_a_list_field_gains_new_values_and_loses_none():
     change = cu.decide("event", "sponsoring_orgs", "NSF; DOE", found(["DOE", "USDA"]),
                        current_from=cu.FROM_FILE)
-    assert change.action == cu.APPENDED and change.value == ["NSF", "DOE", "USDA"]
+    assert change.action == cu.ADDITIONAL and change.value == ["NSF", "DOE", "USDA"]
     same = cu.decide("event", "sponsoring_orgs", ["NSF"], found("nsf"), current_from=cu.FROM_FILE)
     assert same.action == cu.CONFIRMED
 
 
-def test_identity_fields_are_reported_never_changed():
-    change = cu.decide("event", "start_date", "2026-05-01", found("2027-05-03"),
-                       current_from=cu.FROM_FILE)
-    assert change.action == cu.IDENTITY_DIFFERS and change.value == "2026-05-01"
-    assert change.proposed == "2027-05-03" and not change.writes
+def test_identity_fields_go_to_review_and_another_edition_is_history():
+    moved = cu.decide("event", "start_date", "2026-05-01", found("2026-06-15"),
+                      current_from=cu.FROM_FILE)
+    assert moved.action == cu.CONFLICT and moved.value == "2026-05-01" and not moved.writes
+    assert moved.proposed == "2026-06-15"
+    other = cu.decide("event", "name", "Water Week 2026", found("Water Week 2027"),
+                      current_from=cu.FROM_FILE)
+    assert other.action == cu.HISTORICAL
+    assert cu.series_name("42nd Annual WateReuse Symposium 2027") == cu.series_name(
+        "WateReuse Symposium")
+
+
+def test_a_new_affiliation_replaces_the_recorded_one_only_with_evidence_of_a_move():
+    both = cu.decide("person", "affiliation", "University of Arizona", found("Bayer Crop Science"),
+                     current_from=cu.FROM_FILE)
+    assert both.action == cu.CONFLICT and both.value == "University of Arizona"
+    moved = cu.decide("person", "affiliation", "University of Arizona",
+                      found("Bayer Crop Science", move_evidence=True), current_from=cu.FROM_FILE)
+    assert moved.action == cu.CHANGED
+
+
+def test_conflicting_pages_are_kept_side_by_side():
+    alternatives = [{"value": "Denver", "source_url": "a", "quote": "x"},
+                    {"value": "Boulder", "source_url": "b", "quote": "y"}]
+    change = cu.decide("event", "city", None, found("Denver", conflict=alternatives))
+    assert change.action == cu.CONFLICT and change.proposed == alternatives and not change.writes
+
+
+# ------------------------------------------------------------ checking values
+
+PAGES = {"https://waterweek.org": "Register at https://waterweek.org/register today."}
+
+
+@pytest.mark.parametrize("key, value, quotes, kept", [
+    ("event_type", "conference", "", "Conference"),
+    ("event_type", "Congress", "", None),
+    ("access_type", ["Paid", "Members only"], "", "Paid; Members only"),
+    ("start_date", "2027-05-03", "on 3 May 2027", "2027-05-03"),
+    ("start_date", "2027-05-03", "in May", None),                       # the year must be quoted
+    ("start_date", "05/03/2027", "on 3 May 2027", None),
+    ("registration_url", "https://waterweek.org/register", "", "https://waterweek.org/register"),
+    ("registration_url", "https://www.eventbrite.com/e/1", "", None),
+    ("registration_url", "https://elsewhere.org/x", "", None),          # on no page read
+    ("country", "USA", "", "United States"),
+    ("state_code", "Nevada", "", None),
+    ("expected_attendance", "Expected: about 1,500 (per organizer)", "We expect 1,500 attendees", 
+     "Expected: about 1,500 (per organizer)"),
+    ("expected_attendance", "Expected: about 2,000", "We expect 1,500 attendees", None),
+])
+def test_values_are_checked_by_the_code(key, value, quotes, kept):
+    result, _dropped, refused = cu.check_value("event", key, value, quotes, PAGES)
+    assert result == kept and (refused is None) == (kept is not None)
+
+
+def test_each_item_of_a_list_needs_its_own_evidence():
+    value, dropped, refused = cu.check_value(
+        "event", "sponsoring_orgs", ["National Science Foundation", "Bill and Melinda Gates Foundation"],
+        "Sponsored by the National Science Foundation", PAGES)
+    assert value == ["National Science Foundation"] and dropped and refused is None
 
 
 # ------------------------------------------------------------ reading events and people
@@ -79,45 +146,59 @@ def test_identity_fields_are_reported_never_changed():
 PAGE = ("<html><body><h1>Water Week 2027</h1><p>Water Week 2027 takes place in Denver, "
         "Colorado on 3 May 2027.</p><p>Sponsored by the National Science Foundation and "
         "the Department of Energy.</p></body></html>")
+SITE = "https://waterweek.org"
 
 
 class Fetch:
-    def __init__(self):
-        self.asked = []
+    def __init__(self, page=PAGE):
+        self.asked, self.page = [], page
 
     def __call__(self, url):
         self.asked.append(url)
-        return SimpleNamespace(url=url, content=PAGE)
+        return SimpleNamespace(url=url, content=self.page)
 
 
 class Client:
-    def __init__(self, answer):
-        self.answer, self.calls = answer, []
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), []
         self.cost_meter = SimpleNamespace(spent_usd=0.0)
 
     def extract_with_tool(self, **kwargs):
         self.calls.append(kwargs)
         self.cost_meter.spent_usd += 0.02
-        return self.answer
+        return self.answers.pop(0) if self.answers else {}
 
 
-def answer(**fields):
-    return {k: {"state": "found", **v} for k, v in fields.items()}
+def answer(status="confirmed", pages=(SITE,), **fields):
+    out = {"identity": {"status": status, "pages": list(pages), "reason": "same name and organizer"}}
+    for key, item in fields.items():
+        quote = item.pop("quote", None)
+        url = item.pop("source_url", SITE)
+        out[key] = {"state": "found", "applies_to": "this_edition",
+                    "evidence": [{"source_url": url, "quote": quote}], **item}
+    return out
 
 
-def test_an_answer_counts_only_when_its_quote_is_on_its_page():
+EVENT = {"name": "Water Week 2027", "website": SITE}
+
+
+def test_an_answer_counts_only_when_its_quote_is_on_a_page_about_the_record():
     client = Client(answer(
-        city={"value": "Denver", "quote": "takes place in Denver, Colorado on 3 May 2027",
-              "source_url": "https://waterweek.org"},
-        venue={"value": "Convention Center", "quote": "held at the Denver Convention Center",
-               "source_url": "https://waterweek.org"}))
-    reader = cu.RecordReader(client, Fetch())
-    read = reader.read("event", {"name": "Water Week 2027", "website": "https://waterweek.org"},
-                       fd.criteria("event"))
-    assert read.evidence["city"]["value"] == "Denver"
-    assert "venue" not in read.evidence and "not found on the page" in read.rejected["venue"]
-    # GHUS's approved definitions are what the model reads.
+        city={"value": "Denver", "quote": "takes place in Denver, Colorado on 3 May 2027"},
+        venue={"value": "Convention Center", "quote": "held at the Denver Convention Center"}))
+    read = cu.RecordReader(client, Fetch()).read("event", EVENT, fd.criteria("event"))
+    assert read.evidence["city"]["value"] == "Denver" and read.identity["status"] == "confirmed"
+    assert "venue" not in read.evidence and "no quote was found" in read.rejected["venue"]
     assert fd.criteria("event")["city"] in client.calls[0]["user"]
+
+
+def test_a_record_whose_identity_is_not_established_writes_nothing():
+    client = Client(answer(status="uncertain", pages=(),
+                           city={"value": "Denver", "quote": "takes place in Denver, Colorado"}))
+    completed, done = cu.complete_record("event", {**EVENT, "city": None},
+                                         cu.RecordReader(client, Fetch()))
+    assert completed.get("city") is None and done["needs_review"]
+    assert done["counts"].get(cu.NEW) is None and len(client.calls) == 1   # no follow-up
 
 
 def test_linkedin_is_never_fetched_and_a_search_finds_official_pages():
@@ -130,43 +211,77 @@ def test_linkedin_is_never_fetched_and_a_search_finds_official_pages():
     reader.read("person", {"first_name": "Ana", "last_name": "Ruiz",
                            "linkedin_url": "https://www.linkedin.com/in/ana"}, fd.criteria("person"))
     assert fetch.asked == ["https://uni.edu/people/ana"]
-    # Two searches, after the own pages: the record, then the details pages leave out.
     assert len(queries) == 2 and all('"Ana Ruiz"' in q for q in queries)
 
 
 def test_a_record_is_completed_and_updated_with_a_report():
     client = Client(answer(
         city={"value": "Denver", "quote": "takes place in Denver, Colorado on 3 May 2027",
-              "source_url": "https://waterweek.org"},
+              "confidence": "high"},
         sponsoring_orgs={"value": ["National Science Foundation", "Department of Energy"],
-                         "quote": "Sponsored by the National Science Foundation and the Department of Energy",
-                         "source_url": "https://waterweek.org"},
-        speakers={"value": ["A. Person"], "quote": "Water Week 2027 takes place in Denver",
-                  "source_url": "https://waterweek.org"}))
-    payload = {"name": "Water Week 2027", "website": "https://waterweek.org", "city": "Boulder",
-               "sponsoring_orgs": "National Science Foundation", "data_feed": {"row_number": 2}}
-    completed, report = cu.complete_record("event", payload, cu.RecordReader(client, Fetch()))
-    assert completed["city"] == "Denver"                                   # old file value replaced
+                         "quote": "Sponsored by the National Science Foundation and the Department of Energy"},
+        speakers={"value": ["A. Person"], "quote": "Water Week 2027 takes place in Denver"}))
+    payload = {**EVENT, "city": "Boulder", "sponsoring_orgs": "National Science Foundation",
+               "data_feed": {"row_number": 2}}
+    completed, done = cu.complete_record("event", payload, cu.RecordReader(client, Fetch()))
+    assert completed["city"] == "Denver"                                   # old file value changed
     assert completed["sponsoring_orgs"] == ["National Science Foundation", "Department of Energy"]
-    assert report["counts"][cu.REPLACED] == 1 and report["counts"][cu.APPENDED] == 1
-    assert "speakers" in report["read_but_not_stored"] and "speakers" not in completed
-    assert report["cost_usd"] == pytest.approx(0.02)
+    assert done["counts"][cu.CHANGED] == 1 and done["counts"][cu.ADDITIONAL] == 1
+    assert "speakers" not in completed                       # read, not stored, and not supported
+    assert done["cost_usd"] == pytest.approx(0.02)
+    assert {r["label"] for r in done["fields"]} >= {"Changed", "Additional detail"}
 
 
-def test_typed_by_ghus_and_stored_values_are_proposed_not_written():
-    client = Client(answer(city={"value": "Denver", "quote": "takes place in Denver, Colorado",
-                                 "source_url": "https://waterweek.org"}))
-    payload = {"name": "Water Week 2027", "website": "https://waterweek.org", "city": "Boulder"}
-    typed, report = cu.complete_record("event", payload, cu.RecordReader(client, Fetch()),
-                                       typed_by_ghus=True)
-    assert typed["city"] == "Boulder" and report["counts"] == {cu.PROPOSED: 1, **{
-        k: v for k, v in report["counts"].items() if k != cu.PROPOSED}}
-    # A value already on the matched directory record: the writer cannot replace it yet.
-    stored, report = cu.complete_record(
-        "event", {"name": "Water Week 2027", "website": "https://waterweek.org"},
-        cu.RecordReader(client, Fetch()), existing={"city": "Boulder"})
-    row = next(f for f in report["fields"] if f["field"] == "city")
-    assert row["action"] == cu.PROPOSED and row["proposed"] == "Denver" and "city" not in stored
+def test_typed_by_ghus_is_protected_and_stored_values_go_to_review():
+    reply = lambda: answer(city={"value": "Denver", "quote": "takes place in Denver, Colorado"})
+    typed, done = cu.complete_record("event", {**EVENT, "city": "Boulder"},
+                                     cu.RecordReader(Client(reply()), Fetch()), typed_by_ghus=True)
+    assert typed["city"] == "Boulder" and done["counts"][cu.PROTECTED] == 1
+    stored, done = cu.complete_record("event", EVENT, cu.RecordReader(Client(reply()), Fetch()),
+                                      existing={"city": "Boulder"})
+    row = next(f for f in done["fields"] if f["field"] == "city")
+    assert row["action"] == cu.CONFLICT and row["proposed"] == "Denver" and "city" not in stored
+
+
+def test_contact_details_are_asked_only_when_wanted():
+    client = Client(answer())
+    cu.complete_record("person", {"first_name": "Ana", "last_name": "Ruiz",
+                                  "bio_url": "https://uni.edu/ana"},
+                       cu.RecordReader(client, Fetch()))
+    asked = client.calls[0]["input_schema"]["properties"]
+    assert "email" not in asked and "phone" not in asked
+    client = Client(answer())
+    cu.complete_record("person", {"first_name": "Ana", "last_name": "Ruiz",
+                                  "bio_url": "https://uni.edu/ana"},
+                       cu.RecordReader(client, Fetch()), collect_contact=True)
+    assert "email" in client.calls[0]["input_schema"]["properties"]
+
+
+def test_a_past_position_is_history_not_the_current_value():
+    page = "<p>Ana Ruiz was formerly a researcher at Bayer Crop Science.</p>"
+    client = Client(answer(pages=("https://uni.edu/ana",), affiliation={
+        "value": "Bayer Crop Science", "quote": "Ana Ruiz was formerly a researcher at Bayer Crop Science",
+        "source_url": "https://uni.edu/ana", "time_status": "past"}))
+    completed, done = cu.complete_record(
+        "person", {"first_name": "Ana", "last_name": "Ruiz", "bio_url": "https://uni.edu/ana",
+                   "affiliation": "University of Arizona"}, cu.RecordReader(client, Fetch(page)))
+    row = next(f for f in done["fields"] if f["field"] == "affiliation")
+    assert row["action"] == cu.HISTORICAL and completed["affiliation"] == "University of Arizona"
+
+
+def test_one_follow_up_search_for_essential_fields_then_stop():
+    hits = [SimpleNamespace(url="https://waterweek.org/venue", title="Water Week 2027 venue",
+                            snippet="Water Week 2027")]
+    queries = []
+    client = Client(answer(city={"value": "Denver", "quote": "takes place in Denver, Colorado"}),
+                    answer(pages=("https://waterweek.org/venue",)))
+    # The first searches find nothing new; the follow-up's field-specific one does.
+    reader = cu.RecordReader(client, Fetch(), search=lambda q: queries.append(q) or (
+        hits if "venue" in q else []))
+    read = reader.read("event", EVENT, fd.criteria("event"))
+    assert read.followup["tried"] and read.followup["pages"] == ["https://waterweek.org/venue"]
+    assert len(client.calls) == 2 and "Follow-up read" in client.calls[1]["user"]
+    assert set(client.calls[1]["input_schema"]["properties"]) <= {"identity", *cu.ESSENTIAL["event"]}
 
 
 # ------------------------------------------------------------ organizations
@@ -229,43 +344,26 @@ def test_every_record_type_waits_for_complete_and_update_and_the_cap_grows():
     assert '"--complete-and-update", "--enrich-then-admit"' in source
 
 
-def test_the_organization_prompt_names_no_page_count_and_asks_for_the_definitions():
-    from agents.collection.deep_pull_reader import DeepPullReader
+
+def test_the_three_prompts_are_their_own_and_cover_the_task():
     from agents.collection.light_pull_reader import LightPullReader
     from agents.collection.update_reader import DefinitionsUpdateReader
 
-    # The update reads up to ten own pages, registers and searches: no "three pages".
-    for reader in (LightPullReader, DeepPullReader, DefinitionsUpdateReader):
-        assert "three" not in reader.system and "from the web pages given" in reader.system
-    assert DefinitionsUpdateReader.system.endswith("follow it exactly.")
-
-
-def test_events_and_people_have_their_own_prompt_and_a_dated_message():
+    org = DefinitionsUpdateReader.system
+    assert org != LightPullReader.system and "three" not in LightPullReader.system
     assert cu.SYSTEMS["event"] != cu.SYSTEMS["person"]
-    assert "edition" in cu.SYSTEMS["event"] and "namesake" in cu.SYSTEMS["person"]
-    for prompt in cu.SYSTEMS.values():
-        assert "{" not in prompt.replace("{source_url, quote}", "")   # nothing left to fill
-        assert "untrusted" in prompt and "not_stated" in prompt
+    assert "edition" in cu.EVENT_SYSTEM and "same name" in cu.PERSON_SYSTEM
+    for prompt in (*cu.SYSTEMS.values(), org):
+        assert "untrusted" in prompt and "Identity" in prompt
+    for word in ("received", "distributed", "TRL", "headquartered", "parent"):
+        assert word in org
+    assert "IRS" in DefinitionsUpdateReader.registers_note
+
+
+def test_events_and_people_get_a_dated_message():
     client = Client(answer())
-    cu.RecordReader(client, Fetch()).read(
-        "event", {"name": "Water Week 2027", "website": "https://waterweek.org"},
-        fd.criteria("event"))
+    cu.RecordReader(client, Fetch()).read("event", EVENT, fd.criteria("event"))
     call = client.calls[0]
     assert call["system"] == cu.EVENT_SYSTEM
     assert call["user"].startswith("Today's date: ") and "{today}" not in call["user"]
     assert "Source: the record's own page" in call["user"]
-
-
-def test_extra_evidence_is_kept_only_when_its_quote_is_on_its_page():
-    client = Client(answer(sponsoring_orgs={
-        "value": ["National Science Foundation", "Department of Energy"],
-        "quote": "Sponsored by the National Science Foundation",
-        "source_url": "https://waterweek.org",
-        "more_evidence": [
-            {"source_url": "https://waterweek.org", "quote": "and the Department of Energy"},
-            {"source_url": "https://waterweek.org", "quote": "a sentence that is not there at all"}]}))
-    read = cu.RecordReader(client, Fetch()).read(
-        "event", {"name": "Water Week 2027", "website": "https://waterweek.org"},
-        fd.criteria("event"))
-    assert read.evidence["sponsoring_orgs"]["more_evidence"] == [
-        {"source_url": "https://waterweek.org", "quote": "and the Department of Energy"}]

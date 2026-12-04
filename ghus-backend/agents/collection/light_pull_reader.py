@@ -823,6 +823,9 @@ class LightPullReader:
 
     criteria: Mapping[str, str] = FIELD_CRITERIA
     system = _SYSTEM
+    # Added to the prompt when some pages are not its own site, or are registers.
+    other_sources_note = _OTHER_SOURCES
+    registers_note = _REGISTERS
     tool_name = "fill_light_pull_boxes"
     tool_description = "Answer every Light Pull box from these pages only."
 
@@ -1005,7 +1008,7 @@ class LightPullReader:
                       for d in documents],
         }, ensure_ascii=False)
         answers = self._ask(
-            system=self.system + (_OTHER_SOURCES if others else ""), user=user,
+            system=self.system + (self.other_sources_note if others else ""), user=user,
             tool_name=self.tool_name, tool_description=self.tool_description,
             input_schema=_answer_schema(wanted, result.pages, self.criteria),
             max_tokens=self.max_tokens,
@@ -1411,7 +1414,7 @@ class LightPullReader:
                        "text": d.text} for d in looked.docs],
         }, ensure_ascii=False)
         answers = self._ask(
-            system=self.system + _REGISTERS, user=user, tool_name=self.tool_name,
+            system=self.system + self.registers_note, user=user, tool_name=self.tool_name,
             tool_description=self.tool_description,
             input_schema=_answer_schema(boxes, urls, self.criteria),
             max_tokens=min(self.max_tokens, 600 + 350 * len(boxes)),
@@ -1521,7 +1524,7 @@ class LightPullReader:
             }, ensure_ascii=False)
             urls = [d.url for d in documents]
             answers = self._ask(
-                system=self.system + _OTHER_SOURCES, user=user,
+                system=self.system + self.other_sources_note, user=user,
                 tool_name=self.tool_name, tool_description=self.tool_description,
                 input_schema=_answer_schema([key], urls, self.criteria),
                 max_tokens=1200,
