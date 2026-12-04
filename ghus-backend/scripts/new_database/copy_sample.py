@@ -264,14 +264,30 @@ def copy(live, new, t: Target, n_orgs: int) -> dict:
 
 
 def wipe(live, new) -> int:
+    """Remove the sample: every record whose id exists in the live database, with
+    everything that points to it, its index text and its history (test data too).
+
+    Once migration 004 is applied, its rules refuse exactly this (a record removed
+    before its purge date, history removed); the wipe switches them off for its own
+    transaction only (session_replication_role = replica, which needs the database
+    owner's connection) and nowhere else."""
     ids = [r[0] for r in fetch(live, "SELECT actor_id FROM actor UNION ALL SELECT event_id FROM event "
                                "UNION ALL SELECT person_id FROM person UNION ALL SELECT hub_id FROM hub")]
+    if not ids:
+        raise RuntimeError("The live database returned no ids: nothing to match the sample by, nothing removed.")
+    new.execute("SET LOCAL session_replication_role = replica")
     new.execute("DELETE FROM directory.relationship WHERE from_record_id = ANY(%s) OR to_record_id = ANY(%s)",
                 (ids, ids))
+    for table, column in (("record_source", "record_id"), ("search_doc", "record_id"),
+                          ("review_item", "record_id"), ("review_item", "other_record_id"),
+                          ("change_log", "record_id"), ("decision", "record_id")):
+        new.execute(f"DELETE FROM directory.{table} WHERE {column} = ANY(%s)", (ids,))
     for table in ("organization", "event", "person", "hub"):
         new.execute(f"DELETE FROM directory.{table} WHERE record_id = ANY(%s)", (ids,))
     new.execute("DELETE FROM directory.record WHERE record_id = ANY(%s)", (ids,))
-    return new.rowcount
+    removed = new.rowcount
+    new.execute("SET LOCAL session_replication_role = origin")
+    return removed
 
 
 def main():

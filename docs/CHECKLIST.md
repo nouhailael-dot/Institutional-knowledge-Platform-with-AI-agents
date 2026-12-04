@@ -299,11 +299,12 @@ organizations 75 light + 37 deep, events 27, people 18). Found while starting th
 
 ## Safety rules, migration 004 (tested 3 Dec 2026)
 
-- [ ] **3 Dec 2026** - A record can never be removed for good: deleting it is itself a change,
+- [x] **3 Dec 2026** - A record can never be removed for good: deleting it is itself a change,
       so it always has change_log rows, and change_log (like decision) points to the record
       and can never be removed. The purge rule and the "history is never changed" rule
       conflict. To decide: keep the history of a removed record (drop the link from
       change_log and decision to record, keep the id) or remove it with the record. N
+      Decided 4 Dec: keep the history (004 updated, tested).
 
 ## Connection test of the new database (4 Dec 2026, docs/NEW_DATABASE_CONNECTION_TEST_2026-12-04.md)
 
@@ -404,3 +405,30 @@ organizations 75 light + 37 deep, events 27, people 18). Found while starting th
 - [ ] **4 Dec 2026** - The backend's own tests (run with `ghus-backend/.venv`) have 3 failures
       that were already there before the new-database work: the generated-migration checks
       for 800, the organization package and 484. I
+
+## Current tables with no place in the new design (checked 4 Dec 2026)
+
+All 74 current tables and views were compared with the 26 new tables. Five jobs have no place
+or only part of one:
+
+- [x] **4 Dec 2026** - `deleted_record` keeps a line after a record is removed for good (name,
+      copy, reason, who, purge report). The new design loses it on purge: same decision as
+      migration 004's history-on-purge conflict. N
+- [x] **4 Dec 2026** - `record_owner.source_ref` remembers which map or import brought each
+      record. The new design gets it from `run_item` only once maps move from SQLite into
+      request/run/run_item; until then a `source_ref` column on `record` would keep it. N
+      Decided 4 Dec: `record.source_ref` (migration 006, tested). Deleted records: history kept (004).
+- [ ] **4 Dec 2026** - `hub_assignment_evidence` (148 rows): why an organization was or was
+      not put in a hub (topic, distance, radius, outcome). `relationship` keeps only the
+      distance of kept members. Decide when hub detection is rebuilt. N
+- [ ] **4 Dec 2026** - `discovered_domain` (678 rows): the agents' memory of websites already
+      read or blocked. Decide when the Updating agent is rewritten. N
+- [ ] **4 Dec 2026** - `invitation` history (accepted, revoked, by whom): `app_user` keeps only
+      the current status; record the events in `audit`. N
+- [ ] **4 Dec 2026** - Explore and Map's maps and the Review Results list are SQLite files on
+      Render's disk, not in Postgres; the new design gives them `request`/`run`/`run_item` and
+      `review_item`. N
+- [ ] **4 Dec 2026** - The platform connects to the new database as `postgres`, which can switch
+      the safety rules (004) off with `session_replication_role`: the rules protect against
+      mistakes in code, not against someone bypassing them on purpose. A platform login
+      without that right would close it. N

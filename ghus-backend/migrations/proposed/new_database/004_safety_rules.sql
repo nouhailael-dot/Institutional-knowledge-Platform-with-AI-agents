@@ -16,6 +16,11 @@
 --   5. A record's name is the name of its organization, event, person or hub row:
 --      changing that row's name changes the record's; the record's name cannot be
 --      changed on its own.
+--   6. A record's history outlives it (decided 4 Dec 2026): change_log, decision and
+--      run_item keep the id of a record removed for good, so who changed, deleted and
+--      saved what stays known (as deleted_record does in the old database). The
+--      decision "Delete" holds the copy of the record taken at deletion; the removal
+--      itself is written to audit by the code that removes it.
 --
 -- Rollback: rollback/004_safety_rules.sql.
 
@@ -173,6 +178,16 @@ BEGIN
             FOR EACH STATEMENT EXECUTE FUNCTION directory.refuse_history_change()', t);
     END LOOP;
 END $$;
+
+-- ---------------------------------------------------------------------------
+-- 6. History outlives the record: these three keep the id without the link.
+-- ---------------------------------------------------------------------------
+ALTER TABLE directory.change_log DROP CONSTRAINT change_log_record_id_fkey;
+ALTER TABLE directory.decision DROP CONSTRAINT decision_record_id_fkey;
+ALTER TABLE directory.run_item DROP CONSTRAINT run_item_saved_record_id_fkey;
+COMMENT ON COLUMN directory.change_log.record_id IS 'The record changed. Kept after the record is removed for good (no link to record, 004).';
+COMMENT ON COLUMN directory.decision.record_id IS 'The record decided on. Kept after the record is removed for good (no link to record, 004).';
+COMMENT ON COLUMN directory.run_item.saved_record_id IS 'The record this result was saved as. Kept after the record is removed for good (no link to record, 004).';
 
 COMMENT ON FUNCTION directory.log_changes() IS 'Writes one change_log row per changed field. Who: SET LOCAL directory.user_id (a person) or directory.agent (an agent or script); also directory.run_id and directory.source_id when known.';
 

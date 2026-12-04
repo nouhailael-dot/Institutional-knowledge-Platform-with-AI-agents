@@ -28,4 +28,11 @@ DROP FUNCTION IF EXISTS directory.log_changes();
 DROP FUNCTION IF EXISTS directory.guard_purge();
 DROP FUNCTION IF EXISTS directory.refuse_truncate();
 DROP FUNCTION IF EXISTS directory.refuse_history_change();
+-- The links back (NOT VALID: history of records already removed is kept as it is).
+ALTER TABLE directory.change_log ADD CONSTRAINT change_log_record_id_fkey
+    FOREIGN KEY (record_id) REFERENCES directory.record (record_id) NOT VALID;
+ALTER TABLE directory.decision ADD CONSTRAINT decision_record_id_fkey
+    FOREIGN KEY (record_id) REFERENCES directory.record (record_id) NOT VALID;
+ALTER TABLE directory.run_item ADD CONSTRAINT run_item_saved_record_id_fkey
+    FOREIGN KEY (saved_record_id) REFERENCES directory.record (record_id) NOT VALID;
 COMMIT;
