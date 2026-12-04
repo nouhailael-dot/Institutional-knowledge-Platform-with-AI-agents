@@ -56,6 +56,12 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 4 Dec | `discovered_domain` (websites the agents already read): decide when the Updating agent is rewritten |
 | 4 Dec | Origin word "Imported" or "Original Mapping" (2 Dec renaming) |
 | 4 Dec | The 48 hubs are copied as Approved: confirm for the real load |
+| 4 Dec | Review Results has four card kinds with no review kind in the new design (a link between organizations, hub membership, a location that could not be placed, "please verify"): add four kinds or one generic "Proposal" kind |
+| 4 Dec | Do the agents keep running as separate backend commands (the bridge stays) or inside the platform? |
+| 4 Dec | Who rewrites what the agents write (`agents/collection`, `agents/discovery`, about 30,000 lines of backend code on the old working tables)? |
+| 4 Dec | `run_item.outcome`: add `Updated existing` (Import History counts new and matched apart) and `Withdrawn` (today a rejection with a fixed reason)? |
+| 4 Dec | Data Feed's original files: rebuild the Excel sheet from the `run_item`s, or keep them in a Supabase Storage bucket? (Today on the server's disk, emptied on redeploy) |
+| 4 Dec | Dashboard spending: from `run.cost_usd` only, or every AI call in `usage` (Ask and the Directory included)? |
 
 ## 4. Changes made
 

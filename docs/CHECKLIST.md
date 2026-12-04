@@ -440,3 +440,27 @@ or only part of one:
       so on the new database that check is skipped with a note. It moves into the new writer. N
 - [ ] **4 Dec 2026** - Map event cards keep their start date as `next_date`, while the agent's
       data fields and the new tables say `start_date` (save.py maps one to the other). N
+
+## Monitor and Update, Review Results (traced 4 Dec 2026, docs/NEW_DATABASE_PAGE_BY_PAGE.md part 2)
+
+- [ ] **4 Dec 2026** - The new `review_item` kinds (New record, New value, Possible duplicate,
+      Category doubt, Hub proposal) miss four of Review Results' card kinds: a link between
+      organizations, hub membership, a location that could not be placed, "please verify". N
+- [ ] **4 Dec 2026** - Monitor and Update's one-organization checks keep their pages and
+      results as files on the server's disk (`agents/runs/actor-updates`), like the maps and
+      Review's SQLite store: a third place outside the database. N
+- [ ] **4 Dec 2026** - About 30,000 lines of backend agent code (`agents/collection`,
+      `agents/discovery`) write the old working tables (`search_candidate`, `staged_record`,
+      `collection_run`...); moving Monitor and Update and Review Results means changing what
+      they write. N + I
+
+## Data Feed and Dashboard (traced 4 Dec 2026, docs/NEW_DATABASE_PAGE_BY_PAGE.md part 3)
+
+- [ ] **4 Dec 2026** - Data Feed keeps every original file, the "organizations not in the
+      directory" list and the Complete and Update logs on the server's disk (`.datafeed/`);
+      Render empties it on redeploy, so Import History's file download can already be lost. N
+- [ ] **4 Dec 2026** - New database: `run_item.outcome` has no way to tell "added as new" from
+      "matched an existing record" (both `Saved`), nor `Withdrawn`; Import History needs both. N
+- [ ] **4 Dec 2026** - Dashboard's Directory activity and spending match people by a typed name
+      (`reviewer`, `decided_by`, `initiated_by`), not by account; spending misses Ask, the
+      Directory's AI calls and maps run on another computer (SQLite map store). N
