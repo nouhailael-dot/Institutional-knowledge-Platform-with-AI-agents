@@ -36,8 +36,8 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 4 Dec | Invitation history (accepted, revoked, by whom) goes in `audit`, not a new table | `app_user` keeps the current state | - | Agreed (to build with accounts) |
 | 4 Dec | The sample wipe switches the safety rules off for its own transaction only, and removes the sample's history too | Test data, including its history, must be removable before the real load | `copy_sample.py --wipe` | Done (tested) |
 | 4 Dec | This log is kept up to date with every decision and change | Asked by Nouhaila | this file | Done |
-| 4 Dec | Explore and Map's reading side on the new database: the sector list, and the "already in the Directory?" check with the same rules (same website, same or other name, close name, event within 7 days, person with organization; a deleted record still matches and says who deleted it) | Next page after Ask and the Directory | `src/datafeed/matching.py`, `src/db.py`, `src/datafeed/service.py` | Done (not committed) |
-| 4 Dec | Every connection the platform opens goes through one helper that points it at the new tables and sets the time limit | One place; the Data Feed and Browse had their own | `src/db.py` `apply_session_settings` | Done (not committed) |
+| 4 Dec | Explore and Map's reading side on the new database: the sector list, and the "already in the Directory?" check with the same rules (same website, same or other name, close name, event within 7 days, person with organization; a deleted record still matches and says who deleted it) | Next page after Ask and the Directory | `src/datafeed/matching.py`, `src/db.py`, `src/datafeed/service.py` | Done (`4ade04b`) |
+| 4 Dec | Every connection the platform opens goes through one helper that points it at the new tables and sets the time limit | One place; the Data Feed and Browse had their own | `src/db.py` `apply_session_settings` | Done (`4ade04b`) |
 
 ## 2. On hold
 
@@ -82,3 +82,4 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 4 Dec | `5be33d7` | Ask COMPASS on the new database (`src/db.py`, `assemble.py`, `embed.py`, `retrieve.py`, `router.py`) |
 | 4 Dec | `bc15ed3` | Ecosystem Directory lists and card on the new database (`src/browse.py`) |
 | 4 Dec | `3ee4fa1` | Migrations 004 (with history kept) and 006 applied, sample wipe with the rules on, this decision log |
+| 4 Dec | `4ade04b` | Explore and Map's reading side: matching and sector lists on the new database, one connection helper |
