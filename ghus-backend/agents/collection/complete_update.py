@@ -1090,6 +1090,8 @@ class PlannedRecordReader(RecordReader):
                         f'"{short}" {year} registration sponsors speakers'.strip()]
         got = rp.gather(record_type, payload, fetch=self.fetch, search=self.search,
                         own_urls=own_urls, hints=fs.page_hints(record_type, missing or fields),
+                        key_hints=fs.page_hints(record_type, [k for k in fs.essential(record_type)
+                                                              if k in (missing or fields)]),
                         searches=searches, name=title or short)
         self.employer_site = got.employer_site
         result.plan = got.notes

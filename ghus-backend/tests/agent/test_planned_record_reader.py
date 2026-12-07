@@ -278,3 +278,14 @@ def test_an_organization_whose_site_refuses_the_agent_is_read_from_its_archived_
         name="RMI", website="https://rmi.org/", actor_category="foundation_nonprofit",
         fields=["why_matched"])
     assert plain.error and not plain.pages
+
+
+def test_menus_repeated_across_a_sites_pages_are_read_once():
+    a = rp.Page(url="https://summit.example/", text="Event data built into this page:\nEvent name: X"
+                "\n\nHome | Register | About\nApril 26-28, 2027 in Orlando.")
+    b = rp.Page(url="https://summit.example/about", text="Home | Register | About\nHosted by ARPA-E.")
+    c = rp.Page(url="https://other.org/news", text="Home | Register | About\nA news story.")
+    first, second, third = rp.without_repeat_lines([a, b, c])
+    assert first.text == a.text
+    assert second.text == "Hosted by ARPA-E."
+    assert third.text == c.text            # another site keeps its own menu

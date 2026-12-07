@@ -35,7 +35,7 @@ from urllib.parse import urljoin, urlsplit
 from agents.collection.field_standard import registrable
 
 # Pages of a record's own site read beyond the pages it names.
-OWN_SITE_PAGES = 6
+OWN_SITE_PAGES = 8
 # Pages a person's organization's site gives beyond their profile.
 EMPLOYER_PAGES = 3
 # Everything fetched for one record (fetching is free; reading is chosen later).
@@ -145,13 +145,16 @@ def page_of(doc, kind: str, *, chars: int = PAGE_CHARS) -> Page | None:
 
 # ------------------------------------------------------------------ the record's own site
 
-def _score(path_and_label: str, hints: Sequence[str]) -> int:
+def _score(path_and_label: str, hints: Sequence[str], key_hints: Sequence[str] = ()) -> int:
+    """How well a link's address and words match the fields still missing; the hints
+    of essential fields (``key_hints``) count three times."""
     words = re.findall(r"[a-z]+", path_and_label.casefold())
     joined = " ".join(words)
-    return sum(1 for h in hints if h.replace("-", " ") in joined)
+    return sum(3 if h in key_hints else 1 for h in hints if h.replace("-", " ") in joined)
 
 
-def site_links(page: Page, hints: Sequence[str], seen: set[str], limit: int) -> list[str]:
+def site_links(page: Page, hints: Sequence[str], seen: set[str], limit: int,
+               key_hints: Sequence[str] = ()) -> list[str]:
     """The links on a page to the same site whose address or words match the hints,
     best first."""
     site = registrable(page.url)
@@ -166,14 +169,14 @@ def site_links(page: Page, hints: Sequence[str], seen: set[str], limit: int) -> 
         if key in seen or key == page.url.rstrip("/"):
             continue
         label_text = " ".join(_TAGS.sub(" ", label).split())
-        score = _score(urlsplit(target).path + " " + label_text, hints)
+        score = _score(urlsplit(target).path + " " + label_text, hints, key_hints)
         if score:
             scored[target] = max(score, scored.get(target, 0))
     return [u for u, _ in sorted(scored.items(), key=lambda kv: -kv[1])][:limit]
 
 
 def sitemap_links(fetch: Callable, url: str, hints: Sequence[str], seen: set[str],
-                  limit: int) -> list[str]:
+                  limit: int, key_hints: Sequence[str] = ()) -> list[str]:
     """Addresses from the site's sitemap whose words match the hints (one request, or
     two when it is an index)."""
     parts = urlsplit(url)
@@ -186,7 +189,7 @@ def sitemap_links(fetch: Callable, url: str, hints: Sequence[str], seen: set[str
             locs = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", xml)
     except Exception:  # noqa: BLE001 - no sitemap is the usual case
         return []
-    scored = [(u, _score(urlsplit(u).path, hints)) for u in locs
+    scored = [(u, _score(urlsplit(u).path, hints, key_hints)) for u in locs
               if registrable(u) == registrable(url) and u.rstrip("/") not in seen]
     return [u for u, s in sorted(scored, key=lambda kv: -kv[1]) if s][:limit]
 
@@ -300,7 +303,8 @@ def archived_copy(fetch: Callable, url: str) -> tuple[str, str] | None:
 
 def gather(record_type: str, payload: Mapping[str, Any], *, fetch: Callable,
            search: Callable | None, own_urls: Sequence[str], hints: Sequence[str],
-           searches: Sequence[str], name: str, max_fetched: int = MAX_FETCHED) -> Gathered:
+           searches: Sequence[str], name: str, max_fetched: int = MAX_FETCHED,
+           key_hints: Sequence[str] = ()) -> Gathered:
     """Every page worth reading for one event or person, own pages first."""
     out = Gathered()
     seen: set[str] = set()
@@ -311,7 +315,14 @@ def gather(record_type: str, payload: Mapping[str, Any], *, fetch: Callable,
             return None
         seen.add(key)
         try:
-            doc = fetch(url)
+            try:
+                doc = fetch(url)
+            except Exception as exc:  # noqa: BLE001
+                # 7 Dec 2026: ARPA-E's site timed out once and answered at once after:
+                # a time-out or a dropped connection is tried a second time.
+                if not re.search(r"timeout|connect", type(exc).__name__, re.I):
+                    raise
+                doc = fetch(url)
         except Exception as exc:  # noqa: BLE001 - one page must not stop the others
             out.note("fetch_failed", url=url, reason=type(exc).__name__)
             return None
@@ -340,16 +351,19 @@ def gather(record_type: str, payload: Mapping[str, Any], *, fetch: Callable,
     if own_pages and hints:
         links: list[str] = []
         for page in own_pages:
-            links += site_links(page, hints, seen, OWN_SITE_PAGES)
+            links += site_links(page, hints, seen, OWN_SITE_PAGES, key_hints)
         home = home_of(own_pages[0].url)
         if len(links) < OWN_SITE_PAGES and home.rstrip("/") not in seen:
             home_page = take(home, "own_site")
             if home_page is not None:
-                links += site_links(home_page, hints, seen, OWN_SITE_PAGES)
+                links += site_links(home_page, hints, seen, OWN_SITE_PAGES, key_hints)
         if not links:
-            links = sitemap_links(fetch, own_pages[0].url, hints, seen, OWN_SITE_PAGES)
-        added = [p.url for p in (take(u, "own_site") for u in dict.fromkeys(links))
-                 if p is not None][:OWN_SITE_PAGES]
+            links = sitemap_links(fetch, own_pages[0].url, hints, seen, OWN_SITE_PAGES,
+                                  key_hints)
+        ranked = sorted(dict.fromkeys(links), key=lambda u: -_score(
+            urlsplit(u).path, hints, key_hints))
+        added = [p.url for p in (take(u, "own_site") for u in ranked[:OWN_SITE_PAGES])
+                 if p is not None]
         out.note("own_site", pages=added)
 
     # 3. A person's organization's own site: their profile there.
@@ -371,6 +385,31 @@ def gather(record_type: str, payload: Mapping[str, Any], *, fetch: Callable,
         urls = search_hits(search, query, record_type, name)
         added = [p.url for p in (take(u, "search") for u in urls) if p is not None]
         out.note("search", query=query, pages=added)
+    out.pages = without_repeat_lines(out.pages)
+    return out
+
+
+def without_repeat_lines(pages: Sequence[Page]) -> list[Page]:
+    """Each page without the lines an earlier page of the same site already gave - its
+    menus, footer and banners - so the AI reads each line once and is billed once.
+    The event data block at the top of a page is always kept. Quotes are checked
+    against this same text, so nothing the AI is shown is lost to the check."""
+    seen: dict[str, set[str]] = {}
+    out = []
+    for page in pages:
+        site = seen.setdefault(registrable(page.url), set())
+        head, sep, body = page.text.partition("\n\n") if page.text.startswith(
+            "Event data built into this page:") else ("", "", page.text)
+        kept = []
+        for line in body.split("\n"):
+            key = " ".join(line.split()).casefold()
+            if key and key in site:
+                continue
+            site.add(key)
+            kept.append(line)
+        text = (head + sep if head else "") + "\n".join(kept)
+        out.append(Page(url=page.url, text=text, html=page.html, kind=page.kind, title=page.title,
+                        archived_at=page.archived_at))
     return out
 
 
