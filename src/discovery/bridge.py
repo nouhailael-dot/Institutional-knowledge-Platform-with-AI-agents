@@ -622,18 +622,39 @@ class DiscoveryBridge:
                           extra_env={"ACTOR_UPDATE_WRITES_ENABLED": "true"})
 
     @_invalidates_lists
-    def apply_update(self, check_id: str, owner: str | None = None) -> dict[str, Any]:
-        """A person pressing "Write to the map": the explicit dispatch a write needs.
-        ``owner``: on the new database, the account whose Review page gets the cards."""
+    def apply_update(self, check_id: str, edits: dict[str, Any] | None = None,
+                     reviewer: str | None = None, *, owner: str | None = None) -> dict[str, Any]:
+        """A person pressing "Write to the map" (or verifying a Deep Pull in Review,
+        with their edits): the explicit dispatch a write needs. ``owner``: on the new
+        database, the account whose Review page gets the cards."""
         if not _CHECK_ID.match(check_id or ""):
             raise DiscoveryBridgeError("unknown check", rejected=True)
         arguments = ["apply", "--check-id", check_id]
+        if edits:
+            arguments += ["--edits-json", json.dumps(edits)]
+        if reviewer:
+            arguments += ["--reviewer", reviewer]
         if owner and on_new_database():
             if not _UUID.match(str(owner)):
                 raise DiscoveryBridgeError("unknown account", rejected=True)
             arguments += ["--owner", str(owner)]
         return self._call(arguments, module="agents.collection.actor_updates", timeout=600,
                           extra_env={"ACTOR_UPDATE_WRITES_ENABLED": "true"})
+
+    def reject_update(self, check_id: str, reviewer: str, reason: str = "") -> dict[str, Any]:
+        """A Deep Pull rejected in Review: nothing of it is written (7 Dec 2026)."""
+        if not _CHECK_ID.match(check_id or ""):
+            raise DiscoveryBridgeError("unknown check", rejected=True)
+        return self._call(["reject", "--check-id", check_id, "--reviewer", reviewer,
+                           "--reason", reason], module="agents.collection.actor_updates")
+
+    def pending_deep_pull(self, actor_id: str) -> dict[str, Any]:
+        """The organization's Deep Pull still waiting for a decision, if any. Reads only
+        the check files: no page, no model, no database row."""
+        if not _UUID.match(actor_id or ""):
+            raise DiscoveryBridgeError("unknown organization", rejected=True)
+        return self._call(["deep-pending", "--actor-id", actor_id],
+                          module="agents.collection.actor_updates", retries=1)
 
     # ------------------------------------------------------------- plumbing
     def _call(self, arguments: list[str], *, module: str = "agents.collection.discovery_requests",

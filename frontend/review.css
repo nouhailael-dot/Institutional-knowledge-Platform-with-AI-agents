@@ -111,6 +111,10 @@
 .review-section.review-deep{border:1px solid var(--accent);padding:13px 15px;margin-top:22px}
 .review-section.review-deep h3{margin:0 0 4px}
 .review-section.review-deep > div{flex:1 1 320px}
+.review-section.review-deep > .review-deep-record{flex:1 1 100%;background:var(--surface);border-radius:8px;padding:12px 14px}
+.review-deep-record .review-hint{margin:0 0 8px}
+.review-deep-record textarea{width:100%;font:inherit;padding:8px 10px;border:1px solid var(--line-strong,var(--line));border-radius:6px;resize:vertical}
+.review-deep-actions{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px}
 .review-section h4{margin:16px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .review-step{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:var(--accent-soft);color:var(--accent-ink);font-size:12px;font-weight:700;flex:none}
 .review-section summary{cursor:pointer;font-weight:650;display:flex;align-items:center;gap:10px}

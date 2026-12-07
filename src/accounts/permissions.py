@@ -155,7 +155,9 @@ ROUTE_POLICY: list[Rule] = [
     *_rules("review.view",
             "GET /api/review/candidates", "GET /api/review/candidates/{candidate_id}",
             "GET /api/review/catalog", "GET /api/review/hub-proposals",
-            "GET /api/review/sectors", "GET /api/review/subscriptions"),
+            "GET /api/review/sectors", "GET /api/review/subscriptions",
+            # A Deep Pull waiting for a decision on an organization's profile (7 Dec 2026).
+            "GET /api/discovery/actors/{actor_id}/deep-pull"),
     *_rules("review.decide",
             "PATCH /api/review/candidates/{candidate_id}",
             "POST /api/review/candidates/{candidate_id}/approve",
@@ -164,6 +166,8 @@ ROUTE_POLICY: list[Rule] = [
             "POST /api/review/candidates/{candidate_id}/reject",
             "POST /api/review/candidates/{candidate_id}/review-item-decision",
             "POST /api/review/category-decisions", "POST /api/review/sectors",
+            # Rejecting a Deep Pull in Review: nothing of it is written (7 Dec 2026).
+            "POST /api/discovery/actor-checks/{check_id}/reject",
             "POST /api/map/{job_id}/review", "POST /api/map/{job_id}/save",
             "POST /api/map/{job_id}/save-check"),
     # Data Feed

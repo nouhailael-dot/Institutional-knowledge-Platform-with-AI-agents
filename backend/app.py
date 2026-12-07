@@ -27,7 +27,7 @@ from uuid import UUID, uuid4
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))          # make `src` importable no matter the CWD
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -2279,16 +2279,51 @@ def discovery_actor_check(actor_id: str, payload: ActorUpdateRequest):
     return answer
 
 
+class CheckDecision(BaseModel):
+    """A Deep Pull decided in Review as one record (7 Dec 2026): who decided, and
+    the boxes they edited ({box: text, a list of lines, or null to leave it out})."""
+    reviewer: str | None = Field(default=None, max_length=254)
+    edits: dict[str, str | list[str] | None] | None = Field(default=None, max_length=20)
+    reason: str = Field(default="", max_length=1000)
+
+
 @app.post("/api/discovery/actor-checks/{check_id}/apply")
-def discovery_actor_apply(check_id: str):
+def discovery_actor_apply(check_id: str, decision: CheckDecision | None = Body(default=None)):
     """Write what a check found, through the backend's approved fact writer."""
     if not re.fullmatch(r"[0-9a-f]{32}", check_id or ""):
         raise HTTPException(status_code=404, detail="unknown check")
+    mine = {}
     if on_new_database():
         # The cards it raises go to the Review page of whoever writes it.
         from src.identity import current_user_id
-        return _discovery_call(discovery_bridge().apply_update, check_id, current_user_id())
-    return _discovery_call(discovery_bridge().apply_update, check_id)
+        mine = {"owner": current_user_id()}
+    if decision is None or not (decision.edits or decision.reviewer):
+        return _discovery_call(lambda: discovery_bridge().apply_update(check_id, **mine))
+    if decision.edits and not (decision.reviewer or "").strip():
+        raise HTTPException(status_code=422, detail="An edited Deep Pull needs the reviewer.")
+    return _discovery_call(lambda: discovery_bridge().apply_update(
+        check_id, decision.edits, (decision.reviewer or "").strip() or None, **mine))
+
+
+@app.post("/api/discovery/actor-checks/{check_id}/reject")
+def discovery_actor_reject(check_id: str, decision: CheckDecision):
+    """Reject a Deep Pull in Review: nothing of it is written."""
+    if not re.fullmatch(r"[0-9a-f]{32}", check_id or ""):
+        raise HTTPException(status_code=404, detail="unknown check")
+    if not (decision.reviewer or "").strip():
+        raise HTTPException(status_code=422, detail="A rejection needs the reviewer.")
+    return _discovery_call(discovery_bridge().reject_update, check_id,
+                           decision.reviewer.strip(), decision.reason)
+
+
+@app.get("/api/discovery/actors/{actor_id}/deep-pull")
+def discovery_actor_deep_pending(actor_id: str):
+    """The organization's Deep Pull waiting for a decision in Review, if any."""
+    try:
+        UUID(actor_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="unknown organization") from exc
+    return _discovery_call(discovery_bridge().pending_deep_pull, actor_id)
 
 
 # ------------------------------------------------------- actor update requests

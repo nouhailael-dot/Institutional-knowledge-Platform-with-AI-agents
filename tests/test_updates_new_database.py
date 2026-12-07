@@ -32,13 +32,13 @@ class BridgeTests(unittest.TestCase):
                                  run_command=run)
         owner = str(uuid.uuid4())
         with patch("src.db.DATABASE_SCHEMA", "directory"):
-            bridge.apply_update("a" * 32, owner)
+            bridge.apply_update("a" * 32, owner=owner)
             bridge.plan_update(str(uuid.uuid4()), {"scope": "missing"})
             bridge.options()
             with self.assertRaises(DiscoveryBridgeError) as refused:
                 bridge.run_now(str(uuid.uuid4()), user="someone")
         with patch("src.db.DATABASE_SCHEMA", "public"):
-            bridge.apply_update("b" * 32, owner)
+            bridge.apply_update("b" * 32, owner=owner)
         self.assertIn("agents.collection.directory_updates", calls[0])
         self.assertEqual(calls[0][-2:], ["--owner", owner])
         self.assertIn("agents.collection.directory_updates", calls[1])
