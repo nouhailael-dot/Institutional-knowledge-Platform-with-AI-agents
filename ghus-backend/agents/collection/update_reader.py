@@ -86,6 +86,8 @@ class UpdateReader(LightPullReader):
     followup_pages = UPDATE_FOLLOWUP_PAGES
     seek_all_missing = True
     use_registries = True
+    # 7 Dec 2026: a site that refuses the agent is read from its Internet Archive copy.
+    read_archived_copy = True
     searches_per_box = UPDATE_SEARCHES_PER_BOX
     evidence_searches = field_specs.searches()
 

@@ -152,6 +152,9 @@ class LightRead:
     # unstated, and how many of the category's essential boxes are filled.
     followups: list[dict] = field(default_factory=list)
     completeness: dict = field(default_factory=dict)
+    # 7 Dec 2026: box -> {value, reason}: found, but below its definition's bar
+    # (field_standard) - not kept, so the registers and searches look further.
+    weak: dict[str, dict] = field(default_factory=dict)
 
     def as_record(self, *, model: str, read_at: datetime) -> dict:
         return {
@@ -626,6 +629,13 @@ def _not_recent(key: str, value: object, read_at: datetime) -> str | None:
     return None
 
 
+def _field_standard_grade(key: str, value: object, quotes: Sequence[str], page: str) -> str | None:
+    """Why a box's value is below its definition's bar (field_standard), or None."""
+    from agents.collection.field_standard import grade
+
+    return grade("actor", key, value, quotes=quotes, source_url=page)
+
+
 def _normal_location(value: Mapping) -> dict:
     """The page's city and state, with the state as its USPS code and the US named.
 
@@ -769,6 +779,48 @@ MAX_EVIDENCE_PAGES = 2   # read per searched box
 # naming the company used the whole run's allowance before a news story about
 # its $3 million award was read).
 MAX_EVIDENCE_ATTEMPTS = 5
+
+
+@dataclass
+class ArchivedDoc:
+    url: str
+    content: str
+    archived_at: str = ""
+
+
+ARCHIVED_PAGES = 3   # its home page and the two pages it links that say most about it
+
+
+def archived_site(fetch, website: str) -> list[ArchivedDoc]:
+    """Its own site as the Internet Archive last copied it: the home page, then its
+    About page and one page on its work, each the archive's latest copy."""
+    from agents.collection.record_pages import archived_copy
+
+    copy = archived_copy(fetch, website)
+    if not copy:
+        return []
+    try:
+        home = fetch(copy[0])
+    except Exception:  # noqa: BLE001 - no copy can be read
+        return []
+    docs = [ArchivedDoc(copy[0], str(getattr(home, "content", "") or ""), copy[1])]
+    wanted = ("about", "who-we-are", "mission", "programs", "work", "research", "projects")
+    links = []
+    for href, label in _HREF.findall(docs[0].content):
+        target = urljoin(website, href.strip())
+        if (registrable_domain(target) == registrable_domain(website)
+                and any(w in (urlsplit(target).path + " " + label).casefold() for w in wanted)):
+            links.append(target.split("#")[0])
+    for link in list(dict.fromkeys(links))[:ARCHIVED_PAGES - 1]:
+        more = archived_copy(fetch, link)
+        if not more:
+            continue
+        try:
+            doc = fetch(more[0])
+        except Exception:  # noqa: BLE001
+            continue
+        docs.append(ArchivedDoc(more[0], str(getattr(doc, "content", "") or ""), more[1]))
+    return [d for d in docs if _page_text(d.content).strip()]
 
 
 def _names_it_first(hits, name: str) -> list:
@@ -987,6 +1039,17 @@ class LightPullReader:
                 kinds[doc.url] = kind
                 if named == "partial":
                     partial.add(doc.url)
+        if not docs and website and getattr(self, "read_archived_copy", False):
+            # 7 Dec 2026 (RMI, the Atkinson Center: nothing at all): its own site as
+            # the Internet Archive last copied it - its own words, marked as a copy
+            # and never above medium confidence.
+            for doc in archived_site(self.fetch, website):
+                docs.append(doc)
+                kinds[doc.url] = "archived"
+                if fallback:
+                    fallback.note(doc.url, "used", "Read from " + SOURCE_TYPES["archived"]
+                                  + (f", copied {doc.archived_at}" if doc.archived_at else "")
+                                  + ".", source_type="archived")
         result.attempts = list(fallback.attempts) if fallback else []
         if not docs:
             result.error = (failure or {}).get("plain") or PLAIN["error"]
@@ -1033,6 +1096,9 @@ class LightPullReader:
                               read_at=read_at, actor_category=actor_category,
                               category_type=category_type)
         result.completeness = completeness_of(result.evidence, actor_category, wanted)
+        # A weak value a later page or register replaced is no longer reported.
+        result.weak = {k: v for k, v in result.weak.items()
+                       if (result.evidence.get(k) or {}).get("collection_state") != "found"}
         cost_meter = getattr(self.client, "cost_meter", None)
         if cost_meter is not None:
             result.cost_usd = float(cost_meter.spent_usd) - spent
@@ -1278,6 +1344,10 @@ class LightPullReader:
         stale = _not_recent(key, value, read_at)
         if stale:
             return refuse(stale)
+        weak = _field_standard_grade(key, value, quotes, page)
+        if weak:
+            result.weak[key] = {"value": value, "reason": weak, "source_url": page}
+            return refuse(f"below the definition's bar: {weak}")
         if key == "location" and isinstance(value, Mapping):
             candidate["value"] = _normal_location(value)
         result.evidence[key] = candidate
@@ -1291,7 +1361,7 @@ class LightPullReader:
                       and page not in partial else "medium")
         quotes_text = " ".join(quotes)
         items = entries_of(value)[:MAX_ENTRIES_PER_READ]
-        kept, reasons = [], []
+        kept, reasons, below = [], [], []
         for item in items:
             if key == "funding_signal":
                 role = (str(item.get("role") or "").strip().casefold()
@@ -1355,9 +1425,20 @@ class LightPullReader:
                     dated = re.search(r"/((?:19|20)\d{2})/(\d{1,2})/", page)
                     if dated:
                         item = {**item, "reported": f"{dated.group(1)}-{int(dated.group(2)):02d}"}
+            from agents.collection.field_standard import entry_weakness
+
+            weak = entry_weakness("actor", key, item, quotes_text)
+            if weak:
+                # Below the definition's bar (7 Dec 2026: "with support from" named
+                # as funding; a US alliance as an international connection).
+                reasons.append(f"below the definition's bar: {weak}")
+                below.append(item)
+                continue
             if not any(same_entry(previous, item) for previous in kept):
                 kept.append(item)
         if not kept:
+            if below:
+                result.weak[key] = {"value": below, "reason": reasons[-1], "source_url": page}
             return refuse("; ".join(reasons) or "no entry is in the quotes given")
         result.evidence[key] = {
             "collection_state": "found",
@@ -1443,8 +1524,9 @@ class LightPullReader:
         fallback = self.fallback
         if fallback is None or fallback.search is None:
             return
-        if "official" not in result.sources.values():
-            # Its own site was closed: the fallback has already searched for it.
+        if not {"official", "archived"} & set(result.sources.values()):
+            # Its own site was closed and no copy of it was read: the fallback has
+            # already searched for it.
             return
         order = (self._missing(result, wanted, actor_category) if self.seek_all_missing
                  else list(self.evidence_searches))

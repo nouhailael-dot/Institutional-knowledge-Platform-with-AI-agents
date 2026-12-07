@@ -973,12 +973,14 @@ def completion_cap(record_type: str, count: int) -> float:
 
 def _record_reader(config: dict, max_usd: float):
     """The event / person reader with its client, pages and search, capped."""
-    from agents.collection.complete_update import RecordReader
+    # 7 Dec 2026: plan, fetch, read in field groups, check against the definitions.
+    from agents.collection.complete_update import PlannedRecordReader
     from agents.collection.light_pull_candidates import _fallback, _reader
 
     pages_reader, meter, _model = _reader(config, max_usd)
     fallback = _fallback(config, meter)
-    return RecordReader(pages_reader.client, pages_reader.fetch, search=fallback.search), meter
+    return PlannedRecordReader(pages_reader.client, pages_reader.fetch,
+                               search=fallback.search), meter
 
 
 def _existing_values(session, record_type: str, entity_id: str | None) -> dict:

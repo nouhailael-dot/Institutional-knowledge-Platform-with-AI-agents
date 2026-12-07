@@ -304,8 +304,8 @@ def test_a_dead_address_is_replaced_by_its_current_official_site(blocked):
     new = "https://graham.umich.edu/water"
     pages = {
         new: ("<title>University of Michigan Water Center | Graham</title>"
-              "<p>The University of Michigan Water Center receives support from the Erb "
-              "Family Foundation for Great Lakes research.</p>"),
+              "<p>The University of Michigan Water Center receives a $1.5 million grant from "
+              "the Erb Family Foundation for Great Lakes research.</p>"),
         "https://www.freep.com/story/news/water-center": (
             "<p>The University of Michigan Water Center announced grants.</p>"),
     }
@@ -331,8 +331,9 @@ def test_a_dead_address_is_replaced_by_its_current_official_site(blocked):
                                                  "program": "Great Lakes research",
                                                  "role": "received"}],
                                       "quotes": ["The University of Michigan Water Center "
-                                                 "receives support from the Erb Family "
-                                                 "Foundation for Great Lakes research."]}})
+                                                 "receives a $1.5 million grant from the "
+                                                 "Erb Family Foundation for Great Lakes "
+                                                 "research."]}})
     read = LightPullReader(model, fetch, fallback=Fallback(blocked=store, search=search)).read(
         name=name, website="https://watercenter.umich.edu", actor_category="research_center",
         read_at=NOW, fields=["funding_signal"])

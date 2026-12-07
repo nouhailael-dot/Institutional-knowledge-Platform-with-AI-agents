@@ -129,6 +129,10 @@ def _run_actor(record: dict, config: dict) -> dict:
                        "source_url": ev.get("source_url") if found else None,
                        "quote": (quotes[0] if quotes and isinstance(quotes[0], str) else
                                  (quotes[0] or {}).get("quote") if quotes else None) if found else None}
+    for key, weak in (getattr(read, "weak", None) or {}).items():
+        if not fields.get(key, {}).get("value"):
+            fields[key] = {"value": None, "outcome": "weak", "proposed": weak.get("value"),
+                           "source_url": weak.get("source_url"), "note": weak.get("reason")}
     for key, why in (read.rejected or {}).items():
         fields.setdefault(key, {"value": None, "outcome": "rejected", "note": str(why)})
     return {"model": model, "cost_usd": round(float(meter.spent_usd or 0), 4),
@@ -141,8 +145,9 @@ def _run_record(record: dict, config: dict) -> dict:
 
     kind = record["type"]
     reader0, meter, model = _reader(config, CEILING_USD[kind])
-    reader = cu.RecordReader(reader0.client, reader0.fetch,
-                             search=_fallback(config, meter).search, max_usd=CEILING_USD[kind])
+    reader = cu.PlannedRecordReader(reader0.client, reader0.fetch,
+                                    search=_fallback(config, meter).search,
+                                    max_usd=CEILING_USD[kind])
     given = {k: v for k, v in record.items() if k not in ("id", "type", "record_id", "topic")}
     _completed, report = cu.complete_record(kind, given, reader)
     fields = {}
@@ -153,7 +158,9 @@ def _run_record(record: dict, config: dict) -> dict:
             "outcome": row["action"], "proposed": row.get("proposed"),
             "source_url": row.get("source_url"), "quote": row.get("quote"), "note": row.get("note")}
     return {"model": model, "cost_usd": report.get("cost_usd", 0.0), "pages": report.get("pages_read"),
-            "fields": fields, "identity": report.get("identity"), "error": report.get("error")}
+            "fields": fields, "identity": report.get("identity"), "error": report.get("error"),
+            "grade": report.get("grade"), "plan": report.get("plan"),
+            "read_but_not_stored": report.get("read_but_not_stored")}
 
 
 def run(args) -> int:
