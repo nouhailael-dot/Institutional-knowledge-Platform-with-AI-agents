@@ -1,4 +1,4 @@
-"""Read an organisation's own pages for a SELECTED set of Deep Pull boxes.
+"""Read and search for a SELECTED set of Deep Pull boxes of one organisation.
 
 Phase 10 built the Deep Pull gate (``deep_pull.actor_is_verified_for_topic``)
 and its writer (``deep_pull.append_deep_pull``) but no reader, so a Deep Pull
@@ -15,6 +15,16 @@ Layer 3 specific ask, not a Deep Pull.
 ``select_fields`` keeps a Deep Pull selected: at most ``MAX_DEEP_FIELDS``
 boxes, those with nothing recorded first, and always fewer than the
 category's whole Deep schema (``deep_pull.validate_deep_request``).
+
+7 Dec 2026 (GHUS: "run a deep pull and then the agent does a search for the
+fields of the deep pull"): a Deep Pull no longer stops at three of its own
+pages. It reads as wide as an organization update (``update_reader``): more of
+its own site, then the own-site pages whose links or sitemap addresses best
+match each Deep box still missing (``DEEP_PAGE_HINTS``), then the web - each
+missing box's searches in turn (``DEEP_FIELD_SEARCHES``) until one finds it,
+reading only pages that name the organisation in full. Every answer still
+carries quotes checked against the page it names; nothing is inferred, and a
+box no page states stays ``not_found``.
 """
 
 from __future__ import annotations
@@ -22,7 +32,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from agents.collection.deep_pull import DEEP_FIELDS
-from agents.collection.light_pull_reader import LightPullReader
+from agents.collection.update_reader import UpdateReader
 
 # Selected, not exhaustive: one read answers at most this many boxes.
 MAX_DEEP_FIELDS = 4
@@ -154,9 +164,189 @@ DEEP_FIELD_CRITERIA: dict[str, str] = {
     "key_reports": "Reports it published on the topic, each by title and year." + _SELECTED,
 }
 
+# Where each Deep box is looked for when the first pages are silent: the words of
+# its own-site links most likely to state it, then web searches, best first.
+# {name} is the organisation's quoted name, {topic} the sector, {year} this year.
+_EVENTS = ("events", "conference", "symposium", "workshop", "summit")
+_PARTNERS = ("partners", "partnerships", "collaborations", "industry", "alliances")
+_FUNDED = ("projects", "grants", "funded", "awards", "funding")
+_FACILITIES = ("facilities", "labs", "laboratories", "core-facilities", "equipment")
+_PROGRAMS = ("programs", "programmes", "initiatives", "projects")
+
+DEEP_PAGE_HINTS: dict[str, tuple[str, ...]] = {
+    # ---- university_academic
+    "topic_research_units": ("research", "centers", "institutes", "labs", "departments"),
+    "topic_education_programs": ("academics", "degrees", "programs", "graduate", "courses"),
+    "applied_facilities": _FACILITIES + ("testbed", "pilot"),
+    "funded_projects": _FUNDED,
+    "industry_international_collaborations": _PARTNERS + ("international", "global"),
+    "commercialization_units": ("innovation", "technology-transfer", "tech-transfer",
+                                "commercialization", "ventures", "incubator"),
+    "exchange_programs": ("exchange", "study-abroad", "international", "visiting"),
+    "recurring_events": _EVENTS,
+    "topic_specific_programs": _PROGRAMS,
+    # ---- research_center
+    "research_themes": ("research", "themes", "focus-areas", "areas", "thrusts"),
+    "recent_projects_outputs": ("projects", "publications", "news", "reports"),
+    "validation_facilities": _FACILITIES + ("testbed", "demonstration"),
+    "funded_initiatives": _FUNDED + ("initiatives",),
+    "collaborations": _PARTNERS,
+    "fellowships": ("fellowships", "fellows", "scholarships", "postdoc"),
+    "spinouts": ("spinouts", "spin-offs", "startups", "ventures", "commercialization"),
+    "scale": ("about", "facts", "at-a-glance", "by-the-numbers", "people"),
+    "events": _EVENTS,
+    # ---- national_laboratory
+    "programs_flagship_projects": _PROGRAMS + ("research",),
+    "user_facilities": ("user-facilities", "facilities", "user-programs", "capabilities"),
+    "workforce_training": ("education", "internships", "training", "workforce", "careers"),
+    "technology_transfer": ("technology-transfer", "partnerships", "licensing",
+                            "commercialization", "industry"),
+    "international_programs": ("international", "global", "partnerships"),
+    # ---- applied_facility
+    "testing_methods": ("testing", "services", "capabilities", "methods", "standards"),
+    "deployments_partners": ("projects", "deployments", "partners", "case-studies"),
+    "monitoring_capabilities": ("monitoring", "capabilities", "data", "sensors"),
+    "public_events": _EVENTS + ("tours", "open-house"),
+    "funding": ("funding", "sponsors", "supporters", "grants", "about"),
+    # ---- hospital_clinical
+    "clinical_programs": ("programs", "services", "departments", "centers", "specialties"),
+    "research_programs": ("research", "clinical-trials", "institutes", "programs"),
+    "digital_health_ai_units": ("digital-health", "ai", "innovation", "informatics", "data-science"),
+    "medical_education": ("education", "residency", "fellowships", "training", "school"),
+    "partnerships": _PARTNERS,
+    "global_health_programs": ("global-health", "international", "global"),
+    # ---- company
+    "relevant_products": ("products", "solutions", "technology", "services"),
+    "rd_innovation": ("innovation", "research", "r-d", "technology", "labs"),
+    "industrial_sites": ("locations", "facilities", "plants", "sites", "operations"),
+    "topic_funding": ("investors", "news", "press", "funding", "grants"),
+    "public_sustainability_commitments": ("sustainability", "esg", "climate", "impact",
+                                          "responsibility"),
+    "corporate_training": ("training", "academy", "education", "careers", "learning"),
+    # ---- startup
+    "technical_approach_maturity": ("technology", "how-it-works", "solution", "science"),
+    "pilots_deployments": ("pilots", "projects", "case-studies", "customers", "news"),
+    "funding_rounds_investors": ("investors", "news", "press", "funding", "about"),
+    "public_ip_when_needed": ("patents", "technology", "ip", "science"),
+    # ---- innovation_platform
+    "programs_cohorts": ("programs", "accelerator", "cohort", "apply", "incubator"),
+    "linked_supported_startups": ("portfolio", "startups", "companies", "cohort", "alumni"),
+    "corporate_investor_connections": ("partners", "sponsors", "investors", "corporate"),
+    "facilities_offered": ("facilities", "space", "labs", "amenities", "coworking"),
+    # ---- investor
+    "linked_selected_investments": ("portfolio", "investments", "companies"),
+    "university_accelerator_relationships": ("partners", "programs", "university", "ecosystem"),
+    "programs_run": ("programs", "accelerator", "fellowship", "initiatives"),
+    # ---- government
+    "programs_funding_opportunities": ("funding", "grants", "programs", "opportunities", "loans"),
+    "public_initiatives": ("initiatives", "programs", "projects", "plans"),
+    "operated_facilities": ("facilities", "locations", "sites", "labs", "operations"),
+    "relevant_policy_context": ("policy", "plans", "regulations", "laws", "strategy"),
+    # ---- foundation_nonprofit
+    "selected_grants": ("grants", "grantees", "awarded", "funding", "impact"),
+    "linked_supported_organizations": ("grantees", "partners", "portfolio", "supported"),
+    "international_activity": ("international", "global", "countries", "where-we-work"),
+    # ---- association_network
+    "working_groups_standards": ("working-groups", "committees", "standards", "councils",
+                                 "task-forces"),
+    "key_reports": ("reports", "publications", "resources", "research", "library"),
+}
+
+DEEP_FIELD_SEARCHES: dict[str, tuple[str, ...]] = {
+    # ---- university_academic
+    "topic_research_units": ("{name} {topic} research center institute lab",
+                             "{name} {topic} research"),
+    "topic_education_programs": ("{name} {topic} degree program", "{name} {topic} courses"),
+    "applied_facilities": ("{name} {topic} facility testbed pilot plant",
+                           "{name} {topic} laboratory facility"),
+    "funded_projects": ("{name} {topic} grant awarded {year}", "{name} {topic} funded project"),
+    "industry_international_collaborations": ("{name} {topic} partnership industry",
+                                              "{name} {topic} international collaboration"),
+    "commercialization_units": ("{name} technology transfer office startups",
+                                "{name} innovation center incubator {topic}"),
+    "exchange_programs": ("{name} {topic} exchange program", "{name} visiting scholars {topic}"),
+    "recurring_events": ("{name} {topic} annual conference", "{name} {topic} symposium {year}"),
+    "topic_specific_programs": ("{name} {topic} program initiative",
+                                "{name} {topic} initiative"),
+    # ---- research_center
+    "research_themes": ("{name} research areas {topic}", "{name} {topic} research focus"),
+    "recent_projects_outputs": ("{name} {topic} project {year}", "{name} {topic} report {last_year}"),
+    "validation_facilities": ("{name} test facility {topic}", "{name} demonstration facility"),
+    "funded_initiatives": ("{name} {topic} grant {year}", "{name} {topic} funding awarded"),
+    "collaborations": ("{name} {topic} partnership", "{name} collaboration {topic}"),
+    "fellowships": ("{name} fellowship {topic}", "{name} fellows program"),
+    "spinouts": ("{name} spinout company", "{name} startup spin-off {topic}"),
+    "scale": ("{name} researchers staff budget", "{name} annual report"),
+    "events": ("{name} {topic} conference {year}", "{name} {topic} workshop"),
+    # ---- national_laboratory
+    "programs_flagship_projects": ("{name} {topic} program", "{name} {topic} flagship project"),
+    "user_facilities": ("{name} user facility", "{name} {topic} user facility"),
+    "workforce_training": ("{name} internship training program {topic}",
+                           "{name} workforce development"),
+    "technology_transfer": ("{name} technology transfer licensing {topic}",
+                            "{name} industry partnership {topic}"),
+    "international_programs": ("{name} international partnership {topic}",
+                               "{name} international program"),
+    # ---- applied_facility
+    "testing_methods": ("{name} testing services {topic}", "{name} test methods capabilities"),
+    "deployments_partners": ("{name} {topic} deployment partner", "{name} {topic} pilot project"),
+    "monitoring_capabilities": ("{name} monitoring {topic}", "{name} sensors data {topic}"),
+    "public_events": ("{name} open house tour", "{name} {topic} event {year}"),
+    "funding": ("{name} funded by", "{name} funding grant {topic}"),
+    # ---- hospital_clinical
+    "clinical_programs": ("{name} {topic} clinical program", "{name} {topic} center"),
+    "research_programs": ("{name} {topic} research program", "{name} {topic} clinical trial"),
+    "digital_health_ai_units": ("{name} digital health AI", "{name} artificial intelligence center"),
+    "medical_education": ("{name} {topic} residency fellowship", "{name} medical education {topic}"),
+    "partnerships": ("{name} {topic} partnership", "{name} partners with {topic}"),
+    "global_health_programs": ("{name} global health program", "{name} international health {topic}"),
+    # ---- company
+    "relevant_products": ("{name} {topic} product", "{name} {topic} solution"),
+    "rd_innovation": ("{name} {topic} research and development", "{name} {topic} innovation center"),
+    "industrial_sites": ("{name} plant facility {topic}", "{name} manufacturing site United States"),
+    "topic_funding": ("{name} {topic} investment {year}", "{name} {topic} grant award"),
+    "public_sustainability_commitments": ("{name} sustainability commitment {topic}",
+                                          "{name} {topic} target 2030"),
+    "corporate_training": ("{name} {topic} training program", "{name} academy training"),
+    # ---- startup
+    "technical_approach_maturity": ("{name} technology how it works", "{name} {topic} pilot TRL"),
+    "pilots_deployments": ("{name} pilot deployment {topic}", "{name} customer {topic} {year}"),
+    "funding_rounds_investors": ("{name} raises funding round", "{name} seed series investors"),
+    "public_ip_when_needed": ("{name} patent", "{name} patent {topic}"),
+    # ---- innovation_platform
+    "programs_cohorts": ("{name} accelerator cohort {year}", "{name} {topic} program"),
+    "linked_supported_startups": ("{name} portfolio startups {topic}",
+                                  "{name} cohort companies {year}"),
+    "corporate_investor_connections": ("{name} corporate partners sponsors",
+                                       "{name} investor network"),
+    "facilities_offered": ("{name} lab space facilities", "{name} coworking space"),
+    # ---- investor
+    "linked_selected_investments": ("{name} portfolio {topic}", "{name} invests in {topic}"),
+    "university_accelerator_relationships": ("{name} university partnership",
+                                             "{name} accelerator partnership"),
+    "programs_run": ("{name} program fellowship accelerator", "{name} {topic} program"),
+    # ---- government
+    "programs_funding_opportunities": ("{name} {topic} funding opportunity",
+                                       "{name} {topic} grant program {year}"),
+    "public_initiatives": ("{name} {topic} initiative", "{name} {topic} plan"),
+    "operated_facilities": ("{name} facility {topic}", "{name} operates facilities"),
+    "relevant_policy_context": ("{name} {topic} policy plan", "{name} {topic} rule regulation"),
+    # ---- foundation_nonprofit
+    "selected_grants": ("{name} grant {topic} {year}", "{name} awards grant {topic}"),
+    "linked_supported_organizations": ("{name} grantees {topic}", "{name} supports {topic}"),
+    "international_activity": ("{name} international program {topic}",
+                               "{name} global work countries"),
+    # ---- association_network
+    "working_groups_standards": ("{name} working group {topic}", "{name} {topic} standard committee"),
+    "key_reports": ("{name} {topic} report {year}", "{name} {topic} report {last_year}"),
+}
+
+DEEP_SEARCHES_PER_BOX = 2
+
 _SYSTEM = (
     "You fill GHUS Deep Pull boxes for ONE organisation that GHUS has verified for the "
-    "topic, from up to three of its own web pages. The Deep Pull is selected and "
+    "topic, from the pages given: its own web pages first, then pages a web search found "
+    "that name it. The Deep Pull is selected and "
     "topic-relevant: it describes what this organisation does ON THE TOPIC, never a general "
     "profile and never a complete catalogue. Answer every box. For each: stated=true only "
     "when a page states it about THIS organisation and the topic - then give the value, the "
@@ -170,14 +360,28 @@ _SYSTEM = (
 )
 
 
-class DeepPullReader(LightPullReader):
-    """The Light Pull reader, answering the Deep boxes. Gated and written elsewhere:
-    this only reads (``actor_updates`` checks the gate before and after)."""
+class DeepPullReader(UpdateReader):
+    """The update reader, answering the Deep boxes: its own pages read wide, then
+    the own-site pages and web searches for every Deep box still missing. Gated and
+    written elsewhere: this only reads (``actor_updates`` checks the gate before and
+    after)."""
 
     criteria = DEEP_FIELD_CRITERIA
     system = _SYSTEM
     tool_name = "fill_deep_pull_boxes"
     tool_description = "Answer every selected Deep Pull box from these pages only."
+    box_page_hints = DEEP_PAGE_HINTS
+    evidence_searches = DEEP_FIELD_SEARCHES
+    searches_per_box = DEEP_SEARCHES_PER_BOX
+    seek_all_missing = True
+    # The public registers state Light boxes (founding year, location, funding),
+    # never a Deep one: not consulted.
+    use_registries = False
+
+    def _missing(self, result, wanted: Sequence[str], actor_category: str | None) -> list[str]:
+        """Every selected Deep box no page has stated yet, in the order selected."""
+        return [key for key in wanted
+                if (result.evidence.get(key) or {}).get("collection_state") != "found"]
 
 
 def deep_schema(actor_category: str | None) -> list[str]:

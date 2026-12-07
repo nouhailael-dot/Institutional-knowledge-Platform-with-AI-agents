@@ -95,3 +95,88 @@ def test_the_deep_reader_asks_only_the_selected_boxes_and_checks_every_quote():
     assert read.evidence["key_reports"]["collection_state"] == "not_found"
     assert "not on the page" in read.rejected["key_reports"]
     assert len(read.pages) <= 3
+
+
+# ---- 7 Dec 2026: a Deep Pull searches for the Deep boxes its own pages leave missing.
+
+REPORT = "https://waterinnovation.example/news/water-council-technology-report"
+
+
+class _Hit:
+    def __init__(self, url):
+        self.url = url
+
+
+class _Reads:
+    """Answers in turn: the own pages first, then each follow-up or search."""
+
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), []
+
+    def extract_with_tool(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.answers[min(len(self.calls), len(self.answers)) - 1]
+
+
+def _searching(tmp_path, hits, searches):
+    from agents.collection.site_access import BlockedSites, Fallback
+
+    def search(query):
+        searches.append(query)
+        return [_Hit(u) for u in hits]
+    return Fallback(blocked=BlockedSites(tmp_path / "blocked.json"), search=search, max_searches=1)
+
+
+def test_every_deep_box_has_page_words_and_web_searches():
+    from agents.collection.deep_pull_reader import DEEP_FIELD_SEARCHES, DEEP_PAGE_HINTS
+
+    keys = {k for fields in DEEP_FIELDS.values() for k in fields}
+    assert set(DEEP_PAGE_HINTS) == keys and set(DEEP_FIELD_SEARCHES) == keys
+    for key, queries in DEEP_FIELD_SEARCHES.items():
+        assert len(queries) >= 2 and all("{name}" in q for q in queries), key
+        # Only the placeholders the reader fills.
+        for q in queries:
+            q.format(name='"X"', topic="water", year=2026, last_year=2025)
+    reader = DeepPullReader
+    assert reader.seek_all_missing and not reader.use_registries
+    assert reader.evidence_searches is DEEP_FIELD_SEARCHES
+    assert reader.box_page_hints is DEEP_PAGE_HINTS
+
+
+def test_a_deep_box_its_own_pages_do_not_state_is_searched_for_and_checked(tmp_path, monkeypatch):
+    monkeypatch.setitem(PAGES, REPORT, (
+        "<p>The Water Council released its Water Technology Report 2026 on utility data. "
+        '<a href="https://thewatercouncil.com">The Water Council</a></p>'))
+    searches: list[str] = []
+    found = {"key_reports": {
+        "stated": True, "page": REPORT, "value": "Water Technology Report 2026",
+        "quotes": ["The Water Council released its Water Technology Report 2026"]}}
+    # Its own pages are silent (and it has no further page); the search's page states it.
+    model = _Reads({"key_reports": {"stated": False}}, found)
+    read = DeepPullReader(model, _fetch, fallback=_searching(tmp_path, [REPORT], searches)).read(
+        name="The Water Council", website="https://thewatercouncil.com/",
+        actor_category="association_network", topic_terms=["Water technology"],
+        read_at=NOW, fields=["key_reports"])
+    assert searches and searches[0] == '"The Water Council" Water technology report 2026'
+    box = read.evidence["key_reports"]
+    assert box["collection_state"] == "found" and box["source_url"] == REPORT
+    assert box["source_type"] == "third_party" and REPORT in read.pages
+    # Every call answers the Deep box with the Deep instructions.
+    assert all(c["tool_name"] == "fill_deep_pull_boxes" for c in model.calls)
+    assert [step["step"] for step in read.followups] == ["own_site", "search"]
+    assert read.followups[-1]["found"] == ["key_reports"]
+
+
+def test_a_deep_box_no_page_states_stays_not_found_after_its_searches(tmp_path, monkeypatch):
+    other = "https://example.org/water-reports"
+    monkeypatch.setitem(PAGES, other, "<p>Milwaukee Water Works published a 2026 report.</p>")
+    searches: list[str] = []
+    model = _Reads({"key_reports": {"stated": False}})
+    read = DeepPullReader(model, _fetch, fallback=_searching(tmp_path, [other], searches)).read(
+        name="The Water Council", website="https://thewatercouncil.com/",
+        actor_category="association_network", topic_terms=["Water technology"],
+        read_at=NOW, fields=["key_reports"])
+    # Both of its searches are made; a page not naming it is never read for it.
+    assert len(searches) == 2
+    assert read.evidence["key_reports"]["collection_state"] == "not_found"
+    assert other not in read.pages

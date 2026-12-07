@@ -57,7 +57,8 @@ verified this actor for this exact sector (``deep_pull.actor_is_verified_for_top
 the refusal says why and offers the Light Refresh. When permitted, the same
 three steps run with the Deep boxes: ``plan`` selects at most
 ``deep_pull_reader.MAX_DEEP_FIELDS`` of the category's Deep schema (never all
-of it), ``check`` reads them with ``deep_pull_reader.DeepPullReader``, and
+of it), ``check`` reads them with ``deep_pull_reader.DeepPullReader`` (its own
+pages, then web searches for each Deep box still missing), and
 ``apply`` checks the gate again and writes each box as a Layer 2 fact through
 ``deep_pull.append_deep_pull``, under a ``deep_pull`` collection request.
 
@@ -674,8 +675,9 @@ def _deep_plan(session, plan: dict, actor: dict, topic: dict, *, fields=()) -> N
         "with nothing recorded first. Run it again for this one.")}
         for f in schema if f not in chosen]
     plan["can_check"] = bool(chosen)
-    plan["pages"] = ("Up to 5 pages of its own website, read for the selected Deep items. "
-                     + plan["access"]["fallback"])
+    plan["pages"] = ("Its own website first (up to 10 pages, then the pages that best match "
+                     "each selected Deep item), then web searches for every item still missing "
+                     "- only pages that name it in full are used. " + plan["access"]["fallback"])
 
 
 # ----------------------------------------------------------------- compare
