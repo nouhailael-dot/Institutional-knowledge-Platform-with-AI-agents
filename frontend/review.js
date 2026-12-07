@@ -985,17 +985,23 @@ export function factChangeRows(candidate) {
     source_url: fact.source_url || null,
     date_read: fact.date_read ? shortDate(fact.date_read) : "—",
     confidence: fact.confidence || "—",
-    set_by: fact.set_by === "ghus_human" ? "GHUS" : "Agent",
+    set_by: fact.set_by === "ghus_human" ? "GHUS" : fact.set_by === "record" ? "The record" : "Agent",
+    quote: fact.quote || null,
   } : null;
+  // Complete and Update (7 Dec 2026): an event or a person it could not settle.
+  const completion = Boolean(candidate?.agent_metadata?.complete_and_update);
   return {
     field: change.field_key || "",
-    rows: [side(change.current, "In the Directory now"), side(change.proposed, "Found by the update")]
+    rows: [side(change.current, "In the Directory now"),
+      side(change.proposed, completion ? "Found by Complete and Update" : "Found by the update")]
       .filter(Boolean),
+    note: change.note || null,
   };
 }
 
 function factChangeBlock(html, candidate) {
-  const {field, rows} = factChangeRows(candidate);
+  const {field, rows, note} = factChangeRows(candidate);
+  const quoted = rows.filter(row => row.quote);
   return html`<section class="review-section">
     <h3>${reviewFieldLabel(field) || "Value"}: which one is right?</h3>
     <table><thead><tr><th></th><th>Value</th><th>Source</th><th>Read</th>
@@ -1005,6 +1011,8 @@ function factChangeBlock(html, candidate) {
       <td>${row.source_url ? html`<a href=${row.source_url} target="_blank" rel="noreferrer">open</a>` : "—"}</td>
       <td>${row.date_read}</td><td>${row.confidence}</td><td>${row.set_by}</td>
     </tr>`)}</tbody></table>
+    ${quoted.map(row => html`<p key=${`q-${row.label}`} class="review-hint">${row.label}, quoted from the page: “${row.quote}”</p>`)}
+    ${note && html`<p class="review-hint">${note}</p>`}
     <p class="review-hint">${reviewReasonHint(candidate?.agent_metadata?.review_kind)}</p>
   </section>`;
 }

@@ -420,3 +420,27 @@ def test_the_shared_client_unwraps_only_a_wrapped_answer():
     assert unwrap_tool_input({"record_fields": json.dumps(inner)}, schema) == inner
     assert unwrap_tool_input({"city": {"state": "found"}}, schema) == {"city": {"state": "found"}}
     assert unwrap_tool_input({"other": {"x": 1}}, schema) == {"other": {"x": 1}}
+
+
+def test_what_was_not_written_goes_to_review_once_the_record_is_stored(monkeypatch):
+    from contextlib import nullcontext
+
+    from agents.datafeed import stage_import
+    from agents.enrichment import decisions
+
+    calls = []
+    monkeypatch.setattr(decisions, "raise_record_field_reviews",
+                        lambda session, **kw: calls.append(kw) or [{"action": "raised"}])
+    session = SimpleNamespace(begin_nested=nullcontext, commit=lambda: None,
+                              rollback=lambda: None)
+    conflict = {"field": "end_date", "action": "conflict", "proposed": "2027-04-28"}
+    completion = [{"row_number": 2, "for_review": [conflict], "identity": {"status": "confirmed"}},
+                  {"row_number": 3, "for_review": [conflict]},
+                  {"row_number": 4, "for_review": []}]
+    admissions = [{"row_number": 2, "outcome": "stored", "entity_id": "e-2"},
+                  {"row_number": 3, "outcome": "possible_duplicate"}]
+    stage_import._raise_completion_reviews(session, "event", completion, admissions, "run-1")
+    assert [c["entity_id"] for c in calls] == ["e-2"] and calls[0]["run_id"] == "run-1"
+    assert completion[0]["review_items"] == 1
+    assert completion[1]["review"] == "not raised: the record was not stored"
+    assert all("for_review" not in r for r in completion)

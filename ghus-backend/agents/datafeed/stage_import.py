@@ -1035,8 +1035,43 @@ def _complete_staged(session, batch: dict, result: dict, *, max_usd: float, conf
         session.commit()
         sent["payload"] = completed
         reports.append({"row_number": row["row_number"], "status": "completed",
-                        "counts": done["counts"], "cost_usd": done["cost_usd"]})
+                        "counts": done["counts"], "cost_usd": done["cost_usd"],
+                        # What it proposed but did not write: raised in Review once the
+                        # record is stored (``_raise_completion_reviews``).
+                        "for_review": [f for f in done.get("fields") or []
+                                       if f.get("action") in ("conflict", "protected")],
+                        "identity": done.get("identity") or {}})
     return reports
+
+
+def _raise_completion_reviews(session, record_type: str, completion: list[dict],
+                              admissions: list[dict], run_id: str) -> None:
+    """Each stored event or person: what Complete and Update could not settle goes to
+    Review (GHUS, 7 Dec 2026) - before, it stayed in the import's report, where no one
+    decided it. A record not stored (held for a person, refused) has nothing to attach
+    to: its report keeps them, as before. One record's failure never stops the others."""
+    from agents.enrichment.decisions import raise_record_field_reviews
+
+    stored = {a.get("row_number"): a.get("entity_id") for a in admissions
+              if a.get("outcome") in ("stored", "matched_existing") and a.get("entity_id")}
+    for report in completion:
+        changes = report.pop("for_review", None) or []
+        entity_id = stored.get(report.get("row_number"))
+        if not changes:
+            continue
+        if not entity_id:
+            report["review"] = "not raised: the record was not stored"
+            continue
+        try:
+            with session.begin_nested():
+                raised = raise_record_field_reviews(
+                    session, entity_type=record_type, entity_id=entity_id, changes=changes,
+                    run_id=run_id, identity=report.get("identity"), live=True)
+            session.commit()
+            report["review_items"] = sum(r["action"] == "raised" for r in raised)
+        except Exception as exc:  # noqa: BLE001 - the record stays stored
+            session.rollback()
+            report["review"] = f"not raised: {type(exc).__name__}: {exc}"[:300]
 
 
 def _update_organizations(session, admissions: list[dict], *, max_usd: float,
@@ -1120,6 +1155,8 @@ def complete_and_update(run_id: str, *, max_usd: float, allow_shared: bool) -> d
         if record_type in QUEUES:
             completion = _complete_staged(session, batch, result, max_usd=max_usd, config=config)
         outcomes = admit_directory(session, batch, result)
+        if record_type in QUEUES:
+            _raise_completion_reviews(session, record_type, completion, outcomes, run_id)
         if record_type == "actor":
             completion = _update_organizations(session, outcomes, max_usd=max_usd, config=config)
         summary = {"record_type": record_type, "max_usd": max_usd, "rows": completion,

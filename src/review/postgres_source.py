@@ -315,6 +315,7 @@ class PostgresReviewSource:
         "actor_update_subscription", "actor_update_subscription_run", "collection_run",
         "proposed_hub", "proposed_hub_member", "hub_detection_run", "topic",
         "collection_request", "fact_corroboration", "actor_fact_current_pointer",
+        "event", "person",
     }
 
     def __init__(self, database_url: str):
@@ -443,6 +444,11 @@ class PostgresReviewSource:
                         metadata["hub_memberships"] = entry["current"]
                         metadata["hub_suggestions"] = entry["suggestions"]
                         metadata["hubs"] = entry["available"]
+                    candidates[candidate["source_key"]] = candidate
+
+            if review_columns:
+                for row in self._record_field_rows(db, review_columns, columns):
+                    candidate = self._from_record_field_item(row)
                     candidates[candidate["source_key"]] = candidate
 
             self._attach_discovery_runs(db, columns, candidates)
@@ -2261,6 +2267,97 @@ class PostgresReviewSource:
                 "possible_duplicate" if row.get("review_kind") == "possible_duplicate"
                 else "new"
             ),
+            "created_at": _timestamp(row.get("created_at")),
+        }
+
+
+    # Complete and Update (GHUS, 7 Dec 2026): an event or a person it stored with a
+    # value it could not settle - pages that disagree, low confidence, a correction of
+    # a name or a date, a GHUS value - has one review item per value found
+    # (backend decisions.raise_record_field_reviews). Each is a two-way choice, like an
+    # organization's fact conflict: use the value found, or keep the record's own. It
+    # belongs to the import that raised it, so it shows on its importer's Review Results.
+    RECORD_FIELD_SOURCE = "complete_and_update"
+
+    def _record_field_rows(self, db, queue: set[str], all_columns: dict[str, set[str]]):
+        if not {"review_item_id", "review_kind", "entity_type", "entity_id", "payload",
+                "status", "created_at"} <= queue:
+            return []
+        event = "event" in all_columns and "event_id" in all_columns["event"]
+        person = "person" in all_columns and "person_id" in all_columns["person"]
+        runs = {"run_id", "config"} <= all_columns.get("scrape_run", set())
+        return db.execute(
+            "SELECT ri.review_item_id::text AS review_item_id, ri.review_kind, ri.entity_type, "
+            "ri.entity_id::text AS entity_id, ri.priority, ri.payload, ri.created_at, "
+            + ("to_jsonb(e) AS event_row, " if event else "NULL::jsonb AS event_row, ")
+            + ("to_jsonb(p) AS person_row, " if person else "NULL::jsonb AS person_row, ")
+            + ("sr.config->'datafeed'->>'import_name' AS run_import_name, "
+               "sr.config->'datafeed'->>'file_name' AS run_file_name "
+               if runs else "NULL::text AS run_import_name, NULL::text AS run_file_name ")
+            + "FROM review_item ri "
+            + ("LEFT JOIN event e ON ri.entity_type='event' AND e.event_id=ri.entity_id "
+               if event else "")
+            + ("LEFT JOIN person p ON ri.entity_type='person' AND p.person_id=ri.entity_id "
+               if person else "")
+            + ("LEFT JOIN scrape_run sr ON sr.run_id::text = ri.payload->>'run_id' "
+               if runs else "")
+            + "WHERE ri.status='pending' AND ri.entity_type IN ('event','person') "
+            "AND ri.review_kind IN ('fact_conflict','pending_update') "
+            "AND ri.payload->>'source' = %s ORDER BY ri.created_at",
+            (self.RECORD_FIELD_SOURCE,),
+        ).fetchall()
+
+    def _from_record_field_item(self, row: dict[str, Any]) -> dict[str, Any]:
+        review_id = str(row["review_item_id"])
+        entity_type = str(row["entity_type"])
+        item = _json_object(row.get("payload"))
+        record = _json_object(row.get(f"{entity_type}_row"))
+        if entity_type == "event":
+            payload = {"name": record.get("name"), "website": record.get("website"),
+                       "start_date": record.get("start_date") or record.get("next_date"),
+                       "end_date": record.get("end_date")}
+        else:
+            payload = {"name": record.get("full_name") or record.get("name"),
+                       "title": record.get("title")}
+        payload = {k: v for k, v in payload.items() if v not in (None, "")}
+        run_id = str(item.get("run_id") or "")
+        name = row.get("run_import_name") or "Data Feed"
+        where = row.get("run_file_name") or "manual entry"
+        url = str(item.get("source_url") or "")
+        note = str(item.get("note") or "").strip()
+        options = int(item.get("options") or 1)
+        if options > 1:
+            note = (f"{note}. " if note else "") + (
+                f"Value {item.get('option')} of {options} found for this field: using one "
+                "closes the others.")
+        return {
+            "source_key": f"postgres:review_item:{review_id}",
+            "source_run_id": f"datafeed:{run_id}" if run_id else "complete-and-update",
+            "source_index": f"review-item:{review_id}",
+            "source_description": f"Data Feed import: {name} · {where} · Complete and Update",
+            "entity_type": entity_type,
+            "payload": payload,
+            "evidence": _source_evidence(url, supports="Page the value was read from")
+            if url else [],
+            "agent_metadata": {
+                "source_table": "review_item",
+                "review_item_id": review_id,
+                "review_kind": row.get("review_kind"),
+                "entity_id": row.get("entity_id"),
+                "priority": row.get("priority"),
+                "pipeline": item,
+                "complete_and_update": True,
+                "fact_change": {
+                    "field_key": item.get("field_key"),
+                    "current": {"value": item.get("current_value"),
+                                "set_by": "ghus_human" if item.get("current_from") == "ghus"
+                                else "record"},
+                    "proposed": {"value": item.get("proposed_value"), "source_url": url or None,
+                                 "quote": item.get("quote") or None},
+                    "note": note or None,
+                },
+            },
+            "duplicate_state": "new",
             "created_at": _timestamp(row.get("created_at")),
         }
 
