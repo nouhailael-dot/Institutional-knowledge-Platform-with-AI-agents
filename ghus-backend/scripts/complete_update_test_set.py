@@ -9,6 +9,15 @@ written that are wrong, values missed, and cost.
     python -m scripts.complete_update_test_set run   --out RESULTS.json [--spend] [--only actor|event|person] [--ids org-01,event-03]
     python -m scripts.complete_update_test_set sheet RESULTS.json CHECK.xlsx
     python -m scripts.complete_update_test_set score CHECK.xlsx RESULTS.json [--out SCORE.json]
+    python -m scripts.complete_update_test_set grade RESULTS.json [--out GRADE.json]
+
+A live run (``--spend``) reads only the records named with ``--ids``; the whole set
+needs ``--all-records`` as well (GHUS, 7 Dec 2026).
+
+``grade`` needs no answer key: it holds a run to the approved definitions
+(``agents/collection/field_standard.py``) - each field good, weak (found but below
+its definition's bar), missing, not applicable or sent to Review - and counts the
+essential fields a good run brings.
 
 ``run`` reads the web and asks the AI, exactly as an import's Complete and Update
 does, and writes only the results file: it never opens a database (the database
@@ -155,6 +164,11 @@ def run(args) -> int:
         wanted = {i.strip() for i in args.ids.split(",") if i.strip()}
         records = [r for r in records if r["id"] in wanted]
     most = sum(CEILING_USD[r["type"]] for r in records)
+    if args.spend and not args.ids and not args.all_records:
+        # GHUS, 7 Dec 2026: a live run covers only the records named for it.
+        print(f"Refused: --spend would read {len(records)} records (up to ${most:.2f}). Name "
+              "the records with --ids, or add --all-records when the whole set was asked for.")
+        return 2
     if not args.spend:
         for r in records:
             print(f"{r['id']:10} {TYPE_NAMES[r['type']]:12} {r['name']}")
@@ -375,6 +389,77 @@ def score(args) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- grade (no answer key)
+
+REVIEWED = {"conflict", "protected"}
+
+
+def grade_record(rid: str, rec: dict) -> dict:
+    """One record's run, graded against the approved definitions (field_standard):
+    each field good, weak, missing, not applicable or sent to Review."""
+    from agents.collection import field_standard as fs
+
+    kind = rec["type"]
+    fields = rec.get("fields") or {}
+    ctx = fs.GradeContext(title=str(rec.get("name") or ""))
+    found, weak, na, review, had = [], {}, [], [], []
+    for key, f in fields.items():
+        outcome = str(f.get("outcome") or "")
+        value = f.get("value")
+        if outcome == "weak":
+            weak[key] = str(f.get("note") or "below the definition's bar")
+        elif value not in (None, "", [], {}) and (outcome in WRITTEN or kind == "actor"):
+            reason = fs.grade(kind, key, value, quotes=[str(f.get("quote") or "")],
+                              source_url=str(f.get("source_url") or ""), ctx=ctx)
+            if reason:
+                weak[key] = reason
+            else:
+                found.append(key)
+        elif outcome == "not_applicable":
+            na.append(key)
+        elif outcome in REVIEWED:
+            review.append(key)
+        elif outcome == "unchanged":
+            had.append(key)
+    essential = None
+    if kind == "actor":
+        from agents.collection.light_pull_reader import essential_boxes
+
+        essential = essential_boxes((rec.get("given") or {}).get("actor_category"))
+    graded = fs.run_grade(kind, list(fields), found=found, weak=weak, not_applicable=na,
+                          review=review, had=had, essential_keys=essential)
+    return {"record": rid, "type": kind, "name": rec.get("name"),
+            "cost_usd": float(rec.get("cost_usd") or 0), "error": rec.get("error"), **graded}
+
+
+def grade(args) -> int:
+    results = json.loads(Path(args.results).read_text(encoding="utf-8"))
+    rows = [grade_record(rid, rec) for rid, rec in results["records"].items()]
+    print(f"{'record':10} {'type':12} {'essential':>10} {'good':>5} {'weak':>5} {'missing':>8} "
+          f"{'review':>7} {'cost':>7}  name")
+    for r in rows:
+        e, c = r["essential"], r["counts"]
+        print(f"{r['record']:10} {TYPE_NAMES[r['type']]:12} {e['good']:>4} of {e['of']:<3} "
+              f"{c.get('good', 0):>5} {c.get('weak', 0):>5} {c.get('missing', 0):>8} "
+              f"{c.get('review', 0):>7} {r['cost_usd']:>7.3f}  {r['name']}")
+    print()
+    for kind in ("actor", "event", "person"):
+        mine = [r for r in rows if r["type"] == kind]
+        if not mine:
+            continue
+        ess = sum(r["essential"]["good"] for r in mine), sum(r["essential"]["of"] for r in mine)
+        weak = sum(r["counts"].get("weak", 0) for r in mine)
+        print(f"{TYPE_NAMES[kind]:12} essential fields brought: {ess[0]} of {ess[1]}"
+              f" ({ess[0] / ess[1]:.0%})" if ess[1] else f"{TYPE_NAMES[kind]:12} -",
+              f"| weak values: {weak} | ${sum(r['cost_usd'] for r in mine) / len(mine):.3f} "
+              "per record")
+    if args.out:
+        Path(args.out).write_text(json.dumps({"results": args.results, "code": results.get("code"),
+                                              "records": rows}, indent=1, ensure_ascii=False),
+                                  encoding="utf-8")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -383,6 +468,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--spend", action="store_true", help="read the web and ask the AI (costs money)")
     p.add_argument("--only", choices=("actor", "event", "person"))
     p.add_argument("--ids", help="only these record ids, comma-separated")
+    p.add_argument("--all-records", action="store_true",
+                   help="with --spend and no --ids: every record (only when asked for)")
     p = sub.add_parser("sheet", help="the checking workbook for a run")
     p.add_argument("results")
     p.add_argument("out")
@@ -390,8 +477,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("checked")
     p.add_argument("results")
     p.add_argument("--out")
+    p = sub.add_parser("grade", help="grade a run against the field definitions (no answer key)")
+    p.add_argument("results")
+    p.add_argument("--out")
     args = parser.parse_args(argv)
-    return {"run": run, "sheet": sheet, "score": score}[args.command](args)
+    return {"run": run, "sheet": sheet, "score": score, "grade": grade}[args.command](args)
 
 
 if __name__ == "__main__":
