@@ -790,3 +790,48 @@ def test_articles_come_after_the_organizations_own_pages():
     linked = dict(candidates)
     linked["https://acme.example/news/celebrating-plant-scientists-throughout-history"] =         "Our history"
     assert rank_links(linked, "https://acme.example")[-1].endswith("throughout-history")
+
+
+# --- websites (7 Dec 2026) ----------------------------------------------------------
+def test_a_refused_website_is_confirmed_by_a_search_result_from_the_site(catalog, tmp_path):
+    pipe = Pipeline(catalog, Store(tmp_path / "run"), FakeFetcher({}))
+    state = _state(website="")
+    state.website = "https://acme.example"
+    state.citations = [["https://news.example/x", "Acme Water opens a plant."],
+                       ["https://acme.example/about", "Acme Water builds solar desalination."]]
+    pipe.confirm_website(state)
+    ev = state.findings["website"]["evidence"][0]
+    assert ev["url"] == "https://acme.example/about"
+    assert ev["how"] == "page names the organization (search result)"
+
+
+def test_opus_can_move_a_parents_home_page_to_the_units_own_page(catalog, tmp_path):
+    state = _state(website="")
+    state.pages = [{"url": "https://parent.example/", "title": "Parent", "status": "ok"},
+                   {"url": "https://parent.example/ventures", "title": "Acme Water Ventures",
+                    "status": "ok"}]
+    ev = [{"url": "https://parent.example/", "quote": "Parent", "verified": True, "how": "h"}]
+    state.findings = {"website": {"value": "https://parent.example/", "evidence": ev,
+                                  "source": "identity", "note": "", "check": None}}
+    pipe = Pipeline(catalog, Store(tmp_path / "run"), FakeFetcher({}))
+    item = pipe.check_items(state)[0]
+    assert [p["url"] for p in item["pages_read_on_this_site"]] == [
+        "https://parent.example/", "https://parent.example/ventures"]
+    state.findings["website"]["check"] = {"verdict": "correct", "reason": "parent's site",
+                                          "corrected_value": "https://parent.example/ventures"}
+    d = {x.key: x for x in decide(state, catalog)}
+    assert d["website"].status == "written" and d["website"].value.endswith("/ventures")
+    state.findings["website"]["check"]["corrected_value"] = "https://parent.example/guess"
+    d = {x.key: x for x in decide(state, catalog)}
+    assert d["website"].why == "Opus proposed a page that was not read"
+
+
+def test_values_found_without_a_website_are_flagged(catalog):
+    state = _state(website="")
+    ev = [{"url": "https://news.example/acme", "quote": "q", "verified": True, "how": "h"}]
+    state.findings = {"city": {"value": "Tucson", "evidence": ev, "source": "follow_up",
+                               "note": "", "check": None}}
+    d = {x.key: x for x in decide(state, catalog)}
+    assert d["city"].status == "written"
+    assert d["website"].status == "not_written"
+    assert d["website"].why.startswith("no website could be confirmed although 1 values")

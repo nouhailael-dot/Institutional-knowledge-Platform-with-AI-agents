@@ -198,7 +198,10 @@ def identity_request(name: str, values: dict[str, Any], model: str = READER_MODE
         f"Find the official website of this organization: {name}\n"
         f"What the spreadsheet says about it (hints only): {hints}\n\n"
         "The official website is the organization's own site (for a unit of a university, "
-        "its own page or subsite on the university's site). Not a news article, a directory, "
+        "its own page or subsite on the university's site). For a unit, fund, office or "
+        "program that lives on a parent's site, give the address of its own page there "
+        "(for example https://parent.org/ventures), never the parent's home page. "
+        "Not a news article, a directory, "
         "a database (Crunchbase, LinkedIn, Wikipedia) or a partner's page. If the "
         "organization was renamed, merged or closed, say so. Say too if the entry is not an "
         "organization at all: a company's mine or plant (commercial_site), a program or "
@@ -252,7 +255,9 @@ For each item answer:
 - keep: the quotes, read in their context, directly support the value and the value follows the field's definition.
 - correct: the quotes support a different or narrower value; give it in corrected_value using only what the quotes say.
 - reject: the quotes do not support the value, are about another organization, or the value breaks the definition (for example a guess, an inference, a recommendation, or a funder named without the organization as recipient).
-Leave corrected_value empty unless the verdict is correct. One short reason per item. Never add facts that are not in the quotes."""
+Leave corrected_value empty unless the verdict is correct. One short reason per item. Never add facts that are not in the quotes.
+
+website: keep the organization's own site, or for a unit, fund or program its own page on a parent's site. When the value is a parent's or another organization's home page and one of pages_read_on_this_site is this organization's own page, answer correct with that page's url exactly. Reject only when none is."""
 
 
 def check_request(catalog: Catalog, name: str, items: list[dict],

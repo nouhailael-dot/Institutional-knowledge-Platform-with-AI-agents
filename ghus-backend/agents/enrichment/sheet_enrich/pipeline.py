@@ -375,6 +375,14 @@ class Pipeline:
         home = next((p for p in pages if p.status == "ok" and host(p.url) == host(s.website)
                      and names_org(s.name, s.values.get("other_names"), p)), None)
         if home is None:
+            # No reader could open it: a search result from the site that names the
+            # organization (Anthropic's copy of that page) confirms it too.
+            cited = next((Page(u, "", t, "ok", "search result") for u, t in s.citations
+                          if host(u) == host(s.website)
+                          and names_org(s.name, s.values.get("other_names"),
+                                        Page(u, "", t))), None)
+            home = cited
+        if home is None:
             s.rejected.append({"key": "website", "value": s.website,
                                "why": "no page of it could be read that names the "
                                       "organization", "url": s.website, "quote": ""})
@@ -564,10 +572,15 @@ class Pipeline:
             verified = [e for e in f["evidence"] if e.get("verified")]
             if key not in OPUS_CHECKED or not verified or f.get("check"):
                 continue
-            items.append({"key": key, "value": f["value"],
-                          "quotes": [{"url": e["url"], "quote": e["quote"],
-                                      "context": e.get("context", e["quote"])[:900]}
-                                     for e in verified[:2]]})
+            item = {"key": key, "value": f["value"],
+                    "quotes": [{"url": e["url"], "quote": e["quote"],
+                                "context": e.get("context", e["quote"])[:900]}
+                               for e in verified[:2]]}
+            if key == "website":  # pages that may be the organization's own page
+                item["pages_read_on_this_site"] = [
+                    {"url": p["url"], "title": p.get("title", "")} for p in s.pages
+                    if p.get("status") == "ok" and host(p["url"]) == host(f["value"])][:10]
+            items.append(item)
         return items
 
     def check(self, states: list[OrgState]) -> None:
@@ -670,6 +683,10 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
             value = " ".join(str(check.get("corrected_value", "")).split())
             if not value:
                 why = "Opus asked for a correction but gave no value"
+            elif key == "website":
+                read = {p["url"].rstrip("/") for p in s.pages if p.get("status") == "ok"}
+                if value.rstrip("/") not in read:
+                    why = "Opus proposed a page that was not read"
             elif key in ("category", "category_type"):
                 listed = _listed_label(catalog, s, key, value)
                 if listed:
@@ -727,6 +744,13 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
     if blank(s.values.get("is_multi_location")) and not blank(final.get("other_locations")):
         out.append(Decision("is_multi_location", "Yes", "written",
                             "derived from other locations"))
+    # Values found without a website: said plainly, for a reviewer.
+    found = [d for d in out if d.status == "written" and d.key not in ("region",
+                                                                       "is_multi_location")]
+    if blank(s.values.get("website")) and found             and not any(d.key == "website" and d.status == "written" for d in out):
+        out.append(Decision("website", "", "not_written",
+                            f"no website could be confirmed although {len(found)} values were "
+                            "found from other sources: review"))
     urls = [d.url for d in out if d.status == "written" and d.url]
     have = [u.strip() for u in str(s.values.get("source_urls") or "").split(";") if u.strip()]
     new = [u for u in dict.fromkeys(urls) if u not in have]
