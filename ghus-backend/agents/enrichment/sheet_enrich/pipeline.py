@@ -266,7 +266,7 @@ class Pipeline:
                 s.website, s.other_pages = url, other
                 s.notes.append(f"identity: {url} refused our reader; to be confirmed")
                 return
-            if not names_org(s.name, s.values.get("other_names"), page):
+            if not names_org(s.name, known_names(s, data.get("official_name")), page):
                 s.rejected.append({"key": "website", "value": url,
                                    "why": "the page does not name the organization",
                                    "url": url, "quote": page.title})
@@ -373,14 +373,13 @@ class Pipeline:
             return
         pages = self.store.load_pages(s.key)
         home = next((p for p in pages if p.status == "ok" and host(p.url) == host(s.website)
-                     and names_org(s.name, s.values.get("other_names"), p)), None)
+                     and names_org(s.name, known_names(s), p)), None)
         if home is None:
             # No reader could open it: a search result from the site that names the
             # organization (Anthropic's copy of that page) confirms it too.
             cited = next((Page(u, "", t, "ok", "search result") for u, t in s.citations
                           if host(u) == host(s.website)
-                          and names_org(s.name, s.values.get("other_names"),
-                                        Page(u, "", t))), None)
+                          and names_org(s.name, known_names(s), Page(u, "", t))), None)
             home = cited
         if home is None:
             s.rejected.append({"key": "website", "value": s.website,
@@ -414,6 +413,11 @@ class Pipeline:
         def handle(s, result):
             data = result.json() or {}
             if data.get("kind") not in cc.SCREEN_KINDS:
+                return
+            if data["kind"] == "not_found" and s.screen.get("kind") == "organization"                     and s.screen.get("source") == "web search":
+                # A few of its (or its parent's) pages cannot overrule a web search that
+                # found it.
+                s.notes.append("screen: its pages do not show it; the web search did")
                 return
             s.screen = {"kind": data["kind"],
                         "status": data.get("status") if data.get("status") in cc.SCREEN_STATUS
@@ -633,7 +637,19 @@ def names_org(name: str, other_names: Any, page: Page) -> bool:
         words = [w for w in plain.split() if w not in _COMMON and len(w) > 2]
         if words and sum(w in probe for w in words) >= max(1, round(0.75 * len(words))):
             return True
+        # A long name is often shortened to its head: "Russell Ranch" for "Russell Ranch
+        # Sustainable Agriculture Facility". (Opus still checks every website.)
+        head = re.escape(" ".join(words[:2]))
+        if len(words) >= 3 and re.search(r"\b" + head + r"\b", probe):
+            return True
     return False
+
+
+def known_names(s: OrgState, *extra: Any) -> str:
+    """Other names from the sheet plus the official names found by search or screening."""
+    names = [str(s.values.get("other_names") or ""), str(s.screen.get("official_name") or "")]
+    names += [str(e) for e in extra if e]
+    return "; ".join(n for n in names if n.strip())
 
 
 # --- final decision ---------------------------------------------------------

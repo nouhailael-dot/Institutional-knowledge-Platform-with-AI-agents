@@ -835,3 +835,25 @@ def test_values_found_without_a_website_are_flagged(catalog):
     assert d["city"].status == "written"
     assert d["website"].status == "not_written"
     assert d["website"].why.startswith("no website could be confirmed although 1 values")
+
+
+def test_a_long_name_is_recognised_by_its_head_and_its_official_name():
+    page = Page("https://russellranch.example", "Russell Ranch | Agricultural Institute",
+                "Welcome to Russell Ranch, a 300-acre research site.")
+    assert names_org("Russell Ranch Sustainable Agriculture Facility", None, page)
+    other = Page("https://x.example", "Ranch supplies", "Russell County ranch supplies")
+    assert not names_org("Russell Ranch Sustainable Agriculture Facility", None, other)
+    iifh = Page("https://f.example", "Home", "The UC Davis Innovation Institute for Food and "
+                "Health brings experts together.")
+    assert names_org("IIFH lab", "Innovation Institute for Food and Health", iifh)
+
+
+def test_parent_pages_cannot_overrule_a_search_that_found_the_organization(catalog, tmp_path):
+    pipe, caller = _pipeline(catalog, tmp_path)
+    caller.answers["screen"] = {"kind": "not_found", "status": "unknown", "official_name": "",
+                                "note": "Not on these pages.", "evidence": []}
+    state = _state()
+    state.screen = {"kind": "organization", "status": "active", "official_name": "",
+                    "note": "", "source": "web search", "evidence": []}
+    pipe.run([state])
+    assert not state.excluded and "read" in state.costs
