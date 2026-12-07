@@ -826,6 +826,23 @@ def test_opus_can_move_a_parents_home_page_to_the_units_own_page(catalog, tmp_pa
     assert d["website"].why == "Opus proposed a page that was not read"
 
 
+def test_opus_can_move_an_inner_page_to_the_home_page_of_the_same_site(catalog):
+    state = _state(website="")
+    state.pages = [{"url": "https://unit.example.edu/information", "title": "", "status": "ok"}]
+    ev = [{"url": state.pages[0]["url"], "quote": "Acme", "verified": True, "how": "h"}]
+    check = {"verdict": "correct", "reason": "inner page",
+             "corrected_value": "https://unit.example.edu"}
+    state.findings = {"website": {"value": state.pages[0]["url"], "evidence": ev,
+                                  "source": "identity", "note": "", "check": check}}
+    d = {x.key: x for x in decide(state, catalog)}
+    assert d["website"].status == "written" and d["website"].value == "https://unit.example.edu"
+    for other in ("https://other.example.edu", "https://unit.example.edu/guess",
+                  "https://example.edu"):  # another site, an unread page, the parent
+        check["corrected_value"] = other
+        d = {x.key: x for x in decide(state, catalog)}
+        assert d["website"].why == "Opus proposed a page that was not read", other
+
+
 def test_values_found_without_a_website_are_flagged(catalog):
     state = _state(website="")
     ev = [{"url": "https://news.example/acme", "quote": "q", "verified": True, "how": "h"}]

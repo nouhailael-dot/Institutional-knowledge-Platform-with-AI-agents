@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from . import claude_calls as cc
 from .catalog import (
@@ -674,6 +675,18 @@ class Decision:
     check: str = ""
 
 
+def _read_or_its_home(s: OrgState, url: str) -> bool:
+    """A website correction is used only for a page that was read, or for the home page
+    of a site one of whose pages was read (Opus moving an inner page such as
+    russellranch.ucdavis.edu/information to the site's root)."""
+    read = [p["url"] for p in s.pages if p.get("status") == "ok"]
+    if url.rstrip("/") in {u.rstrip("/") for u in read}:
+        return True
+    parts = urlparse(url)
+    is_home = parts.path in ("", "/") and not parts.query and not parts.fragment
+    return is_home and bool(host(url)) and any(host(u) == host(url) for u in read)
+
+
 def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
     """What is written for one organization. Filled cells are never overwritten."""
     if s.excluded:  # a reviewer decides what happens to the entry first
@@ -700,8 +713,7 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
             if not value:
                 why = "Opus asked for a correction but gave no value"
             elif key == "website":
-                read = {p["url"].rstrip("/") for p in s.pages if p.get("status") == "ok"}
-                if value.rstrip("/") not in read:
+                if not _read_or_its_home(s, value):
                     why = "Opus proposed a page that was not read"
             elif key in ("category", "category_type"):
                 listed = _listed_label(catalog, s, key, value)
