@@ -366,6 +366,45 @@ export function deepPullTarget(candidate) {
     topic: meta.topic_code, name: candidate.display_name || candidate.payload?.name || "This organization"};
 }
 
+/**
+ * "Run a Deep Pull" at the end of an organization's profile (GHUS, 7 Dec 2026):
+ * offered for any organization already in the Directory - its profile, an update
+ * or a check on it, or a new one once verified. Returns {key, actor_id, topic,
+ * name}, {blocked, name} for an organization not in the Directory yet, or null
+ * for a record that is not an organization. Whether GHUS verified it for the
+ * sector is the backend's to check, before it reads and again before it writes;
+ * a refusal says why.
+ */
+export function deepPullOffer(candidate) {
+  if (candidate?.entity_type !== "actor") return null;
+  const meta = candidate.agent_metadata || {};
+  const name = candidate.display_name || candidate.payload?.name || "This organization";
+  const known = ["review_item", "actor_update"].includes(meta.source_table) && meta.entity_id;
+  const actorId = known ? meta.entity_id : candidate.canonical_entity_id;
+  if (!actorId) {
+    return {name, blocked: "A Deep Pull runs on organizations in the Directory that GHUS "
+      + "verified for a sector. Verify this one first; the Deep Pull is offered here afterwards."};
+  }
+  const topic = meta.topic_code || (meta.sector_codes || [])[0] || null;
+  return {key: `${actorId}:${topic || ""}`, actor_id: String(actorId), topic, name};
+}
+
+/** The question asked before a Deep Pull runs: what it reads, searches and costs. */
+export function deepConfirmText(name, plan = {}) {
+  const fields = plan.fields || [];
+  const items = fields.map(fieldLabel).join(", ");
+  const left = Math.max(0, Number(plan.schema_size || 0) - fields.length);
+  return [`Run a Deep Pull for ${name} in ${plan.topic?.name || "this sector"}?`, "",
+    `The agent reads its own website for ${fields.length} selected Deep `
+      + `${fields.length === 1 ? "item" : "items"}: ${items}. For each item its pages do not state, `
+      + `it then searches the web, using only pages that name ${name} in full.`,
+    ...(left ? [`The other ${left} Deep ${left === 1 ? "item waits" : "items wait"} for the next Deep Pull.`] : []),
+    ...(deepCostLine(plan.cost) ? [deepCostLine(plan.cost)] : []), "",
+    "Every value is quoted from the page it came from and written to the Directory with its "
+      + "source; an item no page states is recorded as Not Found. Values set by GHUS and "
+      + "conflicting readings are not written over; they wait in Review Results."].join("\n");
+}
+
 /** "About $0.04; never more than $0.15." Only from real past reads. */
 export function deepCostLine(cost) {
   if (!cost) return "";
@@ -384,11 +423,11 @@ export function deepResultLine(checked = {}, applied = null) {
   const found = written.filter(r => r.actual !== "not_found").length;
   const missing = written.filter(r => r.actual === "not_found").length;
   const failed = results.length - written.length;
-  const parts = [`Deep Pull done: ${found} ${found === 1 ? "item" : "items"} found on its pages`];
+  const parts = [`Deep Pull done: ${found} ${found === 1 ? "item" : "items"} found`];
   if (missing) parts.push(`${missing} not stated (recorded as Not Found)`);
   if (applied?.review_items) parts.push(`${applied.review_items} waiting in Review Results`);
   if (failed) parts.push(`${failed} could not be written`);
-  if (!applied) parts.splice(0, 1, "Deep Pull done: its pages state none of the selected items, so nothing was written");
+  if (!applied) parts.splice(0, 1, "Deep Pull done: no page it read or found states the selected items, so nothing was written");
   return `${parts.join(", ")}. Cost $${Number(checked.cost_usd || 0).toFixed(2)}.`;
 }
 
@@ -2316,8 +2355,10 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
     // A message belongs to the record it was about: opening another clears it
     // (10 Nov 2026: a failed decision's error stayed on the next record).
     useEffect(() => { setError(""); setFeedback(""); }, [selected?.candidate_id]);
-    // The Deep Pull offered after a verification: its plan (free), then its run.
+    // The Deep Pull at the end of an organization's profile: its plan (free),
+    // the question, then its run. Each record has its own.
     const [deep, setDeep] = useState(null);
+    useEffect(() => { setDeep(null); }, [selected?.candidate_id]);
     const keys = useRef(new Map());
     const prefilled = useRef({});
     // A record reads like the Directory; Edit opens its boxes (GHUS, 11 Nov 2026).
@@ -2703,35 +2744,41 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
     }
 
     const categoryRows = pendingCategoryReviews(data.candidates);
-    const deepTarget = deepPullTarget(selected);
-    // Free: asks the backend what a Deep Pull would read and cost. Nothing runs.
-    useEffect(() => {
-      if (!deepTarget) { setDeep(null); return undefined; }
-      let live = true;
-      setDeep({key: deepTarget.key, state: "planning"});
-      request(`/api/discovery/actors/${deepTarget.actor_id}/plan`, {
-        method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({scope: "general", depth: "deep", topic: deepTarget.topic}),
-      }).then(plan => { if (live) setDeep({key: deepTarget.key, state: "ready", plan}); })
-        .catch(err => { if (live) setDeep({key: deepTarget.key, state: "error", error: err.message}); });
-      return () => { live = false; };
-    }, [deepTarget?.key]);
+    const deepOffer = deepPullOffer(selected);
+    // Just verified for a sector: said at the Deep Pull, which may now run.
+    const justVerified = deepPullTarget(selected);
+    // This record's Deep Pull, if one was started here.
+    const deepHere = deepOffer?.key && deep?.key === deepOffer.key ? deep : null;
 
     async function runDeepPull() {
-      const plan = deep?.plan;
-      if (!deepTarget || !plan?.can_check || deep.state === "running") return;
-      const items = plan.fields.map(fieldLabel).join(", ");
-      if (!(await askConfirm([`Run Deep Pull for ${deepTarget.name} in ${plan.topic?.name || deepTarget.topic}?`,
-        "", `It reads up to three of its own pages for ${plan.fields.length} selected items: ${items}.`,
-        deepCostLine(plan.cost), "",
-        "What the pages state is written to the Directory with its source. Values set by GHUS and "
-          + "conflicting readings are not written over; they wait in Review Results."].join("\n"),
-        {ok: "Run Deep Pull"}))) return;
-      setDeep({...deep, state: "running"});
+      const offer = deepOffer;
+      if (!offer?.actor_id || ["planning", "running"].includes(deep?.state)) return;
+      const key = offer.key;
+      const post = body => ({method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body)});
+      setDeep({key, state: "planning"});
+      let plan;
       try {
-        const body = JSON.stringify({scope: "general", depth: "deep", topic: deepTarget.topic});
-        const checked = await request(`/api/discovery/actors/${deepTarget.actor_id}/check`, {
-          method: "POST", headers: {"Content-Type": "application/json"}, body});
+        // Free: what it would read and cost, and whether the gate lets it run.
+        plan = await request(`/api/discovery/actors/${offer.actor_id}/plan`,
+          post({scope: "general", depth: "deep", topic: offer.topic}));
+      } catch (exception) {
+        setDeep({key, state: "failed", error: exception.message});
+        return;
+      }
+      if (plan.ok === false || !plan.can_check) {
+        setDeep({key, state: "refused", plan,
+          error: plan.refusal || plan.error || "Nothing is selected for a Deep Pull."});
+        return;
+      }
+      if (!(await askConfirm(deepConfirmText(offer.name, plan), {ok: "Run Deep Pull"}))) {
+        setDeep(null);
+        return;
+      }
+      setDeep({key, state: "running", plan});
+      try {
+        const checked = await request(`/api/discovery/actors/${offer.actor_id}/check`,
+          post({scope: "general", depth: "deep", topic: plan.topic?.code || offer.topic}));
         if (checked.ok === false) throw new Error(checked.error || "The Deep Pull could not read its pages.");
         const applied = checked.check_id && checked.writes
           ? await request(`/api/discovery/actor-checks/${checked.check_id}/apply`, {method: "POST"})
@@ -2739,9 +2786,11 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
         if (applied && applied.ok === false && !(applied.results || []).length) {
           throw new Error(applied.error || "The Deep Pull was not written.");
         }
-        setDeep(d => ({...d, state: "done", line: deepResultLine(checked, applied)}));
+        setDeep({key, state: "done", plan, line: deepResultLine(checked, applied)});
+        // Its facts appear under "Verified Deep Pull evidence".
+        await load(undefined, true);
       } catch (exception) {
-        setDeep(d => ({...d, state: "failed", error: exception.message}));
+        setDeep(d => ({...(d || {}), key, state: "failed", error: exception.message}));
       }
     }
 
@@ -2945,26 +2994,6 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
       ${feedback && html`<div class="review-message success" role="status">${feedback}
         ${placed && html` <button class="link" type="button" onClick=${() => window.dispatchEvent(
           new CustomEvent("ghus:navigate", {detail: {tab: "browse", record: placed}}))}>Open in the Directory</button>`}</div>`}
-      ${deepTarget && deep?.key === deepTarget.key && html`<section class="review-deep" aria-label="Deep Pull">
-        <div>
-          <strong>Deep Pull for ${deepTarget.name}</strong>
-          ${deep.state === "planning" && html`<p>Checking what a Deep Pull would read…</p>`}
-          ${deep.state === "error" && html`<p>${deep.error}</p>`}
-          ${deep.plan && !deep.plan.can_check && deep.state !== "done" && html`<p>${deep.plan.refusal
-            || deep.plan.error || "Nothing is selected for a Deep Pull."}</p>`}
-          ${deep.plan?.can_check && ["ready", "running", "failed"].includes(deep.state) && html`
-            <p>${`Verified for ${deep.plan.topic?.name}: it may now read selected detail on this sector — `
-              + `${deep.plan.fields.length} of ${deep.plan.schema_size} Deep items: `
-              + `${deep.plan.fields.map(fieldLabel).join(", ")}.`}</p>
-            <p class="review-deep-cost">Expected cost: ${deepCostLine(deep.plan.cost) || "—"}</p>`}
-          ${deep.state === "running" && html`<p role="status">Reading up to three of its own pages — about a minute.</p>`}
-          ${deep.state === "failed" && html`<p class="review-deep-error" role="alert">${deep.error}</p>`}
-          ${deep.state === "done" && html`<p role="status">${deep.line}</p>`}
-        </div>
-        ${deep.plan?.can_check && deep.state !== "done" && html`<button type="button" class="btn"
-          disabled=${deep.state === "running"} onClick=${runDeepPull}>
-          ${deep.state === "running" ? "Running Deep Pull…" : "Run Deep Pull"}</button>`}
-      </section>`}
 
       ${view === "queue" && categoryRows.length>0&&html`<section class="review-section review-category-bulk" aria-labelledby="category-bulk-title"><h3 id="category-bulk-title">Category reviews</h3><p class="muted">Each row shows the proposed organization category. Confirm only the ones you agree with; open a row below to change its category first. Collections of organizations are not listed here: they need a separate GHUS decision.</p><label><input type="checkbox" checked=${categoryIds.length===categoryRows.length} onChange=${e=>setCategoryIds(e.target.checked?categoryRows.map(row=>row.candidate_id):[])}/> Select all (${categoryRows.length})</label><ul class="review-category-list">${categoryRows.map(row=>html`<li key=${row.candidate_id}><label><input type="checkbox" checked=${categoryIds.includes(row.candidate_id)} onChange=${e=>setCategoryIds(current=>e.target.checked?[...current,row.candidate_id]:current.filter(id=>id!==row.candidate_id))}/> <strong>${row.display_name}</strong> → ${row.reviewed_payload.actor_category}${row.agent_metadata?.pipeline?.proposal_confidence?html` <small>(${row.agent_metadata.pipeline.proposal_confidence} confidence)</small>`:""}</label></li>`)}</ul><button class="btn" disabled=${!canConfirmCategories({selectedIds:categoryIds,reviewer,busy,admissionConfigured:data.admission_configured})} onClick=${confirmCategories}>${busy?"Committing…":`Confirm ${categoryIds.length} categor${categoryIds.length===1?"y":"ies"}`}</button></section>`}
 
@@ -3363,6 +3392,32 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
               <pre>${JSON.stringify(selected.agent_metadata?.verification_history
                 || selected.agent_metadata?._verification || null, null, 2)}</pre></details>
           </details>
+
+          <!-- DEEP PULL (GHUS, 7 Dec 2026): last on an organization's profile -->
+          ${deepOffer && html`<section class="review-section review-deep" aria-labelledby="deep-pull-title">
+            <div>
+              <h3 id="deep-pull-title">Deep Pull</h3>
+              ${deepOffer.blocked ? html`<p class="muted">${deepOffer.blocked}</p>` : html`
+                <p>${justVerified ? "Verified for this sector: a Deep Pull may now run. " : ""}Selected,
+                  sector-specific detail on what ${deepOffer.name} does: the agent reads its own
+                  website for the Deep items of its category, then searches the web for each item
+                  its pages do not state.</p>`}
+              ${deepHere && html`
+                ${deepHere.state === "planning" && html`<p role="status">Checking what a Deep Pull would read…</p>`}
+                ${deepHere.plan?.can_check && ["running", "failed", "done"].includes(deepHere.state) && html`
+                  <p>${`${deepHere.plan.fields.length} of ${deepHere.plan.schema_size} Deep items for `
+                    + `${deepHere.plan.topic?.name || "this sector"}: ${deepHere.plan.fields.map(fieldLabel).join(", ")}.`}</p>`}
+                ${deepHere.state === "running" && html`<p role="status">Reading its pages and searching the web
+                  for each item — a minute or two.</p>`}
+                ${["failed", "refused"].includes(deepHere.state) && html`<p class="review-deep-error" role="alert">${deepHere.error}</p>`}
+                ${deepHere.state === "done" && html`<p role="status">${deepHere.line}</p>`}`}
+            </div>
+            ${!deepOffer.blocked && html`<button type="button" class="btn"
+              disabled=${busy || ["planning", "running"].includes(deepHere?.state)}
+              onClick=${runDeepPull}>${deepHere?.state === "planning" ? "Checking…"
+                : deepHere?.state === "running" ? "Running Deep Pull…"
+                : deepHere?.state === "done" ? "Run another Deep Pull" : "Run a Deep Pull"}</button>`}
+          </section>`}
 
         ${reviewItemKind(selected)==="location"&&html`<section class="review-section review-decision"><h3>Location review</h3><p class="muted">The location could not be resolved${selected.agent_metadata?.pipeline?.reason?` (${String(selected.agent_metadata.pipeline.reason).replaceAll("_"," ")})`:""}. Enter the organization's US city and state; it is looked up in the Census gazetteer, nothing is guessed. If the organization is outside the US or has no single location, keep it unlocated and say why in the notes.</p><div class="review-field-grid"><label class="review-field"><span>City</span><input value=${itemCity} disabled=${!pending||busy||keepUnlocated} onInput=${e=>setItemCity(e.target.value)}/></label><label class="review-field"><span>State</span><input value=${itemState} disabled=${!pending||busy||keepUnlocated} onInput=${e=>setItemState(e.target.value)} placeholder="Texas or TX"/></label></div><label><input type="checkbox" checked=${keepUnlocated} disabled=${!pending||busy} onChange=${e=>setKeepUnlocated(e.target.checked)}/> Keep unlocated (reason required in notes)</label><label class="review-field"><span>Notes</span><textarea value=${notes} disabled=${!pending||busy} onInput=${e=>setNotes(e.target.value)}></textarea></label><button class="btn" disabled=${!canSubmitReviewItem({candidate:selected,kind:"location",reviewer,city:itemCity,state:itemState,keepUnlocated,notes,busy,admissionConfigured:data.admission_configured})} onClick=${()=>decideReviewItem(true)}>${busy?"Committing…":keepUnlocated?"Keep unlocated":"Locate organization"}</button></section>`}
         ${reviewItemKind(selected)==="relationship"&&html`<section class="review-section review-decision"><h3>Legacy relationship</h3><p><strong>${selected.display_name}</strong> → ${String(selected.agent_metadata?.pipeline?.legacy_relationship_type||"").replaceAll("_"," ")} → <strong>${selected.agent_metadata?.related_actor_name||selected.agent_metadata?.pipeline?.object_actor_id}</strong></p><p class="muted">This parent/child link came from the old database without a source. Verify only with the URL of a page that shows it; it then becomes a sourced "unit of" relationship. Reject if it is wrong.</p><label class="review-field"><span>Source URL</span><input type="url" value=${sourceUrl} disabled=${!pending||busy} onInput=${e=>setSourceUrl(e.target.value)} placeholder="https://"/></label><label class="review-field"><span>Notes</span><textarea value=${notes} disabled=${!pending||busy} onInput=${e=>setNotes(e.target.value)}></textarea></label><div class="review-actions"><button class="btn" disabled=${!canSubmitReviewItem({candidate:selected,kind:"relationship",reviewer,approve:true,sourceUrl,busy,admissionConfigured:data.admission_configured})} onClick=${()=>decideReviewItem(true)}>Verify with Source</button> <button class="btn danger" disabled=${!canSubmitReviewItem({candidate:selected,kind:"relationship",reviewer,approve:false,busy,admissionConfigured:data.admission_configured})} onClick=${()=>decideReviewItem(false)}>Reject</button></div></section>`}

@@ -694,12 +694,24 @@ def completeness_of(evidence: Mapping[str, Mapping], actor_category: str | None,
             "share": round(len(found) / len(essential), 2) if essential else None}
 
 
-def followup_targets(home, site: str, seen: set[str], missing: Sequence[str], *,
-                     limit: int = FOLLOWUP_PAGES) -> list[str]:
-    """Same-site links most likely to state the missing boxes, best first."""
+def _hints_for(missing: Sequence[str], box_hints: Mapping[str, Sequence[str]] | None) -> list[str]:
+    """The link words most likely to lead to the missing boxes, in order."""
+    box_hints = _BOX_PAGE_HINTS if box_hints is None else box_hints
     hints: list[str] = []
     for key in missing:
-        hints += [h for h in _BOX_PAGE_HINTS.get(key, _GENERIC_BOX_HINTS) if h not in hints]
+        hints += [h for h in box_hints.get(key, _GENERIC_BOX_HINTS) if h not in hints]
+    return hints
+
+
+def followup_targets(home, site: str, seen: set[str], missing: Sequence[str], *,
+                     limit: int = FOLLOWUP_PAGES,
+                     hints: Mapping[str, Sequence[str]] | None = None) -> list[str]:
+    """Same-site links most likely to state the missing boxes, best first.
+
+    ``hints`` are the page words per box; the Light boxes' own by default
+    (``field_specs``), the Deep boxes' for a Deep Pull (``deep_pull_reader``).
+    """
+    hints = _hints_for(missing, hints)
     scored: list[tuple[int, str]] = []
     for href, label in _HREF.findall(getattr(home, "content", "") or ""):
         target = urljoin(home.url, href.strip()).split("#", 1)[0]
@@ -724,7 +736,7 @@ _LOC = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.I)
 
 
 def sitemap_targets(fetch, home_url: str, site: str, seen: set[str], missing: Sequence[str], *,
-                    limit: int) -> list[str]:
+                    limit: int, hints: Mapping[str, Sequence[str]] | None = None) -> list[str]:
     """Pages of its sitemap whose address best matches the missing boxes' page hints.
 
     One request for /sitemap.xml (and, when it is an index, one for its first
@@ -732,9 +744,7 @@ def sitemap_targets(fetch, home_url: str, site: str, seen: set[str], missing: Se
     """
     if limit <= 0:
         return []
-    hints: list[str] = []
-    for key in missing:
-        hints += [h for h in _BOX_PAGE_HINTS.get(key, _GENERIC_BOX_HINTS) if h not in hints]
+    hints = _hints_for(missing, hints)
     root = f"{urlsplit(home_url).scheme or 'https'}://{urlsplit(home_url).netloc}"
     try:
         xml = getattr(fetch(f"{root}/sitemap.xml"), "content", "") or ""
@@ -839,6 +849,9 @@ class LightPullReader:
     topic_pages: int = 1
     page_chars: int = MAX_PAGE_CHARS
     followup_pages: int = FOLLOWUP_PAGES
+    # The page words per box for those follow-ups: None = the Light boxes' own
+    # (field_specs); a Deep Pull gives its own (deep_pull_reader, 7 Dec 2026).
+    box_page_hints: Mapping[str, Sequence[str]] | None = None
 
     def __init__(self, client, fetch, *, max_tokens: int = 3000, fallback=None,
                  answer_cache: Path | None = None):
@@ -1072,12 +1085,14 @@ class LightPullReader:
             return
         site = registrable_domain(home.url)
         seen = {u.rstrip("/") for u in result.pages} | {home.url.rstrip("/")}
-        targets = followup_targets(home, site, seen, missing, limit=self.followup_pages)
+        targets = followup_targets(home, site, seen, missing, limit=self.followup_pages,
+                                   hints=self.box_page_hints)
         fetch = BoundedFetch(self.fetch, self.followup_pages + 2)
         if self.seek_all_missing and len(targets) < self.followup_pages:
             # Pages its home page does not link to, from its sitemap (29 Nov 2026).
             targets += sitemap_targets(fetch, home.url, site, seen | {t.rstrip("/") for t in targets},
-                                       missing, limit=self.followup_pages - len(targets))
+                                       missing, limit=self.followup_pages - len(targets),
+                                       hints=self.box_page_hints)
         docs = []
         for target in targets:
             try:

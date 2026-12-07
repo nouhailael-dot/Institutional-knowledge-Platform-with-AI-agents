@@ -108,6 +108,9 @@
 /* The numbered boxes of the Light Pull layout. */
 .review-section{border-top:1px solid var(--line);padding-top:17px;margin-top:17px}
 .review-section h3{display:flex;align-items:center;gap:10px;font-size:15px;margin:0 0 12px}
+.review-section.review-deep{border:1px solid var(--accent);padding:13px 15px;margin-top:22px}
+.review-section.review-deep h3{margin:0 0 4px}
+.review-section.review-deep > div{flex:1 1 320px}
 .review-section h4{margin:16px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .review-step{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:var(--accent-soft);color:var(--accent-ink);font-size:12px;font-weight:700;flex:none}
 .review-section summary{cursor:pointer;font-weight:650;display:flex;align-items:center;gap:10px}
