@@ -1409,7 +1409,7 @@ test('a verified actor is offered a Deep Pull for exactly the sector it was veri
   assert.equal(deepResultLine({cost_usd: 0.031}, {review_items: 1, results: [
     {written: true, actual: 'new'}, {written: true, actual: 'not_found'},
     {written: true, actual: 'conflict'}, {written: false}]}),
-  'Deep Pull done: 2 items found, 1 not stated (recorded as Not Found), '
+  'Deep Pull verified: 2 items written to the Directory, 1 not stated (recorded as Not Found), '
     + '1 waiting in Review Results, 1 could not be written. Cost $0.03.');
 });
 
@@ -1442,8 +1442,10 @@ test('every organization in the Directory is offered a Deep Pull at the end of i
   assert.match(text, /The other 4 Deep items wait for the next Deep Pull\./);
   assert.match(text, /About \$0\.40; never more than \$1\.50\./);
   assert.doesNotMatch(text, /\n\n\n/);
+  assert.match(text, /Nothing is written yet/);
   const component = fs.readFileSync(new URL('../frontend/review.js', import.meta.url), 'utf8');
   // Last on the profile: after Audit & Details, before the decision footer.
+  assert.doesNotMatch(component, /actor-checks\/\$\{checked\.check_id\}\/apply/);
   const audit = component.indexOf('<!-- 6 AUDIT & DETAILS -->');
   const deep = component.indexOf('<!-- DEEP PULL');
   const footer = component.indexOf('<footer class="review-footer">');
@@ -1702,4 +1704,41 @@ test('a combined box is shown as one box per fact, without repeating the sectors
   assert.equal(formatFactValue(rows[0].value), 'United States');
   assert.equal(formatFactValue(rows[2].value), 'Menlo Park');
   assert.equal(rows[3].state, 'Not Found');
+});
+
+test('a Deep Pull waits as one record, box by box, for Verify, Edit or Reject', async () => {
+  const {deepCheckRows, deepEdits, deepEditText, deepResultLine} = await import('../frontend/review.js');
+  const check = {check_id: 'c'.repeat(32), cost_usd: 0.42, findings: [
+    {field: 'collaborations', outcome: 'new',
+      proposed: {value: 'Partner of the Water Tech Alliance', source_url: 'https://acme.example/partners'}},
+    {field: 'scale', outcome: 'not_found', proposed: null},
+    {field: 'funding', outcome: 'conflict', previous: {value: '$1 million'},
+      proposed: {value: '$2 million', source_url: 'https://news.example/acme'}},
+    {field: 'events', outcome: 'unchanged', previous: {value: 'Water Week'}, proposed: null},
+  ]};
+  const rows = deepCheckRows(check);
+  assert.deepEqual(rows.map(r => [r.key, r.missing, r.source]), [
+    ['collaborations', false, 'https://acme.example/partners'],
+    ['scale', true, null],
+    ['funding', false, 'https://news.example/acme'],
+    ['events', false, null]]);
+  assert.match(rows[2].note, /In the Directory now: \$1 Million/i);
+  assert.match(rows[3].note, /Already in the Directory/);
+  assert.equal(rows.some(r => r.edited), false);
+  // Only what the reviewer changed is sent: a filled box, an emptied one, a new value.
+  const texts = {collaborations: 'Partner of the Water Tech Alliance', scale: '120 researchers',
+    funding: '', events: 'Water Week'};
+  assert.deepEqual(deepEdits(check, texts), {scale: '120 researchers', funding: null});
+  const edited = deepCheckRows(check, texts);
+  assert.deepEqual(edited.filter(r => r.edited).map(r => r.key), ['scale', 'funding']);
+  assert.equal(deepEditText(['A', 'B']), 'A\nB');
+  assert.deepEqual(deepEdits({findings: [{field: 'x', outcome: 'new', proposed: {value: ['A', 'B']}}]},
+    {x: 'A\n\nC '}), {x: ['A', 'C']});
+  assert.equal(deepResultLine(check, {results: [{written: true, actual: 'new'},
+    {written: true, actual: 'edited'}]}),
+  'Deep Pull verified: 2 items written to the Directory, 1 as you edited it. Cost $0.42.');
+  const component = fs.readFileSync(new URL('../frontend/review.js', import.meta.url), 'utf8');
+  assert.match(component, /actor-checks\/\$\{check\.check_id\}\/apply/);
+  assert.match(component, /actor-checks\/\$\{deepHere\.check\.check_id\}\/reject/);
+  assert.match(component, /\/deep-pull`\)/);
 });
