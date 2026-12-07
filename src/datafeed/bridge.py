@@ -178,12 +178,12 @@ class DataFeedBridge:
             raise DataFeedBridgeError("The estimate could not be read.") from exc
 
     def start_enrich_then_admit(self, run_id: str, max_usd: float, log_path: Path) -> int:
-        """Complete a staged organization import's empty boxes, then store it in the
+        """Complete and Update a staged import (any record type), then store it in the
         directory - in the background (minutes); returns its process id."""
         self._require()
         log_path.parent.mkdir(parents=True, exist_ok=True)
         command = [self.python_executable, "-m", "agents.datafeed.stage_import",
-                   "--enrich-then-admit", run_id, "--max-usd", f"{max_usd:.2f}"]
+                   "--complete-and-update", run_id, "--max-usd", f"{max_usd:.2f}"]
         if not self.local_database:
             command.append("--allow-shared-database")
         with open(log_path, "w", encoding="utf-8") as log:

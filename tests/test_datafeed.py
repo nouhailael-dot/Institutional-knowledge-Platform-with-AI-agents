@@ -689,15 +689,34 @@ def test_a_directory_import_is_stored_and_organizations_are_completed_first(serv
     batch = service.bridge.staged[-1]
     assert batch["admission"] == "directory" and batch["attestation"]["authorized"] is True
     assert "stored in the Ecosystem Directory" in batch["attestation"]["text"]
-    # Organizations: completed from their pages first, then stored, within a capped spend.
-    assert done["enriching"] == {"started": True, "max_usd": 0.5}
-    assert service.bridge.enriched == ("00000000-0000-0000-0000-00000000abcd", 0.5)
+    # Complete and Update (2 Dec 2026): stored, then each organization is read like an
+    # update, within a capped spend ($1 per organization).
+    assert done["enriching"] == {"started": True, "max_usd": 1.0}
+    assert service.bridge.enriched == ("00000000-0000-0000-0000-00000000abcd", 1.0)
     people = service.validate_manual("person", [{"first_name": "Ana", "last_name": "Ruiz",
                                                  "affiliation": "University of Arizona",
                                                  "linkedin_url": "https://www.linkedin.com/in/ana-t"}])
     stored = service.confirm(people["preview_id"], import_name="P", accept_left_out=False,
                              uploaded_by="Ana", attest_source=True, attest_authorized=True)
     assert stored["stored"] == 1 and stored["enriching"] is None and stored["not_stored"] == []
+
+
+def test_the_completion_ceiling_is_the_same_in_the_platform_and_the_backend():
+    import ast
+    from pathlib import Path
+
+    from src.datafeed import service as module
+
+    backend = (Path(__file__).resolve().parents[1] / "ghus-backend" / "agents" / "datafeed"
+               / "stage_import.py").read_text(encoding="utf-8")
+    values = {node.targets[0].id: ast.literal_eval(node.value)
+              for node in ast.parse(backend).body
+              if isinstance(node, ast.Assign) and len(node.targets) == 1
+              and getattr(node.targets[0], "id", "") in ("COMPLETION_USD", "COMPLETION_MAX_USD")}
+    assert values == {"COMPLETION_USD": module.COMPLETION_USD,
+                      "COMPLETION_MAX_USD": module.COMPLETION_MAX_USD}
+    assert module.enrichment_cap(10, "actor") == 10.0 and module.enrichment_cap(3, "person") == 1.8
+    assert module.enrichment_cap(1000, "event") == 20.0
 
 
 def test_ai_enrichment_runs_only_when_the_uploader_ticks_it(service):

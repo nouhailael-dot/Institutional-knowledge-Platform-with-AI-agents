@@ -47,9 +47,19 @@ ATTESTATIONS = {
 }
 
 
-def enrichment_cap(count: int) -> float:
-    """The AI completion's ceiling for an import: about $0.10 each, at least $0.50, at most $5."""
-    return round(min(5.0, max(0.5, count * 0.10)), 2)
+# Complete and Update's ceiling per record (GHUS, 2 Dec 2026): an organization is read
+# like an update (own site, public registers, searches); an event or a person reads
+# its own pages and, when they are silent, one search.
+# Set by GHUS on 3 Dec 2026: $1 per organization, $0.60 per event or person; the same
+# figures as the backend's stage_import.COMPLETION_USD (tests/test_datafeed.py checks).
+COMPLETION_USD = {"actor": 1.00, "event": 0.60, "person": 0.60}
+COMPLETION_MAX_USD = 20.0  # GHUS, 3 Dec 2026
+
+
+def enrichment_cap(count: int, record_type: str = "actor") -> float:
+    """Complete and Update's ceiling for an import: at least $0.50, at most $20."""
+    return round(min(COMPLETION_MAX_USD,
+                     max(0.5, count * COMPLETION_USD.get(record_type, 0.60))), 2)
 # The Excel file behind Import history's example card (page: EXAMPLE_IMPORT).
 # Every name starts with "Example", so the file is refused if it is uploaded.
 EXAMPLE_IMPORT_NAME = "Kansas water organizations"
@@ -485,8 +495,9 @@ class DataFeedService:
         directory through the approved admission path, nothing waits in Review.
         Organizations are first completed by the Light Pull from their own pages
         (background, capped by ``enrichment_cap``), then stored - only when the
-        uploader ticks "Complete information with AI enrichment" (5 Nov 2026);
-        otherwise they are stored at once with what the file gives.
+        uploader ticks "Complete and Update" (2 Dec 2026, every record type: empty
+        fields filled and old values updated from the records' own pages, with the
+        approved field definitions); otherwise they are stored at once as given.
         """
         preview = self.preview(preview_id)
         name = " ".join(str(import_name or "").split())
@@ -546,7 +557,7 @@ class DataFeedService:
         self._claim_ownership(preview, outcome.get("run_id"), admitted)
         enriching = None
         if outcome.get("admissions_pending") and outcome.get("run_id"):
-            cap = enrichment_cap(outcome.get("staged", 0))
+            cap = enrichment_cap(outcome.get("staged", 0), preview.get("record_type") or "actor")
             try:
                 self.bridge.start_enrich_then_admit(outcome["run_id"], cap,
                                                     self.runs_dir / f"{outcome['run_id']}.log")

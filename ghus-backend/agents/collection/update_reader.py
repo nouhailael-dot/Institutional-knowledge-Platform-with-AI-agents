@@ -53,3 +53,21 @@ class UpdateReader(LightPullReader):
 
     def __init__(self, client, fetch, *, max_tokens: int = UPDATE_MAX_TOKENS, **kwargs):
         super().__init__(client, fetch, max_tokens=max_tokens, **kwargs)
+
+
+class DefinitionsUpdateReader(UpdateReader):
+    """The update reader with GHUS's approved field definitions (Complete and Update,
+    2 Dec 2026): every box the "Field definitions" document defines for the
+    organization's category is read with the document's wording, word for word
+    (``field_definitions``); a box the document does not cover keeps its built-in
+    instruction. Everything else - pages, registers, searches, the quote check - is
+    the update reader's."""
+
+    def read(self, *, name: str, website: str, actor_category: str | None, **kwargs):
+        from agents.collection import field_definitions
+        from agents.collection.light_pull_reader import FIELD_CRITERIA
+
+        approved = field_definitions.criteria("actor", category=actor_category)
+        self.criteria = {**FIELD_CRITERIA,
+                         **{key: text for key, text in approved.items() if key in FIELD_CRITERIA}}
+        return super().read(name=name, website=website, actor_category=actor_category, **kwargs)
