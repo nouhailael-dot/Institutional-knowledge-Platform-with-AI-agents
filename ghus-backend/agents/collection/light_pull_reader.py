@@ -155,6 +155,12 @@ class LightRead:
     # 7 Dec 2026: box -> {value, reason}: found, but below its definition's bar
     # (field_standard) - not kept, so the registers and searches look further.
     weak: dict[str, dict] = field(default_factory=dict)
+    # 8 Dec 2026 (Complete and Update): what the first read's own answer says about the
+    # record itself - who it is, its kind, its category - checked by code afterwards
+    # (update_reader.DefinitionsUpdateReader). Empty for the other readers.
+    record_check: dict[str, dict] = field(default_factory=dict)
+    # Whether its recorded website opened and named it (update_reader).
+    website_check: dict = field(default_factory=dict)
 
     def as_record(self, *, model: str, read_at: datetime) -> dict:
         return {
@@ -1080,18 +1086,31 @@ class LightPullReader:
         others = any(kind != "official" for kind in result.sources.values())
         user = json.dumps({
             "organisation": name, "category": actor_category, "topic": list(topic_terms),
+            **self._record_context(),
             "pages": [{"url": d.url, "source": SOURCE_TYPES[result.sources[d.url]], "text": d.text}
                       for d in documents],
         }, ensure_ascii=False)
+        schema = _answer_schema(wanted, result.pages, self.criteria)
+        extras = self._record_check_schema()
+        if extras:
+            # Asked in the same call, so checking the record costs no new call
+            # (8 Dec 2026: "integrate semantic validation into existing AI calls").
+            schema = {**schema, "properties": {**schema["properties"], **extras},
+                      "required": [*schema["required"], *extras]}
         answers = self._ask(
             system=self.system + (self.other_sources_note if others else ""), user=user,
             tool_name=self.tool_name, tool_description=self.tool_description,
-            input_schema=_answer_schema(wanted, result.pages, self.criteria),
+            input_schema=schema,
             max_tokens=self.max_tokens,
             # The instructions and boxes are the same for every organisation of a
             # category: billed at a tenth when read again within minutes.
             cache_prefix=True,
         )
+        for key in extras:
+            if isinstance(answers.get(key), Mapping):
+                result.record_check[key] = dict(answers[key])
+        result.website_check = self._website_check(website, docs, kinds, result)
+        self._after_first_read(result, wanted, name=name, actor_category=actor_category)
         first = result.pages[0]
         for key in wanted:
             answer = answers.get(key) if isinstance(answers.get(key), Mapping) else {}
@@ -1116,6 +1135,24 @@ class LightPullReader:
         if cost_meter is not None:
             result.cost_usd = float(cost_meter.spent_usd) - spent
         return result
+
+    # -- hooks a reader of another layer fills (update_reader, 8 Dec 2026); here they
+    #    change nothing, so discovery's Light Pull and the Deep Pull read as before.
+
+    def _record_context(self) -> dict:
+        """More of the record's own values for the first read's message."""
+        return {}
+
+    def _record_check_schema(self) -> dict:
+        """Answers about the record itself asked in the first read's tool."""
+        return {}
+
+    def _website_check(self, website: str, docs, kinds, result: LightRead) -> dict:
+        return {}
+
+    def _after_first_read(self, result: LightRead, wanted: list[str], *, name: str,
+                          actor_category: str | None) -> None:
+        """Called once the first read's answer is in, before its boxes are judged."""
 
     def _can_spend(self) -> bool:
         """Whether the run's budget leaves room for a follow-up."""

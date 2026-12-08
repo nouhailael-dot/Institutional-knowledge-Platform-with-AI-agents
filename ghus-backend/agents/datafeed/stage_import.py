@@ -1118,10 +1118,25 @@ def _update_organizations(session, admissions: list[dict], *, max_usd: float,
         except Exception as exc:  # noqa: BLE001
             session.rollback()
             applied = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
-        reports.append({"row_number": item.get("row_number"), "actor_id": actor_id,
-                        "status": "updated" if applied.get("ok") else "not_updated",
-                        "counts": applied.get("counts") or {}, "reason": applied.get("error"),
-                        "cost_usd": round(float(check.get("cost_usd") or 0), 4)})
+        record_check = check.get("record_check") or {}
+        identity = record_check.get("identity") or {}
+        held = identity.get("writable") is False
+        row = {"row_number": item.get("row_number"), "actor_id": actor_id,
+               "status": ("held" if held and applied.get("ok")
+                          else "updated" if applied.get("ok") else "not_updated"),
+               "counts": applied.get("counts") or {},
+               "reason": applied.get("error") or (identity.get("held_because") if held else None),
+               "cost_usd": round(float(check.get("cost_usd") or 0), 4)}
+        # 8 Dec 2026: what the check found about the record itself.
+        if record_check:
+            row["identity"] = identity.get("status")
+            row["website"] = (record_check.get("website") or {}).get("status")
+        proposal = check.get("category_proposal")
+        if proposal:
+            row["category_proposal"] = {"category": proposal.get("category"),
+                                        "category_type": proposal.get("category_type"),
+                                        "reason": proposal.get("reason")}
+        reports.append(row)
     return reports
 
 

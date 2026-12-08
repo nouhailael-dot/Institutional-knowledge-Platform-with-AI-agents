@@ -2061,6 +2061,78 @@ def propose_category_type(
     return {"action": "proposed", "review_item_id": review_id}
 
 
+CATEGORY_CHANGE_PROPOSAL = "category_change"
+
+
+def propose_category_change(
+    session,
+    *,
+    actor_id: str,
+    proposed_category: str,
+    proposed_category_type: str | None,
+    reason: str,
+    quote: str | None,
+    source_url: str | None,
+    fields: dict | None = None,
+    topic_id: str | None = None,
+    request_id: str | None = None,
+    live: bool = False,
+) -> dict[str, object]:
+    """Ask GHUS whether an actor's recorded category is wrong (Complete and Update,
+    8 Dec 2026: "validate existing Category and Category Type against the approved
+    taxonomy").
+
+    A ``category_doubt`` item: nothing about the actor changes here. A person decides
+    the category in Review (``record_category_review_decision``); ``actor_category`` in
+    the item is the proposed one, so the choice starts from it. The proposed category's
+    own boxes read in the same run travel with it (``fields``), never written. Raised
+    once per proposed category; never when the actor already has that category.
+    """
+    from agents.common.actor_classification import load_category_catalog
+
+    catalog = load_category_catalog()
+    category = catalog.by_code.get(str(proposed_category or ""))
+    if category is None:
+        raise ValueError(f"unknown actor category {proposed_category!r}")
+    ctype = str(proposed_category_type or "").strip() or None
+    if ctype and ctype not in {t.code for t in category.types}:
+        raise ValueError(f"{ctype!r} is not a type of {category.code}")
+    actor = session.execute(text(
+        "SELECT actor_category, category_type FROM actor WHERE actor_id=CAST(:actor AS uuid)"),
+        {"actor": actor_id}).mappings().first()
+    if actor is None:
+        raise ValueError("actor not found")
+    if actor["actor_category"] == category.code and (
+            ctype is None or actor["category_type"] == ctype):
+        return {"action": "already_in_category"}
+    pending = session.execute(text(
+        "SELECT review_item_id::text FROM review_item WHERE review_kind='category_doubt' "
+        "AND status='pending' AND entity_id=CAST(:actor AS uuid) "
+        "AND payload->>'proposal'=:proposal AND payload->>'proposed_category'=:category LIMIT 1"),
+        {"actor": actor_id, "proposal": CATEGORY_CHANGE_PROPOSAL,
+         "category": category.code}).scalar()
+    if pending:
+        return {"action": "already_proposed", "review_item_id": pending}
+    if not live:
+        return {"action": "would_propose"}
+    review_id = str(uuid.uuid4())
+    execute_canonical_write(session, text(
+        "INSERT INTO review_item(review_item_id,review_kind,entity_type,entity_id,topic_id,"
+        "priority,payload,status) VALUES(CAST(:id AS uuid),'category_doubt','actor',"
+        "CAST(:actor AS uuid),CAST(:topic AS uuid),'normal',CAST(:payload AS jsonb),'pending')"
+    ), {"id": review_id, "actor": actor_id, "topic": topic_id, "payload": json.dumps({
+        "proposal": CATEGORY_CHANGE_PROPOSAL, "issue": "category_mismatch",
+        "actor_category": category.code, "proposed_category": category.code,
+        "proposed_category_type": ctype,
+        "current_category": actor["actor_category"],
+        "current_category_type": actor["category_type"],
+        "reason": str(reason or "")[:400], "quote": str(quote or "")[:600],
+        "source_url": source_url, "fields": fields or {},
+        "origin": "complete_and_update", "request_id": request_id},
+        sort_keys=True, default=str)})
+    return {"action": "proposed", "review_item_id": review_id}
+
+
 DESCRIPTION_KEY = "description"
 
 
