@@ -1,0 +1,315 @@
+<title>COMPASS New Database Brief</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* Layout: one reading column (≈ 760px) with wide tables and diagrams allowed to scroll on their own. */
+:root {
+  --bg: #fbfaf8; --surface: #ffffff; --fg: #1f2328; --muted: #5d636b; --line: #e4e1dc;
+  --accent: #c9472b; --accent-soft: #fbeae5;
+  --done: #1f7a4d; --done-bg: #e5f3ea; --next: #9a5b00; --next-bg: #fbf0dc;
+  --todo: #4b5563; --todo-bg: #eef0f2; --him: #6d3fb3; --him-bg: #efe8fa;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #16181b; --surface: #1e2125; --fg: #e8e6e3; --muted: #a3a8af; --line: #33373d;
+  --accent: #ef7a5c; --accent-soft: #3a2420;
+  --done: #6fd39c; --done-bg: #1c3427; --next: #f0b25a; --next-bg: #3a2c15;
+  --todo: #c2c7ce; --todo-bg: #2a2e33; --him: #c3a3f5; --him-bg: #2d2440; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #16181b; --surface: #1e2125; --fg: #e8e6e3; --muted: #a3a8af; --line: #33373d;
+  --accent: #ef7a5c; --accent-soft: #3a2420;
+  --done: #6fd39c; --done-bg: #1c3427; --next: #f0b25a; --next-bg: #3a2c15;
+  --todo: #c2c7ce; --todo-bg: #2a2e33; --him: #c3a3f5; --him-bg: #2d2440; color-scheme: dark }
+
+body { background: var(--bg); color: var(--fg); font: 15px/1.6 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.page { max-width: 820px; margin: 0 auto; padding-block: 48px 80px; display: grid; gap: 40px; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.2; margin: 0; }
+h1 { font-size: 2.1rem; font-weight: 700; }
+h2 { font-size: 1.45rem; font-weight: 600; padding-top: 8px; border-top: 1px solid var(--line); }
+h3 { font-size: 1.08rem; font-weight: 600; }
+p { margin: 0; max-width: 68ch; }
+section { display: grid; gap: 16px; }
+.meta { color: var(--muted); font-size: .9rem; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.lead { font-size: 1.05rem; }
+code { font-family: var(--font-mono); font-size: .86em; background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; }
+.eyebrow { font-size: .74rem; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
+.callout { background: var(--accent-soft); border-left: 3px solid var(--accent); padding: 14px 18px; border-radius: 0 8px 8px 0; display: grid; gap: 6px; }
+ul { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+li { max-width: 68ch; }
+.scroll { overflow-x: auto; min-width: 0; }
+table { border-collapse: collapse; width: 100%; font-size: .9rem; min-width: 620px; }
+th, td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; font-size: .78rem; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+td:first-child { font-weight: 500; }
+.chip { display: inline-block; font-size: .74rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.done { color: var(--done); background: var(--done-bg); }
+.next { color: var(--next); background: var(--next-bg); }
+.todo { color: var(--todo); background: var(--todo-bg); }
+.him { color: var(--him); background: var(--him-bg); }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; overflow-x: auto; }
+.diagram svg { display: block; min-width: 640px; width: 100%; height: auto; }
+.diagram figcaption { color: var(--muted); font-size: .85rem; margin-top: 10px; }
+figure { margin: 0; }
+svg text { font-family: var(--font-body); }
+.box { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; }
+.box-old { fill: var(--todo-bg); stroke: var(--line); stroke-width: 1.2; }
+.box-key { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+.box-db { fill: var(--done-bg); stroke: var(--done); stroke-width: 1.3; }
+.box-warn { fill: var(--next-bg); stroke: var(--next); stroke-width: 1.2; stroke-dasharray: 4 3; }
+.t { fill: var(--fg); font-size: 13px; }
+.t-b { fill: var(--fg); font-size: 13px; font-weight: 600; }
+.t-s { fill: var(--muted); font-size: 11.5px; }
+.arrow { stroke: var(--muted); stroke-width: 1.4; fill: none; marker-end: url(#a); }
+.arrow-key { stroke: var(--accent); stroke-width: 1.8; fill: none; marker-end: url(#ak); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: .82rem; color: var(--muted); }
+.asks { display: grid; gap: 12px; counter-reset: ask; }
+.ask { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 4px; }
+@media (max-width: 560px) { h1 { font-size: 1.7rem; } .page { padding-block: 28px 56px; } }
+</style>
+
+<div class="page">
+
+<header style="display:grid;gap:12px">
+  <span class="eyebrow">COMPASS · New database</span>
+  <h1>What changed, and what we need to decide</h1>
+  <div class="meta"><span>For Ismail</span><span>From Nouhaila</span><span>8 December 2026</span><span>Branch <code>new-database</code> (not merged, not pushed)</span></div>
+  <p class="lead">Since 3 December the platform has been connected, page by page, to the new database (schema <code>directory</code>, its own Supabase project). This brief lists what is done, shows how the pieces fit now, and gathers every change and every open decision in one place.</p>
+  <div class="callout">
+    <strong>How records are written</strong>
+    <p>One writer per database. On the new database every record is written by <code>writer/</code> at the repository root. On the live database nothing changes until switch day: <code>promote.py</code> and <code>decisions.py</code> keep writing there.</p>
+  </div>
+</header>
+
+<section>
+  <h2>1. Where things stand</h2>
+  <div class="legend"><span class="chip done">Done</span> working on the new database <span class="chip next">Next</span> planned now <span class="chip todo">To do</span> later</div>
+  <div class="scroll"><table>
+    <thead><tr><th>Page or part</th><th>Status</th><th>What it does on the new database</th></tr></thead>
+    <tbody>
+      <tr><td>Ask COMPASS</td><td><span class="chip done">Done</span></td><td>Reads the new records and search index. Each answer's cost is recorded in <code>usage</code>.</td></tr>
+      <tr><td>Ecosystem Directory: lists and cards</td><td><span class="chip done">Done</span></td><td>Organizations, hubs, people and events read from <code>record</code> and its type tables.</td></tr>
+      <tr><td>Ecosystem Directory: buttons</td><td><span class="chip done">Done</span></td><td>Edit, Verify, Reject, Remove, Restore, Delete (kept 30 days) and Restore deleted all save through the writer, with a decision and a change-log entry under the account.</td></tr>
+      <tr><td>Explore and Map: Save</td><td><span class="chip done">Done</span></td><td>Verify on a map card saves through the writer (no Data Feed, staging or admission in between).</td></tr>
+      <tr><td>Explore and Map: the maps</td><td><span class="chip done">Done</span></td><td>Maps live in <code>request</code>, <code>run</code>, <code>run_item</code> and <code>usage</code> instead of a SQLite file that Render empties on deploy.</td></tr>
+      <tr><td>Dashboard</td><td><span class="chip done">Done</span></td><td>Activity by account; spending from <code>usage</code> (every AI call), naming what is not counted yet.</td></tr>
+      <tr><td>Accounts</td><td><span class="chip next">Partly</span></td><td>Roles and Nouhaila's admin account exist. Sign-in still reads the old accounts tables; locally the platform runs as that one account.</td></tr>
+      <tr><td>Review Results</td><td><span class="chip next">Next</span></td><td>Phase 1: possible duplicates from map saves, decided through the writer.</td></tr>
+      <tr><td>Data Feed</td><td><span class="chip todo">To do</span></td><td>Imports through the writer and the shared matching.</td></tr>
+      <tr><td>Monitor and Update, the agents</td><td><span class="chip todo">To do</span></td><td>The agents still write the old working tables.</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Migrations applied to the new project</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>#</th><th>What it does</th><th>Applied</th></tr></thead>
+    <tbody>
+      <tr><td>000–003</td><td>Ledger; records (<code>record</code>, <code>organization</code>, <code>event</code>, <code>person</code>); the other 21 tables; reference lists (12 categories, 69 types, 51 states, 32,058 cities)</td><td>3 Dec</td></tr>
+      <tr><td>004</td><td>Safety rules (28 triggers): change log field by field, purge guard, history that can only grow, names kept in step</td><td>4 Dec</td></tr>
+      <tr><td>005, 006</td><td>The 8 current sectors; <code>record.source_ref</code> (which map or import brought a record)</td><td>4 Dec</td></tr>
+      <tr><td>007</td><td>Roles: admin, editor, viewer, with the live platform's permissions</td><td>8 Dec</td></tr>
+      <tr><td>008</td><td>Fix: the name rule of 004 read <code>name</code>, which people do not have (<code>full_name</code>), so no person could be added or edited</td><td>8 Dec</td></tr>
+      <tr><td>009</td><td>Maps: map states on <code>run</code>, <code>run_cache</code>, held and settled money on <code>usage</code>, <code>run_item.card_key</code></td><td>8 Dec</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>2. How it works</h2>
+  <p>The same click, Verify on a map card, on each database.</p>
+
+  <figure class="diagram">
+    <h3 style="margin-bottom:12px">Live database today</h3>
+    <svg viewBox="0 0 760 330" role="img" aria-label="Live database: a click goes through the Data Feed, staging, admission and promote.py; maps and Review keep copies in SQLite files on the server's disk">
+      <defs>
+        <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/></marker>
+        <marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker>
+      </defs>
+      <rect class="box" x="10" y="20" width="130" height="56" rx="8"/><text class="t-b" x="75" y="44" text-anchor="middle">Map page</text><text class="t-s" x="75" y="62" text-anchor="middle">Verify a card</text>
+      <rect class="box-old" x="170" y="20" width="120" height="56" rx="8"/><text class="t-b" x="230" y="44" text-anchor="middle">Data Feed</text><text class="t-s" x="230" y="62" text-anchor="middle">validate, confirm</text>
+      <rect class="box-old" x="320" y="20" width="120" height="56" rx="8"/><text class="t-b" x="380" y="44" text-anchor="middle">stage_import</text><text class="t-s" x="380" y="62" text-anchor="middle">backend process</text>
+      <rect class="box-old" x="470" y="20" width="120" height="56" rx="8"/><text class="t-b" x="530" y="44" text-anchor="middle">admission</text><text class="t-s" x="530" y="62" text-anchor="middle">via the bridge</text>
+      <rect class="box-old" x="620" y="20" width="130" height="56" rx="8"/><text class="t-b" x="685" y="44" text-anchor="middle">promote.py</text><text class="t-s" x="685" y="62" text-anchor="middle">2,426 lines</text>
+      <path class="arrow" d="M140,48 L168,48"/><path class="arrow" d="M290,48 L318,48"/><path class="arrow" d="M440,48 L468,48"/><path class="arrow" d="M590,48 L618,48"/>
+      <rect class="box-db" x="470" y="130" width="280" height="70" rx="8"/><text class="t-b" x="610" y="156" text-anchor="middle">Live Supabase</text><text class="t-s" x="610" y="176" text-anchor="middle">about 60 tables: actor, actor_fact, staged_record,</text><text class="t-s" x="610" y="191" text-anchor="middle">review_admission_decision, collection_run…</text>
+      <path class="arrow" d="M685,76 L685,128"/>
+      <rect class="box" x="10" y="130" width="130" height="56" rx="8"/><text class="t-b" x="75" y="154" text-anchor="middle">Review Results</text><text class="t-s" x="75" y="172" text-anchor="middle">reads 24 tables</text>
+      <rect class="box-old" x="170" y="130" width="120" height="56" rx="8"/><text class="t-b" x="230" y="154" text-anchor="middle">decisions.py</text><text class="t-s" x="230" y="172" text-anchor="middle">via the bridge</text>
+      <path class="arrow" d="M140,158 L168,158"/><path class="arrow" d="M290,158 L468,165"/>
+      <rect class="box-warn" x="10" y="240" width="280" height="70" rx="8"/><text class="t-b" x="150" y="266" text-anchor="middle">SQLite files on the server's disk</text><text class="t-s" x="150" y="286" text-anchor="middle">the maps · Review's copy of every card</text><text class="t-s" x="150" y="301" text-anchor="middle">emptied by Render on every deploy</text>
+      <path class="arrow" d="M75,76 L75,238"/><path class="arrow" d="M100,186 L100,238"/>
+      <text class="t-s" x="470" y="250">Who decided: a typed name.</text>
+      <text class="t-s" x="470" y="268">Each click starts a separate backend process.</text>
+      <text class="t-s" x="470" y="286">A save can be half done between the copy</text>
+      <text class="t-s" x="470" y="301">and the database.</text>
+    </svg>
+    <figcaption>Four layers between a click and the record, and two copies of the truth.</figcaption>
+  </figure>
+
+  <figure class="diagram">
+    <h3 style="margin-bottom:12px">New database now</h3>
+    <svg viewBox="0 0 760 360" role="img" aria-label="New database: every page calls the writer, which writes the records in one transaction; triggers write the change log; maps, costs and review items are tables in the same database">
+      <defs>
+        <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/></marker>
+        <marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker>
+      </defs>
+      <rect class="box" x="10" y="14" width="150" height="40" rx="8"/><text class="t" x="85" y="39" text-anchor="middle">Directory buttons</text>
+      <rect class="box" x="10" y="64" width="150" height="40" rx="8"/><text class="t" x="85" y="89" text-anchor="middle">Map Save</text>
+      <rect class="box" x="10" y="114" width="150" height="40" rx="8"/><text class="t" x="85" y="139" text-anchor="middle">Review decisions</text>
+      <rect class="box-warn" x="10" y="164" width="150" height="40" rx="8"/><text class="t" x="85" y="189" text-anchor="middle">Data Feed, agents</text>
+      <text class="t-s" x="85" y="222" text-anchor="middle">to connect</text>
+      <rect class="box-key" x="220" y="60" width="170" height="100" rx="10"/>
+      <text class="t-b" x="305" y="90" text-anchor="middle">writer/</text>
+      <text class="t-s" x="305" y="110" text-anchor="middle">one transaction per change</text>
+      <text class="t-s" x="305" y="126" text-anchor="middle">who: an account or an agent</text>
+      <text class="t-s" x="305" y="142" text-anchor="middle">role checked</text>
+      <path class="arrow-key" d="M160,34 C190,34 190,90 218,95"/><path class="arrow-key" d="M160,84 L218,104"/><path class="arrow-key" d="M160,134 C190,134 190,120 218,118"/><path class="arrow" d="M160,184 C195,184 195,140 218,140"/>
+      <rect class="box-db" x="450" y="14" width="300" height="190" rx="10"/>
+      <text class="t-b" x="600" y="40" text-anchor="middle">New Supabase · schema directory</text>
+      <text class="t" x="470" y="68">record + organization / event / person / hub</text>
+      <text class="t" x="470" y="90">relationship · record_source · source</text>
+      <text class="t" x="470" y="112">decision (who, when, why; a copy on Delete)</text>
+      <text class="t" x="470" y="134">change_log (written by triggers, 004)</text>
+      <text class="t" x="470" y="156">review_item</text>
+      <text class="t" x="470" y="178">request · run · run_item · usage · run_cache</text>
+      <path class="arrow-key" d="M390,110 L448,110"/>
+      <rect class="box" x="10" y="260" width="150" height="40" rx="8"/><text class="t" x="85" y="285" text-anchor="middle">Map agent (research)</text>
+      <rect class="box" x="220" y="250" width="170" height="60" rx="8"/><text class="t-b" x="305" y="275" text-anchor="middle">Map store</text><text class="t-s" x="305" y="293" text-anchor="middle">same functions as before</text>
+      <path class="arrow" d="M160,280 L218,280"/><path class="arrow" d="M390,280 C430,280 430,180 448,178"/>
+      <rect class="box" x="450" y="250" width="300" height="60" rx="8"/><text class="t-b" x="600" y="275" text-anchor="middle">Ask, Directory, Dashboard</text><text class="t-s" x="600" y="293" text-anchor="middle">read the same tables directly</text>
+      <path class="arrow" d="M600,250 L600,206"/>
+      <text class="t-s" x="10" y="338">Pages read directly. Every write to a record goes through the writer. Money for paid calls is held before a call and settled after, under a lock.</text>
+    </svg>
+    <figcaption>One writer, one copy of the truth, and the person behind every change named by their account.</figcaption>
+  </figure>
+
+  <figure class="diagram">
+    <h3 style="margin-bottom:12px">Saving a map card: which record is it?</h3>
+    <svg viewBox="0 0 760 300" role="img" aria-label="Organization matching rules, checked in order">
+      <defs>
+        <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/></marker>
+      </defs>
+      <rect class="box" x="10" y="120" width="120" height="56" rx="8"/><text class="t-b" x="70" y="144" text-anchor="middle">A map card</text><text class="t-s" x="70" y="162" text-anchor="middle">an organization</text>
+      <g>
+        <rect class="box" x="180" y="10" width="330" height="40" rx="8"/><text class="t" x="195" y="35">Same name, same state · or the exact same address</text>
+        <rect class="box-db" x="540" y="10" width="210" height="40" rx="8"/><text class="t" x="555" y="35">Same record: fill empty fields</text>
+        <path class="arrow" d="M510,30 L538,30"/>
+        <rect class="box" x="180" y="66" width="330" height="40" rx="8"/><text class="t" x="195" y="91">On its parent's main domain, named as its parent</text>
+        <rect class="box-db" x="540" y="66" width="210" height="40" rx="8"/><text class="t" x="555" y="91">New record, linked "unit of"</text>
+        <path class="arrow" d="M510,86 L538,86"/>
+        <rect class="box" x="180" y="122" width="330" height="40" rx="8"/><text class="t" x="195" y="147">Same name, other state · same main domain, other name</text>
+        <rect class="box-warn" x="540" y="122" width="210" height="40" rx="8"/><text class="t" x="555" y="147">Possible: a person decides</text>
+        <path class="arrow" d="M510,142 L538,142"/>
+        <rect class="box" x="180" y="178" width="330" height="40" rx="8"/><text class="t" x="195" y="203">A name at least 90% similar</text>
+        <rect class="box-warn" x="540" y="178" width="210" height="40" rx="8"/><text class="t" x="555" y="203">Possible: a person decides</text>
+        <path class="arrow" d="M510,198 L538,198"/>
+        <rect class="box" x="180" y="234" width="330" height="40" rx="8"/><text class="t" x="195" y="259">Nothing close</text>
+        <rect class="box-db" x="540" y="234" width="210" height="40" rx="8"/><text class="t" x="555" y="259">New record, Verified</text>
+        <path class="arrow" d="M510,254 L538,254"/>
+      </g>
+      <path class="arrow" d="M130,148 C155,148 155,30 178,30"/><path class="arrow" d="M130,148 C158,148 158,86 178,86"/><path class="arrow" d="M130,148 L178,142"/><path class="arrow" d="M130,148 C158,148 158,198 178,198"/><path class="arrow" d="M130,148 C155,148 155,254 178,254"/>
+    </svg>
+    <figcaption>Checked from the top. Blog, news and press addresses never count as an organization's website. The sector never makes two organizations different: a new sector is added to the existing record.</figcaption>
+  </figure>
+</section>
+
+<section>
+  <h2>3. Every change, with its reason</h2>
+
+  <h3>Rules and the writer</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Change</th><th>Why</th><th>Decided</th></tr></thead>
+    <tbody>
+      <tr><td>One writer for the new database: <code>writer/</code></td><td>One set of rules instead of a copy per page; <code>promote.py</code> and <code>decisions.py</code> only know the old tables. Pages and agents import it directly (no bridge, no separate process).</td><td>7 Dec <span class="chip done">Done</span></td></tr>
+            <tr><td>Who made a change is set on the transaction</td><td>The database's own triggers then log every changed field with the account (or agent) that changed it. A change with neither is logged as a direct database edit.</td><td>4 Dec <span class="chip done">Done</span></td></tr>
+      <tr><td>Delete keeps a record 30 days, with a full copy in the decision</td><td>Same policy as today (17 Nov); the copy makes Restore exact.</td><td><span class="chip done">Done</span></td></tr>
+      <tr><td>Restore to the Directory puts back the status the record had before removal</td><td>Today Restore always shows Verified.</td><td>8 Dec <span class="chip done">Done</span></td></tr>
+      <tr><td>Fields the new tables keep differently are refused with a reason</td><td>Never invent data (rule 7). An event's Location is now venue, city and state; event notes are four fields; people have no GHUS Notes.</td><td>8 Dec <span class="chip done">Done</span></td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Matching (Map Save and Data Feed share it)</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Change</th><th>Why</th><th>Decided</th></tr></thead>
+    <tbody>
+      <tr><td>A shared main domain no longer makes two organizations one</td><td>Saving three UF cards (all on <code>ifas.ufl.edu</code>) merged UF/IFAS and Everglades REC into SWES. Now: same domain with another name is a possible match, or a new record linked "unit of" when the other one is its parent.</td><td>8 Dec <span class="chip done">Done</span></td></tr>
+      <tr><td>The same name in another state is a possible match, not the same record</td><td>Two "Center for Water Research" in two states were merged.</td><td>8 Dec <span class="chip done">Done</span></td></tr>
+      <tr><td>Blog, news and press addresses never count as a website</td><td>Map cards often give a blog post as the website.</td><td>8 Dec <span class="chip done">Done</span></td></tr>
+      <tr><td>The sector is not part of the match</td><td>One record per organization (7 Dec). The live <code>promote.py</code> treats another sector as another organization, so the live data likely holds duplicates by sector to merge before the load.</td><td>7 Dec <span class="chip todo">Before the load</span></td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Explore and Map</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Change</th><th>Why</th><th>Decided</th></tr></thead>
+    <tbody>
+      <tr><td>Save goes straight to the writer, one transaction per card</td><td>Replaces Data Feed → staging → admission → promote. New card: added Verified with sources and links. Already there: empty fields filled, the sector added, nothing overwritten. Possible: held for Review.</td><td>8 Dec <span class="chip done">Done</span></td></tr>
+      <tr><td>A parent, organizer or organization is linked only if already in the Directory</td><td>No record is made automatically for a parent (7 Dec); otherwise its name stays as text.</td><td>7 Dec <span class="chip done">Done</span></td></tr>
+      <tr><td>The maps move from SQLite into <code>request</code> / <code>run</code> / <code>run_item</code> / <code>usage</code></td><td>Render empties the SQLite file on every deploy. Same functions as the old store, so the map agent is unchanged; the budget rules (hold, settle, never pay twice) are kept under a lock on the map's run.</td><td>8 Dec, option A <span class="chip done">Done</span></td></tr>
+      <tr><td>Countries written in full</td><td>The new tables refuse "USA", "US", "UK".</td><td>8 Dec <span class="chip done">Done</span></td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Dashboard and spending</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Change</th><th>Why</th><th>Decided</th></tr></thead>
+    <tbody>
+      <tr><td>Spending counts every AI call, from one table: <code>usage</code></td><td>Today three places count three different things; the Dashboard card leaves out Ask and Data Feed research. Maps and Ask write <code>usage</code> now; requests, one-off checks and Data Feed research must follow.</td><td>8 Dec (decision 8) <span class="chip next">Partly</span></td></tr>
+      <tr><td>Activity by account, not by typed name</td><td>Names differ in spelling; accounts do not.</td><td><span class="chip done">Done</span></td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Review Results (next)</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Change</th><th>Why</th><th>Decided</th></tr></thead>
+    <tbody>
+      <tr><td>Cards are rows in <code>review_item</code>; no SQLite copy, no sync</td><td>The copy on disk is lost on deploy and can go stale; reading 24 tables is slow and fragile.</td><td><span class="chip next">Next</span></td></tr>
+      <tr><td>Decisions through the writer, one transaction</td><td>No bridge process; a decision can no longer be half saved.</td><td><span class="chip next">Next</span></td></tr>
+      <tr><td>Three phases: map duplicates now, Data Feed records next, the agents' kinds last</td><td>Only map saves write review items on the new database today.</td><td>Proposed <span class="chip next">Next</span></td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>From the 7 December meeting (not built yet)</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Change</th><th>Why</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Sector list in three kinds: 7 Priority, Verified (Finance and Investment…), Suggested</td><td>Stops sector sprawl ("AgTech" next to Agriculture). Sustainability is no longer a sector.</td><td><span class="chip todo">Migration to write</span></td></tr>
+      <tr><td>Primary Sector (first map, never changed) and Other Sectors (every other, no limit)</td><td>Ask, filters and hubs find an organization by any of its sectors.</td><td><span class="chip todo">To do</span></td></tr>
+      <tr><td>Parent organization pages</td><td>One place to see everything mapped at a university, grouped by sector then category. Uses <code>relationship</code>; no new table.</td><td><span class="chip todo">To do</span></td></tr>
+      <tr><td>Description about the organization only</td><td>Reverses 2 Dec "fit the mapped sector": the enrichment prompts follow it.</td><td><span class="chip todo">To do</span></td></tr>
+      <tr><td>Enrichment of the spreadsheet: prune, then simple fields in batches of 20, then the enrichment agent's last pass</td><td>About $80 for 500 organizations with the agent alone.</td><td><span class="chip todo">To do</span></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>4. Open decisions</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>#</th><th>Question</th><th>Suggested</th></tr></thead>
+    <tbody>
+      <tr><td>4</td><td>Do the agents keep running as separate backend commands (the bridge stays), or inside the platform?</td><td>Keep them separate; change only what they write.</td></tr>
+      <tr><td>5</td><td>Who rewrites what the agents write (<code>agents/collection</code>, <code>agents/discovery</code>, about 30,000 lines on the old working tables)?</td><td>The biggest piece left.</td></tr>
+      <tr><td>3</td><td>The agents' review cards with no kind yet (a link, hub membership, a location, "please verify"): four kinds or one general "Proposal" kind?</td><td>One "Proposal" kind, details in the item.</td></tr>
+      <tr><td>6</td><td>Import outcomes: add "Updated existing" and "Withdrawn"?</td><td>Yes, so Import History tells new from matched.</td></tr>
+      <tr><td>7</td><td>Data Feed's original files: rebuild from the database, or keep them in Supabase Storage?</td><td>Storage: rebuilt files are not the originals.</td></tr>
+      <tr><td>–</td><td>Origin word "Imported" or "Original Mapping"? The 48 hubs copied as Approved: right for the load?</td><td>—</td></tr>
+      <tr><td>–</td><td>Rejected suggested sectors kept or dropped? Highlighted topics per map or on the record? Hubs count Other Sectors or Primary only? Children of a parent added later: linked?</td><td>—</td></tr>
+      <tr><td>–</td><td><code>hub_assignment_evidence</code>, <code>discovered_domain</code></td><td>Decide when hub detection and the Updating agent are rewritten.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>5. Known issues</h2>
+  <ul>
+    <li>The live data likely holds the same organization once per sector (the live duplicate check counts the sector). These need merging before the real load.</li>
+    <li>A map can list the same organization twice under two names ("Everglades REC, University of Florida" and "UF/IFAS Everglades REC"); this belongs to the map's own de-duplication.</li>
+    <li>Old maps are still only in the local SQLite file; a copy script (dry run first) is needed before switch day.</li>
+    <li>Review Results' background sync still opens the SQLite map file on the new database; it fails quietly until Review moves.</li>
+    <li>Sign-in still reads the old accounts tables.</li>
+    <li>Render is paused, so the hosted platform is offline until the hosting question is settled with Mehdi.</li>
+  </ul>
+</section>
+
+</div>
