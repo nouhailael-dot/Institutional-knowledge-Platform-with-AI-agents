@@ -59,7 +59,9 @@ def found(value, confidence="medium", **more):
     ("Boulder", cu.FROM_FILE, found("Denver", historical="another edition"), cu.HISTORICAL, "Boulder"),
 ])
 def test_one_rule_decides_every_field(current, current_from, evidence, action, value):
-    change = cu.decide("event", "city", current, evidence, current_from=current_from)
+    # A person's city: an event's place for its edition goes to Review instead
+    # (test_complete_update_quality: a different venue or city is a conflict).
+    change = cu.decide("person", "city", current, evidence, current_from=current_from)
     assert (change.action, change.value) == (action, value)
     if action == cu.CHANGED:
         assert change.previous == current and change.source_url
@@ -125,7 +127,8 @@ PAGES = {"https://waterweek.org": "Register at https://waterweek.org/register to
     ("registration_url", "https://www.eventbrite.com/e/1", "", None),
     ("registration_url", "https://elsewhere.org/x", "", None),          # on no page read
     ("country", "USA", "", "United States"),
-    ("state_code", "Nevada", "", None),
+    ("state_code", "Nevada", "", "NV"),                 # a state's name, written as its code
+    ("state_code", "Ontario", "", None),                # not a US state
     ("expected_attendance", "Expected: about 1,500 (per organizer)", "We expect 1,500 attendees", 
      "Expected: about 1,500 (per organizer)"),
     ("expected_attendance", "Expected: about 2,000", "We expect 1,500 attendees", None),
@@ -225,12 +228,14 @@ def test_a_record_is_completed_and_updated_with_a_report():
     payload = {**EVENT, "city": "Boulder", "sponsoring_orgs": "National Science Foundation",
                "data_feed": {"row_number": 2}}
     completed, done = cu.complete_record("event", payload, cu.RecordReader(client, Fetch()))
-    assert completed["city"] == "Denver"                                   # old file value changed
+    # 8 Dec 2026: a different place for the edition is a move or a correction, decided
+    # in Review; the recorded city stays.
+    assert completed["city"] == "Boulder"
     assert completed["sponsoring_orgs"] == ["National Science Foundation", "Department of Energy"]
-    assert done["counts"][cu.CHANGED] == 1 and done["counts"][cu.ADDITIONAL] == 1
+    assert done["counts"][cu.CONFLICT] == 1 and done["counts"][cu.ADDITIONAL] == 1
     assert "speakers" not in completed                       # read, not stored, and not supported
     assert done["cost_usd"] == pytest.approx(0.02)
-    assert {r["label"] for r in done["fields"]} >= {"Changed", "Additional detail"}
+    assert {r["label"] for r in done["fields"]} >= {"Conflict", "Additional detail"}
 
 
 def test_typed_by_ghus_is_protected_and_stored_values_go_to_review():

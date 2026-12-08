@@ -73,6 +73,7 @@ class Gathered:
     pages: list[Page] = field(default_factory=list)
     employer_site: str = ""   # a person's organization's registrable domain
     notes: list[dict] = field(default_factory=list)
+    own_sufficient: bool = False   # its own pages opened and name it (8 Dec 2026)
 
     def note(self, step: str, **what) -> None:
         self.notes.append({"step": step, **what})
@@ -304,8 +305,13 @@ def archived_copy(fetch: Callable, url: str) -> tuple[str, str] | None:
 def gather(record_type: str, payload: Mapping[str, Any], *, fetch: Callable,
            search: Callable | None, own_urls: Sequence[str], hints: Sequence[str],
            searches: Sequence[str], name: str, max_fetched: int = MAX_FETCHED,
-           key_hints: Sequence[str] = ()) -> Gathered:
-    """Every page worth reading for one event or person, own pages first."""
+           key_hints: Sequence[str] = (), search_only_if_needed: bool = False) -> Gathered:
+    """Every page worth reading for one event or person, own pages first.
+
+    ``search_only_if_needed`` (Complete and Update, 8 Dec 2026: "trigger additional
+    searches only when existing sources are incorrect, inaccessible or insufficient"):
+    when the record's own pages opened and name it, no web search is made here - the
+    gap round searches later for the essential fields its pages did not state."""
     out = Gathered()
     seen: set[str] = set()
 
@@ -365,6 +371,26 @@ def gather(record_type: str, payload: Mapping[str, Any], *, fetch: Callable,
         added = [p.url for p in (take(u, "own_site") for u in ranked[:OWN_SITE_PAGES])
                  if p is not None]
         out.note("own_site", pages=added)
+
+    # Its own pages opened and name it: they are the sources; searching is left to the
+    # gap round, for what they do not state.
+    own_named = [p for p in own_pages if names_it(record_type, name, f"{p.title} {p.text}")]
+    out.own_sufficient = bool(own_named)
+    if search_only_if_needed and own_named:
+        if record_type == "person":
+            # Their own profile names their organization: its site is their employer's.
+            org_words = [w for w in key_words(institution(str(payload.get("affiliation") or "")))
+                         if len(w) > 2]
+            page = own_named[0]
+            host = urlsplit(page.url).hostname or ""
+            hay = f"{page.title} {page.text}".casefold()
+            if org_words and not _NOT_OWN.search(host + ".") and (
+                    sum(1 for w in org_words if w in hay) / len(org_words) >= 0.7):
+                out.employer_site = registrable(page.url)
+        out.note("search", skipped="its own pages opened and name it; the gap round searches "
+                                   "for what they do not state")
+        out.pages = without_repeat_lines(out.pages)
+        return out
 
     # 3. A person's organization's own site: their profile there.
     if record_type == "person":

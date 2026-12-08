@@ -53,12 +53,17 @@ NOT_FOUND, NOT_APPLICABLE, UNCHANGED = "not_found", "not_applicable", "unchanged
 SOURCE_UNAVAILABLE, NOT_YET_COLLECTED = "source_unavailable", "not_yet_collected"
 # Found, but below its definition's bar (field_standard): reported, never written.
 WEAK = "weak"
+# 8 Dec 2026 (GHUS: "Complete and Update Agent - Priority Improvements"): a field the
+# record's budget ran out before reading is not "not found"; a date a page gives only
+# to the month or year is reported, never padded into a full date.
+BUDGET_REACHED, PARTIAL_DATE = "budget_reached", "partial_date"
 WRITES = frozenset({NEW, ADDITIONAL, CHANGED})
 LABELS = {NEW: "New", CONFIRMED: "Confirmed", ADDITIONAL: "Additional detail",
           CHANGED: "Changed", CONFLICT: "Conflict", PROTECTED: "Protected",
           HISTORICAL: "Historical", NOT_FOUND: "Not found", NOT_APPLICABLE: "Not applicable",
           SOURCE_UNAVAILABLE: "Source unavailable", NOT_YET_COLLECTED: "Not yet collected",
-          UNCHANGED: "Unchanged", WEAK: "Weak (not written)"}
+          UNCHANGED: "Unchanged", WEAK: "Weak (not written)",
+          BUDGET_REACHED: "Budget reached", PARTIAL_DATE: "Partial date (not stored)"}
 
 # Where a current value came from.
 FROM_FILE, FROM_RECORD, FROM_GHUS = "file", "record", "ghus"
@@ -128,6 +133,32 @@ EDITION_FIELDS = frozenset({"start_date", "end_date", "venue", "city", "state_co
                             "event_format", "registration_url", "registration_deadline",
                             "access_type", "expected_attendance", "sponsoring_orgs", "speakers",
                             "agenda", "event_status", "participating_organizations"})
+# Dates the record stores as full dates (YYYY-MM-DD): a month or a year alone is
+# reported as a partial date, never written there (8 Dec 2026).
+STORED_DATES = frozenset({"start_date", "end_date", "registration_deadline"})
+# An event's place for this edition: a different one from the recorded one is a move
+# or a correction, confirmed in Review like its dates (8 Dec 2026).
+EVENT_PLACE = frozenset({"venue", "city", "state_code", "country"})
+# A page dated this many years before today does not show a current position.
+CURRENT_YEARS = 2
+# A shorter text than the recorded one replaces it only in Review: never a poorer value.
+POORER_SHARE = 0.6
+# The same information in two fields: kept in the first only. These fields may
+# rightly repeat another's words (a place, a link, a label).
+REPEATS_ALLOWED = frozenset({"name", "city", "state_code", "country", "venue", "website",
+                             "registration_url", "bio_url", "linkedin_url", "source_url",
+                             "event_type", "event_format", "event_status", "access_type",
+                             "recurring_pattern", "start_date", "end_date", "sectors",
+                             "registration_deadline", "last_confirmed_year", "email", "phone"})
+# An event's organizations, by the strength of their role: an organization named in
+# one is not listed again in a later one (the definitions: a sponsor or partner is
+# not an organizer).
+EVENT_ROLE_ORDER = ("organizer", "sponsoring_orgs", "participating_organizations")
+_EARLY_BIRD = re.compile(r"early[\s-]?bird|early registration|discount(ed)? (rate|registration|"
+                         r"pricing|price)|advance (rate|pricing|registration)|reduced rate", re.I)
+_DEADLINE = re.compile(r"(registration|register)\s+(closes|ends|deadline|will close)|"
+                       r"deadline to register|last day to register|registration is open until",
+                       re.I)
 LISTING_SITES = ("eventbrite.", "10times.", "allevents.", "conferenceindex.", "linkedin.",
                  "facebook.", "meetup.", "eventbrowse.", "conferencealerts.", "x.com", "twitter.")
 SOCIAL_SITES = ("linkedin.", "facebook.", "x.com", "twitter.", "instagram.")
@@ -233,9 +264,13 @@ def decide(record_type: str, key: str, current: Any, found: Mapping[str, Any] | 
                       note="the pages could not be established as this record; for Review")
     if str(found.get("confidence") or "").lower() == "low":
         return Change(action=CONFLICT, proposed=new, **keep, **base, **ev,
-                      note="low confidence: proposed for Review, not written")
+                      note=found.get("why_low") or "low confidence: proposed for Review, "
+                                                   "not written")
     if not had:
         return Change(action=NEW, value=new, **base, **ev)
+    if key in DATES and str(current).strip().startswith(str(new).strip()):
+        # "2027-05" read for a recorded 2027-05-12: the page says less, and agrees.
+        return Change(action=CONFIRMED, **keep, **base, **ev)
     if defs.is_list(record_type, key):
         old = _items(current)
         added = [v for v in _items(new) if not any(_same(v, o) for o in old)]
@@ -259,10 +294,20 @@ def decide(record_type: str, key: str, current: Any, found: Mapping[str, Any] | 
     if record_type == "person" and key == "affiliation" and not found.get("move_evidence"):
         return Change(action=CONFLICT, proposed=new, **keep, **base, **ev,
                       note="another current affiliation, with no page saying they left the "
-                           "recorded one; the recorded one is kept")
+                           "recorded one: they may hold both; the recorded one is kept and "
+                           "the other is proposed for Review")
+    if record_type == "event" and key in EVENT_PLACE:
+        return Change(action=CONFLICT, proposed=new, **keep, **base, **ev,
+                      note="a different place for this edition: a move or a correction is "
+                           "confirmed in Review, never written here")
     if key not in DATES and _covers(new, current):
         return Change(action=ADDITIONAL, value=new, **base, **ev,
                       note="the same facts with more detail")
+    if key in SUMMARIES and len(_words(new)) < POORER_SHARE * len(_words(current)):
+        # Never a poorer value: a shorter text replaces a fuller one only by a person.
+        return Change(action=CONFLICT, proposed=new, **keep, **base, **ev,
+                      note="shorter than the recorded text: the recorded one is kept and the "
+                           "new one is proposed for Review")
     return Change(action=CHANGED, value=new, **base, **ev)
 
 
@@ -310,6 +355,9 @@ Answer format, for every field
 - state: found (a page about this record states it); not_stated (no page about this record states it); not_applicable (the pages show the field does not apply, e.g. a venue for an online event, a US state outside the United States); conflicting (pages about this record state different values and none is clearly more authoritative for this field).
 - value: the value, written as the field's definition asks. A field that holds several values: give each as its own list item. Never combine several facts into one item, and never put in one field what belongs to another.
 - evidence: one {source_url, quote} pair for each fact in the value, up to six. A quote is one sentence, list item, table row or heading copied exactly, character for character, from that page, and it must itself state the fact: its names, numbers and dates. A quote that only shows the page is related is not evidence. Do not paraphrase, shorten, join or correct a quote. source_url is exactly one of the PAGE addresses in the message.
+- Each item of a list needs its own quote: one quote stating one item does not support the others.
+- A quote must establish the fact and the relationship itself (that this person holds this role at this organization, that this organization sponsors or organizes this event), not merely contain the same words. A name on a page is not a role.
+- Put each fact in the field it belongs to, and never repeat the same information in two fields.
 - alternatives (only when state is conflicting): each differing value with its own source_url and quote.
 - confidence: high, medium or low, as defined below. A low value is proposed for Review, never written, so use low whenever you are unsure.
 
@@ -381,8 +429,9 @@ Check the record's own pages too: a recorded profile or source page that turns o
 role, affiliation, bio_url, city, state_code and country describe their current position. For each value give time_status:
 - current: the page presents it as their present position and the page is current (a live staff or faculty page, or a dated page from the last two years);
 - past: the page shows it ended ("former", "previously", "was", an old programme or news story);
+- planned: the page announces it for the future (an appointment that starts later, "will join");
 - undated: nothing on the page shows when it applied.
-Give as_of: the date the page itself gives for the fact (YYYY, YYYY-MM or YYYY-MM-DD), never today's date or the date you read it. An undated page has no as_of.
+Give as_of: the date the page itself gives for the fact (YYYY, YYYY-MM or YYYY-MM-DD), never today's date or the date you read it. An undated page has no as_of. A page dated more than two years before today's date does not show a current position: it is sent to Review, not written as current.
 Past positions are history: they are kept as history, never written as current. A person can hold several positions at once (a professorship and a company role, a joint appointment): a new affiliation does not replace the recorded one unless a page says they left it or moved. For affiliation, set move_evidence to true only when a quoted page says so.
 
 3. Which source is authoritative, field by field
@@ -426,7 +475,8 @@ def _field_schema(kind: str, key: str) -> dict:
     if kind == "event":
         props["applies_to"] = {"type": "string", "enum": ["this_edition", "other_edition", "series"]}
     else:
-        props["time_status"] = {"type": "string", "enum": ["current", "past", "undated"]}
+        props["time_status"] = {"type": "string",
+                                "enum": ["current", "past", "planned", "undated"]}
         props["as_of"] = {"type": ["string", "null"]}
         if key == "affiliation":
             props["move_evidence"] = {"type": "boolean"}
@@ -523,9 +573,23 @@ def _supported(key: str, item: str, quotes_text: str) -> bool:
     return part_supported(item, quotes_text)
 
 
+def _stated_alone(key: str, item: str, quotes: Sequence[str]) -> bool:
+    """One quote states this item - or two quotes that follow each other on the page
+    (a name, then its title on the next line). Several items never share one quote's
+    support, and words scattered over all the quotes do not make an item (8 Dec 2026:
+    "individual evidence for each independent fact")."""
+    singles = [q for q in quotes if str(q).strip()]
+    pairs = [f"{a} {b}" for a, b in zip(singles, singles[1:])]
+    return any(_supported(key, item, q) for q in singles + pairs)
+
+
 def check_value(record_type: str, key: str, value: Any, quotes_text: str,
-                pages: Mapping[str, str]) -> tuple[Any, list[str], str | None]:
-    """(the value the evidence supports, the items dropped, why it was refused)."""
+                pages: Mapping[str, str], *,
+                quotes: Sequence[str] | None = None) -> tuple[Any, list[str], str | None]:
+    """(the value the evidence supports, the items dropped, why it was refused).
+
+    ``quotes`` (the checked quotes, one by one): when a value holds several items,
+    each must be stated by its own quote (``_stated_alone``)."""
     if key in CHOICES:
         options = {o.casefold(): o for o in CHOICES[key]}
         chosen = [options.get(str(v).strip().casefold()) for v in _items(value)]
@@ -561,15 +625,20 @@ def check_value(record_type: str, key: str, value: Any, quotes_text: str,
         text = str(value).strip()
         return _COUNTRY.get(text.casefold(), text), [], None
     if key == "state_code":
-        text = str(value).strip().upper()
-        return (text, [], None) if re.fullmatch(r"[A-Z]{2}", text) else (
-            None, [], "not a two-letter US state code")
+        from agents.common.geography import normalize_state
+
+        text = str(value).strip()
+        code = normalize_state(text)
+        return (code, [], None) if code else (None, [], "not a US state")
     if key in SUMMARIES:
         if isinstance(value, list) and key in {"description", "bio"}:
             value = " ".join(str(v).strip() for v in value if str(v).strip())
         return value, [], None
     items = _items(value)
-    kept = [i for i in items if _supported(key, i, quotes_text)]
+    if quotes is not None and len(items) > 1:
+        kept = [i for i in items if _stated_alone(key, i, quotes)]
+    else:
+        kept = [i for i in items if _supported(key, i, quotes_text)]
     dropped = [i for i in items if i not in kept]
     if not kept:
         return None, dropped, "the quotes do not state it"
@@ -590,6 +659,11 @@ class RecordRead:
     weak: dict[str, dict] = field(default_factory=dict)
     # What was fetched and why (record_pages.Gathered.notes), for the report.
     plan: list[dict] = field(default_factory=list)
+    # key -> (BUDGET_REACHED or NOT_YET_COLLECTED, why): fields never read (8 Dec 2026).
+    unread: dict[str, tuple[str, str]] = field(default_factory=dict)
+    # A recorded page (website, profile) -> what opening it showed: "opened" or
+    # "could not be opened".
+    recorded_pages: dict[str, str] = field(default_factory=dict)
 
 
 class RecordReader:
@@ -753,7 +827,8 @@ class RecordReader:
                                         if item.get("evidence") else "no evidence was given")
                 continue
             quotes_text = " ".join(p["quote"] for p in pairs)
-            value, dropped, refused = check_value(record_type, key, item["value"], quotes_text, allowed)
+            value, dropped, refused = check_value(record_type, key, item["value"], quotes_text,
+                                                  allowed, quotes=[p["quote"] for p in pairs])
             if refused:
                 result.rejected[key] = refused
                 continue
@@ -761,6 +836,17 @@ class RecordReader:
                      "quote": pairs[0]["quote"], "confidence": item.get("confidence") or "medium"}
             if dropped:
                 found["dropped"] = dropped
+            if key == "registration_deadline" and _EARLY_BIRD.search(quotes_text):
+                # The definition: "Not an early-bird price deadline unless it's the only
+                # deadline". Another registration deadline on a page about the edition
+                # means this one is the early-bird price's, not the last day to register.
+                other = any(_DEADLINE.search(s) and not _EARLY_BIRD.search(s)
+                            for t in allowed.values() for s in re.split(r"(?<=[.!?\n])", t))
+                if other:
+                    result.rejected[key] = ("an early-bird price deadline; the pages state "
+                                            "another registration deadline")
+                    continue
+                found["note"] = "an early-bird deadline, the only one the pages state"
             if record_type == "event":
                 applies = item.get("applies_to") or "this_edition"
                 if applies == "other_edition" and key in EDITION_FIELDS | {"name"}:
@@ -772,8 +858,18 @@ class RecordReader:
                 found["time_status"] = item.get("time_status") or "undated"
                 if item.get("as_of"):
                     found["as_of"] = str(item["as_of"])[:10]
+                year = re.match(r"(19|20)\d{2}", found.get("as_of") or "")
                 if found["time_status"] == "past" and key in CURRENT_ONLY["person"]:
                     found["historical"] = "a past position, kept as history"
+                elif found["time_status"] == "planned" and key in CURRENT_ONLY["person"]:
+                    found["historical"] = ("announced for the future: not yet their position, "
+                                           "kept apart")
+                elif (year and key in CURRENT_ONLY["person"]
+                      and int(year.group(0)) < datetime.now(UTC).year - CURRENT_YEARS):
+                    # Freshness by field: a current position needs a recent page.
+                    found["confidence"] = "low"
+                    found["why_low"] = (f"the page is dated {found['as_of']}, too old to show "
+                                        "the current position: proposed for Review")
                 elif found["time_status"] == "undated" and found["confidence"] == "high":
                     found["confidence"] = "medium"
                 if key == "affiliation":
@@ -1092,10 +1188,18 @@ class PlannedRecordReader(RecordReader):
                         own_urls=own_urls, hints=fs.page_hints(record_type, missing or fields),
                         key_hints=fs.page_hints(record_type, [k for k in fs.essential(record_type)
                                                               if k in (missing or fields)]),
-                        searches=searches, name=title or short)
+                        searches=searches, name=title or short, search_only_if_needed=True)
         self.employer_site = got.employer_site
         result.plan = got.notes
         result.pages = [p.url for p in got.pages]
+        failed = {str(n.get("url") or "").rstrip("/") for n in got.notes
+                  if n.get("step") == "fetch_failed"}
+        for url in own_urls:
+            # The recorded website or profile is checked, not assumed (8 Dec 2026).
+            opened = any(p.kind == "own" and p.url.rstrip("/") == url.rstrip("/")
+                         for p in got.pages) or (url.rstrip("/") not in failed and any(
+                             p.kind == "own" for p in got.pages))
+            result.recorded_pages[url] = "opened" if opened else "could not be opened"
         if not got.pages:
             result.error = "No page of this record could be read."
             return result
@@ -1110,13 +1214,21 @@ class PlannedRecordReader(RecordReader):
         ctx = fs.GradeContext(title=title, employer_domains=frozenset(
             {got.employer_site} if got.employer_site else ()))
         read_groups = []
-        for group, keys in fs.groups(record_type, fields):
+        planned = fs.groups(record_type, fields)
+        for number, (group, keys) in enumerate(planned):
             pages = self._route(record_type, keys, about)
             try:
                 answer = self._read_group(record_type, payload, keys, criteria, current, pages,
                                           group, all_fields=fields)
             except Exception as exc:  # noqa: BLE001 - the groups read so far stand
-                result.followup = {"tried": False, "stopped": f"{type(exc).__name__}: {exc}"[:200]}
+                why = f"{type(exc).__name__}: {exc}"[:200]
+                result.followup = {"tried": False, "stopped": why}
+                # The fields of this group and the next were never read: the budget ran
+                # out (or the AI did not answer), which is not "the pages are silent".
+                action = BUDGET_REACHED if _is_budget(exc) else NOT_YET_COLLECTED
+                for _group, rest in planned[number:]:
+                    for key in rest:
+                        result.unread[key] = (action, why)
                 break
             answer["identity"] = {"status": "confirmed", "pages": [p.url for p in pages]}
             self._judge(record_type, keys, answer,
@@ -1187,6 +1299,91 @@ class PlannedRecordReader(RecordReader):
         result.followup["found"] = sorted(k for k in wanted if k in result.evidence)
 
 
+def _is_budget(exc: BaseException) -> bool:
+    """The record's (or the import's) spending limit stopped the call."""
+    text = f"{type(exc).__name__} {exc}".casefold()
+    return any(w in text for w in ("budget", "cost", "cap", "ceiling", "spend"))
+
+
+def _year_of(value: Any) -> int | None:
+    found = re.match(r"\s*((?:19|20)\d{2})", str(value or ""))
+    return int(found.group(1)) if found else None
+
+
+def check_found(record_type: str, payload: Mapping[str, Any], current: Mapping[str, Any],
+                read: RecordRead, *, today: datetime | None = None) -> None:
+    """Checks across fields, made by code on what was read (8 Dec 2026). A value that
+    fails is moved from the evidence to ``read.rejected`` (or marked historical):
+
+    * the same organization is not listed under two of an event's roles - organizer,
+      then sponsor, then participant;
+    * the same information is not written in two fields;
+    * a US state goes with the United States;
+    * an event with no dates describes its next announced edition: a past edition's
+      details are kept apart as history, never written to it.
+    """
+    today = today or datetime.now(UTC)
+    ev = read.evidence
+    found = {k: v for k, v in ev.items() if isinstance(v, Mapping) and not v.get("not_applicable")
+             and not v.get("conflict") and not v.get("historical") and not _empty(v.get("value"))}
+
+    def drop(key: str, why: str) -> None:
+        ev.pop(key, None)
+        found.pop(key, None)
+        read.rejected[key] = why
+
+    if record_type == "event":
+        named: dict[str, str] = {}
+        for key in EVENT_ROLE_ORDER:
+            if key not in found:
+                continue
+            items = _items(found[key]["value"])
+            kept = [i for i in items if _norm(i) not in named]
+            gone = [i for i in items if i not in kept]
+            if gone and not kept:
+                drop(key, f"already listed under {named[_norm(gone[0])]}")
+                continue
+            if gone:
+                value = found[key]["value"]
+                found[key]["value"] = kept if isinstance(value, list) else "; ".join(kept)
+                found[key].setdefault("dropped", []).extend(gone)
+            for i in kept:
+                named.setdefault(_norm(i), key)
+    # The same information in two fields: kept in the first that holds it.
+    seen: dict[str, str] = {_norm(v): k for k, v in current.items()
+                            if k not in REPEATS_ALLOWED and isinstance(v, str)
+                            and len(_norm(v)) >= 20}
+    for key in list(found):
+        if key in REPEATS_ALLOWED:
+            continue
+        text = _norm(" ".join(_items(found[key]["value"])))
+        if len(text) < 20:
+            continue
+        other = seen.get(text)
+        if other and other != key:
+            drop(key, f"the same information is already in {other}")
+        else:
+            seen.setdefault(text, key)
+    # A US state goes with the United States.
+    country = (found.get("country") or {}).get("value") or current.get("country")
+    if "state_code" in found and country and _COUNTRY.get(str(country).casefold(),
+                                                          str(country)) != "United States":
+        drop("state_code", f"a US state, but the country is {country}")
+    if record_type == "event" and not (current.get("start_date") or current.get("end_date")):
+        in_name = re.search(r"\b(?:19|20)\d{2}\b", str(payload.get("name") or ""))
+        named_year = int(in_name.group(0)) if in_name else None
+        start = found.get("start_date") or found.get("end_date")
+        start_year = _year_of(start and start.get("value"))
+        past = bool(start) and str(start["value"]) < today.strftime("%Y-%m-%d")[:len(
+            str(start["value"]))]
+        if past and not (named_year and start_year == named_year):
+            for key in EDITION_FIELDS | {"name"}:
+                if key in found:
+                    found[key]["historical"] = (
+                        "a past edition: the record has no dates, so it describes the next "
+                        "announced edition; a past edition's details are kept as history")
+
+
 def _grade_of(record_type: str, changes: Sequence[Change], read: RecordRead,
               extra: Sequence[str]) -> dict:
     """The run, graded against the definitions (field_standard.run_grade)."""
@@ -1234,6 +1431,10 @@ def complete_record(record_type: str, payload: Mapping[str, Any], reader: Record
     read = reader.read(record_type, payload, {**criteria, **extra})
     identity_ok = read.identity.get("status") == "confirmed"
     nothing_read = not read.pages or not read.identity
+    held = {k: v for k, v in {**{k: v for k, v in (existing or {}).items() if k in criteria},
+                              **{k: v for k, v in payload.items() if k in criteria}}.items()
+            if not _empty(v)}
+    check_found(record_type, payload, held, read)
     changes = []
     for key in criteria:
         if key in NEVER_READ:
@@ -1251,8 +1452,29 @@ def complete_record(record_type: str, payload: Mapping[str, Any], reader: Record
             changes.append(Change(field=key, action=UNCHANGED if had else SOURCE_UNAVAILABLE,
                                   value=current if had else None, previous=current if had else None))
             continue
-        change = decide(record_type, key, current, read.evidence.get(key), current_from=source,
+        if key in read.unread and key not in read.evidence:
+            # Never read: the budget ran out (or the AI did not answer) first.
+            action, why = read.unread[key]
+            changes.append(Change(field=key, action=UNCHANGED if had else action,
+                                  value=current if had else None,
+                                  previous=current if had else None,
+                                  note=("not read: the record's budget was reached" if
+                                        action == BUDGET_REACHED else f"not read: {why}")))
+            continue
+        found = read.evidence.get(key)
+        change = decide(record_type, key, current, found, current_from=source,
                         identity_ok=identity_ok)
+        if change.note is None and isinstance(found, Mapping) and found.get("note"):
+            change.note = found["note"]
+        if (key in STORED_DATES and change.writes
+                and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(change.value or ""))):
+            # "2027-05" or "2027": the page gives no day; never padded into a full date.
+            change = Change(field=key, action=PARTIAL_DATE, value=current if had else None,
+                            previous=current if had else None, proposed=change.value,
+                            source_url=change.source_url, quote=change.quote,
+                            evidence=change.evidence,
+                            note="the pages give only the month or year; the date field "
+                                 "holds full dates, so it is reported, not stored")
         if change.action == NOT_FOUND and not identity_ok:
             change.action = SOURCE_UNAVAILABLE
             change.note = "no page read could be established as this record"
@@ -1283,6 +1505,11 @@ def complete_record(record_type: str, payload: Mapping[str, Any], reader: Record
                 if change.field == key and change.action in (UNCHANGED, CONFIRMED):
                     change.action = CONFLICT
                     change.note = "the recorded page was read but is not about this record"
+        if url and read.recorded_pages.get(url) == "could not be opened":
+            for change in changes:
+                if change.field == key and change.action == UNCHANGED:
+                    change.note = ("the recorded page could not be opened when checked: kept, "
+                                   "but not confirmed")
     labels = {d.doc_key: d.label for d in defs.not_stored(record_type)}
     not_stored = {key: {"label": labels.get(key, key), **read.evidence[key]}
                   for key in extra if key in read.evidence}
@@ -1298,6 +1525,8 @@ def complete_record(record_type: str, payload: Mapping[str, Any], reader: Record
         done["grade"] = _grade_of(record_type, changes, read, list(extra))
     if read.plan:
         done["plan"] = read.plan
+    if read.recorded_pages:
+        done["recorded_pages"] = dict(read.recorded_pages)
     return completed, done
 
 
