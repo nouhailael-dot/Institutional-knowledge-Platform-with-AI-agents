@@ -49,6 +49,26 @@ def domain(url: Any) -> str:
     return ".".join(labels[-2:]) if len(labels) >= 2 else host
 
 
+# Addresses that are a blog, news or press page, never an organization's own website.
+_NOT_A_HOMEPAGE = {"blog", "blogs", "news", "newsroom", "press", "media", "stories", "magazine"}
+
+
+def site_address(url: Any) -> str:
+    """The address two organizations must share to be the same one: host (without www)
+    and path, lower case, no trailing slash. Empty for a blog, news or press page."""
+    raw = str(url or "").strip().casefold()
+    if not raw:
+        return ""
+    parts = urlsplit(raw if "://" in raw else f"https://{raw}")
+    host = (parts.hostname or "").removeprefix("www.")
+    if not host or host.split(".")[0] in _NOT_A_HOMEPAGE:
+        return ""
+    path = parts.path.rstrip("/")
+    if path.split("/")[1:2] and path.split("/")[1] in _NOT_A_HOMEPAGE:
+        return ""
+    return host + path
+
+
 def identity_keys(record_type: str, payload: dict[str, Any]) -> list[str]:
     """The keys two rows of one file share when they are the same record."""
     if record_type == "actor":
@@ -104,18 +124,24 @@ class Matcher:
         return list(self.conn.execute(sql, params).fetchall())
 
     # ---------------------------------------------------------------- actors
+    # 8 Dec 2026: units of one university share its main domain (soils.ifas.ufl.edu,
+    # swfrec.ifas.ufl.edu), so a shared main domain no longer makes two organizations
+    # the same one. In order:
+    #   1 same name (or other name), same state or one state missing  -> existing
+    #   3 the same address (host and path), not a blog or news page      -> existing
+    #   2 same name, different states                                     -> possible
+    #   4 same main domain, different name, the other is the card's parent -> new, with
+    #     "unit_of" naming that record so the save links it
+    #   5 same main domain, different name                                -> possible
+    #   7 a name at least 90% similar                                     -> possible
+    #   8 nothing close                                                   -> new
+    # A blog, news or press address (6) never counts as the organization's website.
     def actor(self, payload: dict[str, Any]) -> dict[str, Any]:
-        site = domain(payload.get("website"))
-        if site:
-            rows = self._rows(
-                "SELECT o.record_id::text, o.name, r.status FROM organization o "
-                f"JOIN record r ON r.record_id = o.record_id WHERE {_NOT_MERGED} "
-                "AND (lower(o.website_domain) = %s OR lower(o.website) LIKE %s OR lower(o.website) "
-                "LIKE %s) ORDER BY o.name LIMIT 3", (site, f"%//{site}%", f"%.{site}%"))
-            if rows:
-                return self._found("existing", rows[0], 1.0, f"same website ({site})", rows)
         names = [payload.get("name"), *(payload.get("alternate_names") or [])]
         wanted = {core_name(n) for n in names if core_name(n)}
+        state = (payload.get("state_code") or payload.get("state") or "").strip().upper()[:2]
+        parents = {core_name(p) for p in [*(payload.get("parents") or []), payload.get("parent_name")]
+                   if core_name(p)}
         token = _first_token(payload.get("name"))
         candidates = self._rows(
             "SELECT o.record_id::text, o.name, r.status, COALESCE(o.other_names, ARRAY[]::text[]), "
@@ -123,19 +149,43 @@ class Matcher:
             f"WHERE {_NOT_MERGED} AND (o.name ILIKE %s OR "
             "EXISTS (SELECT 1 FROM unnest(COALESCE(o.other_names, ARRAY[]::text[])) a "
             "WHERE a ILIKE %s)) LIMIT 200", (f"%{token}%", f"%{token}%")) if token else []
-        exact = [r for r in candidates
-                 if wanted & {core_name(r[1]), *(core_name(a) for a in r[3])}]
-        if exact:
-            return self._found("existing", exact[0], 0.97, "same name", exact)
+        same_name = [r for r in candidates
+                     if wanted & {core_name(r[1]), *(core_name(a) for a in r[3])}]
+        same_state = [r for r in same_name if not state or not r[4] or r[4].strip().upper() == state]
+        if same_state:                                                          # 1
+            return self._found("existing", same_state[0], 0.97, "same name", same_state)
+        address = site_address(payload.get("website"))
+        site = domain(payload.get("website")) if address else ""
+        on_domain = self._rows(
+            "SELECT o.record_id::text, o.name, r.status, o.website, "
+            "COALESCE(o.other_names, ARRAY[]::text[]) FROM organization o "
+            f"JOIN record r ON r.record_id = o.record_id WHERE {_NOT_MERGED} "
+            "AND (lower(o.website_domain) = %s OR lower(o.website) LIKE %s OR lower(o.website) "
+            "LIKE %s) ORDER BY o.name LIMIT 50", (site, f"%//{site}%", f"%.{site}%")) if site else []
+        on_domain = [r for r in on_domain if site_address(r[3])]        # 6, on their side too
+        exact = [r for r in on_domain if site_address(r[3]) == address]
+        if exact:                                                               # 3
+            return self._found("existing", exact[0], 1.0, f"same website ({address})", exact)
+        if same_name:                                                           # 2
+            return self._found("possible", same_name[0], 0.9,
+                               f"same name, different state ({same_name[0][4]})", same_name)
+        if on_domain:
+            parent = [r for r in on_domain
+                      if parents & {core_name(r[1]), *(core_name(a) for a in r[4])}]
+            if parent:                                                          # 4
+                return {"kind": "new", "unit_of": {"entity_id": parent[0][0], "name": parent[0][1]},
+                        "reason": f"its parent {parent[0][1]} shares its website ({site})"}
+            return self._found("possible", on_domain[0], 0.9,                   # 5
+                               f"same main website ({site}), different name", on_domain)
         own = core_name(payload.get("name"))
         scored = sorted(((max([fuzz.token_sort_ratio(own, core_name(r[1])),
                                *(fuzz.token_sort_ratio(own, core_name(a)) for a in r[3])]), r)
                          for r in candidates), key=lambda item: item[0], reverse=True)
         close = [r for score, r in scored if score >= POSSIBLE_SCORE]
-        if close:
+        if close:                                                               # 7
             return self._found("possible", close[0], round(scored[0][0] / 100, 3),
                                "similar name", close)
-        return {"kind": "new"}
+        return {"kind": "new"}                                                  # 8
 
     def parent(self, name_or_site: str) -> dict[str, Any]:
         """The actor a 'Parent organization' cell names, or why it cannot be linked."""

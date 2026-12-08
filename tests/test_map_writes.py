@@ -152,6 +152,69 @@ class MapSaveTests(unittest.TestCase):
         self.assertIn("Pending Deletion", out[0]["reason"])
         self.assertIn("no name", out[1]["reason"])
 
+    # -- the matching rules of 8 Dec 2026 ---------------------------------------------
+    def plain(self, name, website="", state="California", parent=None):
+        card = {"name": name, "website": website, "state": state, "country": "United States",
+                "actor_type": "Research Center / Institute / Laboratory"}
+        if parent:
+            card["actor_relationships"] = f"[{{'organization_name': '{parent}', 'relationship': 'unit of'}}]"
+        return card
+
+    def saved(self, card):
+        return mw.save([("actor", card, "Water")], map_id="rules", map_name="rules")[0]
+
+    def test_rule_1_same_name_same_state_is_the_same_record(self):
+        rid = self.org(f"Delta Water Center {self.tag}", None, state="CA")
+        self.assertEqual(self.saved(self.plain(f"Delta Water Center {self.tag}"))["record_id"], rid)
+
+    def test_rule_2_same_name_other_state_waits_for_a_person(self):
+        other = self.org(f"Delta Water Center {self.tag}", None, state="TX")
+        out = self.saved(self.plain(f"Delta Water Center {self.tag}"))
+        self.assertEqual(out["outcome"], "not_saved")
+        self.assertIn("different state (TX)", out["reason"])
+        self.assertEqual(self.get("SELECT other_record_id::text FROM directory.review_item WHERE other_record_id=%s",
+                                  other)[0], other)
+
+    def test_rule_3_the_same_address_is_the_same_record_whatever_the_name(self):
+        rid = self.org(f"Coastal Lab {self.tag}", f"https://lab.coast{self.tag}.edu/")
+        out = self.saved(self.plain(f"Coastal Laboratory Group {self.tag}", f"https://lab.coast{self.tag}.edu"))
+        self.assertEqual(out["record_id"], rid)
+
+    def test_rule_4_a_unit_on_its_parents_domain_is_its_own_record_linked_to_the_parent(self):
+        parent = self.org(f"Gator University {self.tag}", f"https://gator{self.tag}.edu")
+        out = self.saved(self.plain(f"Gator Soil Department {self.tag}", f"https://soils.gator{self.tag}.edu",
+                                    parent=f"Gator University {self.tag}"))
+        self.assertEqual(out["outcome"], "directory")
+        self.assertNotEqual(out["record_id"], parent)
+        self.assertEqual(self.get("SELECT type, to_record_id::text FROM directory.relationship WHERE from_record_id=%s",
+                                  out["record_id"]), ("unit of", parent))
+        self.assertNotIn("kept as text", out["reason"])
+
+    def test_rule_5_same_main_domain_other_name_waits_for_a_person(self):
+        other = self.org(f"Gator Research Center {self.tag}", f"https://research.gator{self.tag}.edu")
+        out = self.saved(self.plain(f"Gator Soil Department {self.tag}", f"https://soils.gator{self.tag}.edu"))
+        self.assertEqual(out["outcome"], "not_saved")
+        self.assertIn(f"same main website (gator{self.tag}.edu)", out["reason"])
+        self.assertEqual(self.get("SELECT count(*) FROM directory.review_item WHERE other_record_id=%s", other)[0], 1)
+
+    def test_rule_6_a_blog_address_never_makes_two_organizations_one(self):
+        self.org(f"Gator Extension {self.tag}", f"https://blogs.gator{self.tag}.edu/extension")
+        for name, site in ((f"Soil Outreach Office {self.tag}", f"https://blogs.gator{self.tag}.edu/extension"),
+                           (f"Turfgrass Program {self.tag}", f"https://gator{self.tag}.edu/news/soil")):
+            out = self.saved(self.plain(name, site))
+            self.assertEqual(out["outcome"], "directory")
+            self.assertEqual(self.get("SELECT name FROM directory.record WHERE record_id=%s", out["record_id"])[0], name)
+
+    def test_the_data_feed_reads_the_same_rules(self):
+        """The Data Feed's matching uses the same Matcher: a unit on its parent's domain is new."""
+        from src.datafeed.matching import Matcher
+        parent = self.org(f"Gator University {self.tag}", f"https://gator{self.tag}.edu")
+        with psycopg.connect(URL, options="-c search_path=directory,extensions,public") as conn:
+            found = Matcher(conn).actor({"name": f"Gator Soil Department {self.tag}", "state_code": "CA",
+                                         "website": f"https://soils.gator{self.tag}.edu",
+                                         "parent_name": f"Gator University {self.tag}"})
+        self.assertEqual((found["kind"], found["unit_of"]["entity_id"]), ("new", parent))
+
     def test_a_viewer_saves_nothing(self):
         self.db.execute("UPDATE directory.app_user SET role = 'viewer' WHERE user_id = %s", (self.user,))
         out = mw.save([("actor", self.card(), "Water")], map_id="m9", map_name="x")[0]

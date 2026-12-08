@@ -28,7 +28,7 @@ import re
 import psycopg
 from psycopg.rows import dict_row
 
-from src.datafeed.matching import Matcher, domain
+from src.datafeed.matching import Matcher, core_name, domain
 from src.db import get_connection
 from src.directory_writes import acting
 from src.map_agent.actor_profile import LEGACY_CATEGORIES, region_for
@@ -197,10 +197,13 @@ def columns(cur, kind: str, entity: dict) -> dict:
 
 
 # ----------------------------------------------------------------------- who is who
-def _match(matcher: Matcher, kind: str, cols: dict) -> dict:
+def _match(matcher: Matcher, kind: str, cols: dict, entity: dict) -> dict:
     if kind == "actor":
-        return matcher.flag("actor", matcher.actor({"name": cols["name"], "website": cols.get("website"),
-                                                    "alternate_names": cols.get("other_names") or []}))
+        parents = [_text(r.get("organization_name")) for r in _relationships(entity)
+                   if (_text(r.get("relationship")) or "").casefold() in ("unit of", "operated by")]
+        return matcher.flag("actor", matcher.actor({
+            "name": cols["name"], "website": cols.get("website"), "state_code": cols.get("state"),
+            "alternate_names": cols.get("other_names") or [], "parents": [p for p in parents if p]}))
     if kind == "event":
         return matcher.flag("event", matcher.event({"name": cols["name"], "start_date": cols.get("start_date")}))
     return matcher.flag("person", matcher.person({"name": cols["full_name"],
@@ -235,8 +238,13 @@ def _plan(cur, matcher, kind, entity) -> dict:
     name = cols.get("full_name" if kind == "person" else "name")
     if not name:
         return {"outcome": NOT_SAVED, "action": "refused", "reason": "It has no name."}
-    match = _match(matcher, kind, cols)
+    match = _match(matcher, kind, cols, entity)
     links, missing = _links(matcher, kind, entity, cols)
+    unit_of = match.get("unit_of")
+    if unit_of and not any(l.other_record_id == unit_of["entity_id"] for l in links):
+        # Its parent shares its website (8 Dec 2026): its own record, linked to the parent.
+        links.append(w.Link(type="unit of", other_record_id=unit_of["entity_id"]))
+        missing = [m for m in missing if core_name(m) != core_name(unit_of["name"])]
     plan = {"columns": cols, "match": match, "links": links, "missing": missing}
     if match.get("pending_deletion"):
         d = match["pending_deletion"]
