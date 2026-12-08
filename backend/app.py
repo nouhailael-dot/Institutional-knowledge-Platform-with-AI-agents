@@ -71,6 +71,12 @@ logger = logging.getLogger(__name__)
 
 @lru_cache(maxsize=1)
 def map_store():
+    """The maps: in the new database (request / run / run_item, 8 Dec 2026) when the
+    platform runs on it, else the local SQLite file."""
+    from src.db import DATABASE_SCHEMA
+    if DATABASE_SCHEMA == "directory":
+        from src.map_agent.pg_run_store import PgRunStore
+        return PgRunStore()
     return RunStore()
 
 
@@ -1292,7 +1298,8 @@ def map_save_verified(job_id: str, payload: SaveRequest):
         for pick, outcome in zip(payload.records, results):
             review.mark_saved(result, workflow, pick.name, pick.website, pick.kind,
                               {"outcome": outcome["outcome"], "reason": outcome["reason"],
-                               "by": uploader, "at": when})
+                               "by": uploader, "at": when,
+                               **({"record_id": outcome["record_id"]} if outcome.get("record_id") else {})})
         return result, workflow
     try:
         map_store().edit_result(job_id, change)

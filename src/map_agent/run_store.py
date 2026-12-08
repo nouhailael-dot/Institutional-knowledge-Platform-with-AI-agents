@@ -494,6 +494,8 @@ class RunContext:
 
     def checkpoint(self, result):
         # Save already-returned evidence even after Stop was pressed.
+        if hasattr(self.store, "_checkpoint"):           # the new database's store (8 Dec 2026)
+            return self.store._checkpoint(self.id, self.attempt, result)
         with self.store.connect() as db:
             db.execute("UPDATE runs SET result=?,updated=? WHERE id=? AND attempt=?",
                        (json.dumps(result), time.time(), self.id, self.attempt))
