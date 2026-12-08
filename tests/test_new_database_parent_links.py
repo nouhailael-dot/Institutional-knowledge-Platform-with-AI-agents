@@ -1,8 +1,8 @@
-"""Migration 010 (parent links): a unit is linked to the organization its Parent Organization
+"""Migration 011 (parent links): a unit is linked to the organization its Parent Organization
 or Operated By names, in any loading order, never by guess (meeting of 8 Dec 2026).
 
 Runs only when PARENT_LINKS_TEST_DATABASE_URL names a LOCAL copy of the new database with
-migrations 000-006, 009 and 010 and the rehearsal sample (UC Davis); skipped otherwise. Every
+migrations 000-011 and the rehearsal sample (UC Davis); skipped otherwise. Every
 scenario runs inside one transaction that is rolled back.
 """
 import os
@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 URL = os.environ.get("PARENT_LINKS_TEST_DATABASE_URL")
-SCENARIOS = Path(__file__).parent / "sql" / "new_database_010_parent_links.sql"
+SCENARIOS = Path(__file__).parent / "sql" / "new_database_011_parent_links.sql"
 
 
 @pytest.mark.skipif(not URL, reason="needs PARENT_LINKS_TEST_DATABASE_URL (local copy)")

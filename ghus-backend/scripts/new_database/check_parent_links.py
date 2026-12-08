@@ -1,7 +1,7 @@
 """Parent links after a load: which Parent Organization and Operated By values became links,
-and which did not and why (migration 010, 8 Dec 2026).
+and which did not and why (migration 011, 8 Dec 2026).
 
-Migration 010 links a unit to its parent by itself as the organizations are written, in any
+Migration 011 links a unit to its parent by itself as the organizations are written, in any
 order. This script only reports, from directory.parent_link_check:
     Linked / Linked by hand
     No organization with this name        - the parent is not in the directory (yet)
@@ -70,7 +70,7 @@ def main():
             cur.execute("SET TRANSACTION READ ONLY")
         cur.execute("SELECT to_regclass('directory.parent_link_check')")
         if cur.fetchone()[0] is None:
-            sys.exit("directory.parent_link_check does not exist: migration 010 is not applied.")
+            sys.exit("directory.parent_link_check does not exist: migration 011 is not applied.")
         if args.relink:
             cur.execute("SET LOCAL directory.agent = 'Parent link rule (relink)'")
             cur.execute("""SELECT count(*) FROM (SELECT directory.link_from_fields(record_id)

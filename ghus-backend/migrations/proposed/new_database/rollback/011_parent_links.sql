@@ -1,8 +1,8 @@
--- Rollback of migration 010 (parent links): removes the links the rule made (a link a
+-- Rollback of migration 011 (parent links): removes the links the rule made (a link a
 -- person or an agent made stays), then the rule itself. Their change_log rows stay:
 -- history is never changed.
 BEGIN;
-SET LOCAL directory.agent = 'Rollback 010 (parent links)';
+SET LOCAL directory.agent = 'Rollback 011 (parent links)';
 
 DROP TRIGGER organization_parent_links ON directory.organization;
 DROP TRIGGER record_parent_links ON directory.record;
