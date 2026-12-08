@@ -108,6 +108,13 @@
 /* The numbered boxes of the Light Pull layout. */
 .review-section{border-top:1px solid var(--line);padding-top:17px;margin-top:17px}
 .review-section h3{display:flex;align-items:center;gap:10px;font-size:15px;margin:0 0 12px}
+.review-section.review-deep{border:1px solid var(--accent);padding:13px 15px;margin-top:22px}
+.review-section.review-deep h3{margin:0 0 4px}
+.review-section.review-deep > div{flex:1 1 320px}
+.review-section.review-deep > .review-deep-record{flex:1 1 100%;background:var(--surface);border-radius:8px;padding:12px 14px}
+.review-deep-record .review-hint{margin:0 0 8px}
+.review-deep-record textarea{width:100%;font:inherit;padding:8px 10px;border:1px solid var(--line-strong,var(--line));border-radius:6px;resize:vertical}
+.review-deep-actions{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px}
 .review-section h4{margin:16px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .review-step{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:var(--accent-soft);color:var(--accent-ink);font-size:12px;font-weight:700;flex:none}
 .review-section summary{cursor:pointer;font-weight:650;display:flex;align-items:center;gap:10px}
@@ -162,6 +169,15 @@
    to the bottom - no longer pinned to the screen from the start. */
 .review-footer{position:static;display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin:18px -20px -84px;padding:14px 20px;background:var(--surface);border-top:1px solid var(--line-strong,var(--line));border-radius:0 0 10px 10px}
 .btn.danger{background:#b42318;color:white;border-color:#b42318}
+/* 7 Dec 2026: Review's buttons are the platform's buttons (Monitor and Update, Data
+   Feed): a full-height orange button, and the white outlined one beside it - not
+   the bare .btn, which has no height of its own and showed as a thin pill. */
+.review-page .btn{min-height:40px;padding:0 22px;font-size:15px;display:inline-flex;
+  align-items:center;justify-content:center;gap:6px;border:1px solid var(--accent)}
+.review-page .btn.ghost{background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);box-shadow:none}
+.review-page .btn.ghost:hover:not(:disabled){border-color:var(--accent);color:var(--accent-ink)}
+.review-page .btn.danger{border-color:#b42318}
+.review-page .btn:disabled{opacity:.5;cursor:not-allowed;transform:none;box-shadow:none}
 /* Decision buttons (5 Nov 2026): white outlined, Verify in the platform orange. */
 .review-act{min-width:92px;padding:10px 22px;border:1px solid var(--line-strong,#d9d9d9);border-radius:8px;
   background:var(--surface,#fff);color:var(--ink,#1f1f1f);font:inherit;font-size:16px;font-weight:500;
