@@ -659,7 +659,10 @@ def test_same_date_near_miss_event_title_routes_to_review():
         {"title": "AI & Climate Summit 2026", "start_date": "2026-09-22"}
     )
     candidates = [
-        {"event_id": candidate_id, "name": "AI and Climate Summit 2026", "next_date": "2026-09-22"}
+        # "&" and "and", or one letter, do not make two names under the one duplicate
+        # rule (8 Dec 2026); a name with one word more on the same day is the near
+        # miss a person decides.
+        {"event_id": candidate_id, "name": "AI and Climate Policy Summit 2026", "next_date": "2026-09-22"}
     ]
 
     decision = route_event(record, candidates, thresholds=Thresholds(high=0.75, low=0.25))
@@ -667,7 +670,7 @@ def test_same_date_near_miss_event_title_routes_to_review():
     assert decision.zone == "review"
     assert decision.target_entity_id == candidate_id
     assert decision.metadata["staged_title"] == "AI & Climate Summit 2026"
-    assert decision.metadata["candidate_title"] == "AI and Climate Summit 2026"
+    assert decision.metadata["candidate_title"] == "AI and Climate Policy Summit 2026"
     assert decision.metadata["shared_start_date"] == "2026-09-22"
 
 
@@ -690,38 +693,22 @@ def test_same_event_title_with_different_start_date_does_not_fuzzy_match():
     assert decision.target_entity_id is None
 
 
-def test_event_fuzzy_review_threshold_is_read_from_config(tmp_path):
-    config_dir = tmp_path / "agents" / "config"
-    config_dir.mkdir(parents=True)
+def test_events_follow_the_one_duplicate_rule():
+    """8 Dec 2026: one rule for every path (agents.common.same_record), no per-path
+    threshold. "&" and "and" are one name; dates a few days apart wait for a person;
+    another year is another edition."""
     record = normalize_event_record(
         {"title": "AI & Climate Summit 2026", "start_date": "2026-09-22"}
     )
-    candidates = [
-        {
-            "event_id": str(uuid.uuid4()),
-            "name": "AI and Climate Summit 2026",
-            "next_date": "2026-09-22",
-        }
-    ]
+    held = {"event_id": str(uuid.uuid4()), "name": "AI and Climate Summit 2026",
+            "next_date": "2026-09-22"}
+    thresholds = Thresholds(high=0.75, low=0.25)
 
-    (config_dir / "sources.yaml").write_text(
-        json.dumps({"routing": {"event_fuzzy_review_threshold": 0.99}}),
-        encoding="utf-8",
-    )
-    strict = route_event(
-        record, candidates, thresholds=Thresholds(high=0.75, low=0.25), project_root=tmp_path
-    )
-
-    (config_dir / "sources.yaml").write_text(
-        json.dumps({"routing": {"event_fuzzy_review_threshold": 0.80}}),
-        encoding="utf-8",
-    )
-    permissive = route_event(
-        record, candidates, thresholds=Thresholds(high=0.75, low=0.25), project_root=tmp_path
-    )
-
-    assert strict.zone == "create"
-    assert permissive.zone == "review"
+    assert route_event(record, [held], thresholds=thresholds).zone == "absorb"
+    near = {**held, "next_date": "2026-09-25"}
+    assert route_event(record, [near], thresholds=thresholds).zone == "review"
+    other_year = {**held, "name": "AI and Climate Summit 2025", "next_date": "2025-09-23"}
+    assert route_event(record, [other_year], thresholds=thresholds).zone == "create"
 
 
 def test_staging_same_run_twice_is_idempotent():
@@ -905,7 +892,7 @@ def test_event_review_route_writes_event_review_queue_row():
         [
             {
                 "event_id": candidate_id,
-                "name": "AI and Climate Summit 2026",
+                "name": "AI and Climate Policy Summit 2026",
                 "next_date": "2026-09-22",
             }
         ],

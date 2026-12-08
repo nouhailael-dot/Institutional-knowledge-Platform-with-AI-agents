@@ -168,7 +168,6 @@ def test_shipped_sources_config_parses_as_yaml_and_has_required_sources():
         "cost",
         "event_qualification",
         "open_web_discovery",
-        "routing",
         "sources",
     ]
     qualification = dict(config["event_qualification"])

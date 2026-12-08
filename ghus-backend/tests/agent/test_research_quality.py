@@ -165,10 +165,15 @@ def test_an_acronym_or_a_unit_on_its_parents_site_goes_to_review_never_merged():
     unit = route_actor({"name": "ASU Water Innovation Center",
                         "website": "https://asu.edu/centers/water"}, _NoResolver(), [university])
     assert unit.zone == "review" and unit.metadata["match_rule"] == "same_site_other_unit"
-    # The same organisation on its own site (any page of it) is still appended.
-    same = _exact_actor_matches({"name": "Other Name", "website": "https://asu.edu/about"},
+    # The same organisation on its own front or "about" page is still appended.
+    same = _exact_actor_matches({"name": "ASU", "website": "https://asu.edu/about"},
                                 [university])
     assert same[0]["_match_rule"] == "website_domain"
+    # 8 Dec 2026, the one duplicate rule: an unrelated name on that page waits for
+    # a person instead.
+    other = route_actor({"name": "Other Name", "website": "https://asu.edu/about"},
+                        _NoResolver(), [university])
+    assert other.zone == "review" and other.metadata["match_rule"] == "same_website_other_name"
 
 
 def test_a_find_waiting_in_review_is_not_read_again():

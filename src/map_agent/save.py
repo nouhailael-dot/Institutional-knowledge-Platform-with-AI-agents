@@ -164,6 +164,8 @@ def _contract_record(kind: str, entity: dict, sector: str) -> dict:
             "category_note": _clean(entity.get("category_note")),
             "description": _clean(entity.get("description")),
             "primary_sector": sector,
+            # A card found under several sectors keeps them all (8 Dec 2026).
+            "additional_sectors": "; ".join(_other_sectors(entity, sector)),
             "city": _clean(entity.get("location_city")),
             "state_code": _clean(entity.get("state")),
             "country": _clean(entity.get("country")),
@@ -185,7 +187,7 @@ def _contract_record(kind: str, entity: dict, sector: str) -> dict:
             "end_date": _us_day(entity.get("end_date")),
             "event_format": _FORMATS.get(_clean(entity.get("event_format")).casefold(), ""),
             "venue": venue, "city": city, "state_code": state, "country": country,
-            "sectors": sector,
+            "sectors": "; ".join(x for x in (sector, *_other_sectors(entity, sector)) if x),
             "themes": _clean(entity.get("thematic_focus")),
             "description": _clean(entity.get("description")),
             "website": _clean(entity.get("website")),
@@ -208,8 +210,27 @@ def _contract_record(kind: str, entity: dict, sector: str) -> dict:
     }.items() if v}
 
 
+def _other_sectors(entity: dict, sector: str) -> list[str]:
+    """The other GHUS sectors a merged card was found under (``_other_sectors``,
+    set by the save from the card's own sector list), the primary aside."""
+    return [s for s in entity.get("_other_sectors") or [] if s and s != sector]
+
+
+def named_sectors(text, sectors: list[dict]) -> list[str]:
+    """Every GHUS sector a card's sector list names, in the order written."""
+    at = {}
+    for part in str(text or "").split(";"):
+        label = _named_sector(part, sectors, first=True)
+        if label and label not in at:
+            at[label] = len(at)
+    return list(at)
+
+
 def _check_outcome(row) -> tuple[str, str]:
     """What saving would do with one checked record."""
+    if row["status"] == "merged":
+        # Two cards of one save that are one record (the one duplicate rule).
+        return DIRECTORY, "The same record as another card in this save; the two are saved as one."
     if row["status"] == "invalid":
         return NOT_SAVED, "Needs: " + "; ".join(e.split(": ", 1)[-1] for e in row["errors"])[:400]
     if row["status"] == "waiting":
@@ -239,7 +260,8 @@ def check(service, picks: list[tuple[str, dict, str]]) -> list[dict]:
         for (index, entity, _), row in zip(group, preview["rows"]):
             outcome, reason = _check_outcome(row)
             out.append({"index": index, "kind": kind, "outcome": outcome, "reason": reason,
-                        "preview_id": preview["preview_id"], "row_number": row["row_number"]})
+                        "preview_id": preview["preview_id"], "row_number": row["row_number"],
+                        "merged_into": row.get("merged_into")})
     return sorted(out, key=lambda r: r["index"])
 
 
@@ -254,7 +276,8 @@ def save(service, picks: list[tuple[str, dict, str]], *, uploader: str, map_name
     results = {r["index"]: {**r} for r in checked}
     name = import_name(map_name)
     for kind in KINDS:
-        rows = [r for r in checked if r["kind"] == kind and r["outcome"] != NOT_SAVED]
+        rows = [r for r in checked if r["kind"] == kind and r["outcome"] != NOT_SAVED
+                and not r.get("merged_into")]
         if not rows:
             continue
         # Stored in the directory by the approved admission path (the Data
@@ -288,6 +311,15 @@ def save(service, picks: list[tuple[str, dict, str]], *, uploader: str, map_name
                 result.update(outcome=NOT_SAVED, reason=waits)
             else:
                 result.update(outcome=DIRECTORY, reason="")
+        # A card merged into another card of this save goes where that card went.
+        by_row = {r["row_number"]: results[r["index"]] for r in rows}
+        for r in checked:
+            kept = by_row.get(r.get("merged_into")) if r["kind"] == kind else None
+            if kept is not None:
+                results[r["index"]].update(
+                    outcome=kept["outcome"],
+                    reason=kept["reason"] or "The same record as another card in this save; "
+                                             "saved as one with it.")
     return [results[i] for i in sorted(results)]
 
 

@@ -440,19 +440,68 @@ class RowChecker:
         return next((i["label"] for i in self.vocab.get(vocab) or [] if i["code"] == code), code)
 
 
-def file_duplicates(record_type: str, results: list[RowResult]) -> None:
-    """Mark the second and later copies of the same record inside one file."""
-    from src.datafeed.matching import identity_keys
+def _empty(value: Any) -> bool:
+    return value is None or value == "" or value == [] or value == {}
 
-    first: dict[str, int] = {}
-    for result in results:
-        if result["errors"]:
+
+def merge_payload(record_type: str, kept: dict[str, Any], extra: dict[str, Any]) -> list[str]:
+    """Fold ``extra`` (a later copy of the same record) into ``kept``: an empty field
+    takes the copy's value, lists gain what only the copy had, and the copy's own
+    name becomes an other name. Sectors are added, never swapped: the kept row's
+    sector stays primary (GHUS, 8 Dec 2026). Returns the sectors added."""
+    from src import same_record
+
+    sectors_before = list(kept.get("sector_codes") or [])
+    for key, value in extra.items():
+        if _empty(value) or key == "name":
             continue
-        for key in identity_keys(record_type, result["payload"]):
-            if key in first:
-                result["errors"].append(f"Row {result['row_number']}: same record as row "
-                                        f"{first[key]} ({key.split('|', 1)[0]}).")
-                break
-        else:
-            for key in identity_keys(record_type, result["payload"]):
-                first.setdefault(key, result["row_number"])
+        current = kept.get(key)
+        if _empty(current):
+            kept[key] = value
+        elif isinstance(current, list) and isinstance(value, list):
+            kept[key] = current + [v for v in value if v not in current]
+    sectors, added = same_record.add_sectors(sectors_before, extra.get("sector_codes") or [])
+    if sectors:
+        kept["sector_codes"] = sectors
+    if record_type == "actor":
+        name = str(extra.get("name") or "").strip()
+        known = [kept.get("name"), *(kept.get("alternate_names") or [])]
+        if name and same_record.org_key(name) not in {same_record.org_key(n) for n in known}:
+            kept["alternate_names"] = [*(kept.get("alternate_names") or []), name]
+    return added
+
+
+def file_duplicates(record_type: str, results: list[RowResult]) -> None:
+    """Rows of one file that are one record, by the one duplicate rule (8 Dec 2026).
+
+    The same record twice: the later row is merged into the first (``merged_into``)
+    and is not sent on its own. Maybe the same: both rows stay, and the later one
+    says so; Review decides. Another edition of an event is its own record.
+    """
+    from src import same_record
+
+    live = [r for r in results if not r["errors"]]
+    payloads = [r["payload"] for r in live]
+    root: dict[int, int] = {}
+    flagged: set[int] = set()
+    for left, right, verdict in same_record.pairs(record_type, payloads):
+        if right in root:
+            continue
+        keep = root.get(left, left)
+        later, first = live[right], live[keep]
+        if verdict.outcome == same_record.SAME and (
+                keep == left or same_record.compare(record_type, payloads[keep],
+                                                    payloads[right]).outcome == same_record.SAME):
+            root[right] = keep
+            added = merge_payload(record_type, first["payload"], later["payload"])
+            later["merged_into"] = first["row_number"]
+            later["warnings"].append(
+                f"Row {later['row_number']}: the same record as row {first['row_number']} "
+                f"({verdict.reason}); merged into it.")
+            note = f"Row {first['row_number']}: row {later['row_number']} is the same record and was merged into it"
+            first["warnings"].append(note + (f"; sectors added: {', '.join(added)}." if added else "."))
+        elif verdict.outcome in (same_record.SAME, same_record.POSSIBLE) and right not in flagged:
+            flagged.add(right)
+            later["warnings"].append(
+                f"Row {later['row_number']}: may be the same record as row "
+                f"{live[left]['row_number']} ({verdict.reason}). Both are kept; Review decides.")

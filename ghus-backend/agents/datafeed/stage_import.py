@@ -155,17 +155,24 @@ def _day(value: Any, label: str) -> str | None:
 
 
 def domain_of(url: str | None) -> str | None:
-    from agents.discovery.search.actor_quality import registrable_domain
+    """The website: its whole host, never the university's domain (the one duplicate
+    rule, 8 Dec 2026: two units of one university are two websites)."""
+    from agents.common import same_record
 
-    return registrable_domain(url) if url else None
+    return same_record.site(url) or None
 
 
 def natural_key(record_type: str, payload: Mapping[str, Any]) -> str:
     """One identity key per record, the same however often it is sent."""
     if record_type == "actor":
-        domain = domain_of(payload.get("website"))
-        if domain:
-            return f"actor|{domain}"
+        from agents.common import same_record
+
+        website = payload.get("website")
+        if same_record.site(website):
+            # A front page speaks for its whole site; a deeper page ("asu.edu/centers/
+            # water") is one unit of it, and two units are two records.
+            return (f"actor|{same_record.site(website)}" if same_record.is_front_page(website)
+                    else f"actor|{same_record.page(website)}")
         return f"actor|{slug(payload.get('name'))}|{_clean(payload.get('state_code')).upper()}"
     if record_type == "event":
         return f"{slug(payload.get('name'))}|{payload.get('start_date') or 'undated'}"
@@ -548,12 +555,17 @@ def check_batch(session, batch: Mapping[str, Any]) -> dict[str, Any]:
             keys.append(nkey)
         rows_out.append({"row_number": row.get("row_number"), "natural_key": nkey,
                          "errors": problems, "warnings": [], "outcome": None})
-    seen: dict[str, Any] = {}
-    for out in rows_out:
-        if out["natural_key"] and out["natural_key"] in seen:
-            out["errors"].append(f"Same record as row {seen[out['natural_key']]}.")
-        elif out["natural_key"]:
-            seen[out["natural_key"]] = out["row_number"]
+    # Two rows of one batch that are one record, by the one duplicate rule (8 Dec
+    # 2026). The platform merges them before sending; anything else is refused here.
+    from agents.common import same_record
+
+    live = [(out, dict(row.get("payload") or {})) for row, out in zip(batch["rows"], rows_out)
+            if out["natural_key"]]
+    copies: set[int] = set()
+    for left, right, verdict in same_record.pairs(record_type, [p for _, p in live]):
+        if verdict.outcome == same_record.SAME and right not in copies and left not in copies:
+            copies.add(right)
+            live[right][0]["errors"].append(f"Same record as row {live[left][0]['row_number']}.")
     waiting = pending_keys(session, record_type, keys)
     match_table = record_type
     match_ids = [str((row.get("match") or {}).get("entity_id") or "") for row in batch["rows"]]
@@ -830,17 +842,25 @@ def admit_verified(session, batch: Mapping[str, Any], result: Mapping[str, Any])
     return outcomes
 
 
+_PREVIEW = object()
+
+
 def directory_decision(batch: Mapping[str, Any], batch_key: str, row: Mapping[str, Any],
-                       sent: Mapping[str, Any]) -> tuple[dict, dict | None]:
+                       sent: Mapping[str, Any], same_as: Any = _PREVIEW) -> tuple[dict, dict | None]:
     """The admission decision storing one staged record in the directory.
 
-    A record matching one already in the directory updates it (same_existing); any
-    other one is created. A new organization is verified as a labelled GHUS import.
+    A record the final check calls the same as one already in the directory
+    (``same_as``, its id) updates it (same_existing); any other one (``same_as``
+    None) is created. A new organization is verified as a labelled GHUS import.
+    Left out, ``same_as`` is the preview's match.
     """
     entity = batch["record_type"]
     uploader = _clean(batch.get("uploaded_by"))
     match = sent.get("match") or {}
-    same = match.get("kind") == "existing" and str(match.get("entity_id") or "").strip()
+    if same_as is _PREVIEW:
+        same_as = (str(match.get("entity_id") or "").strip() or None
+                   if match.get("kind") == "existing" else None)
+    same = bool(same_as)
     decision = {
         "entity_type": entity, "decision_kind": "same_existing" if same else "new",
         "source_ref": {"table": row["source_table"], "id": row["source_id"]},
@@ -851,7 +871,7 @@ def directory_decision(batch: Mapping[str, Any], batch_key: str, row: Mapping[st
         "ghus_notes": _clean((sent.get("payload") or {}).get("ghus_notes")) or None,
     }
     if same:
-        decision["target_id"] = str(match["entity_id"])
+        decision["target_id"] = str(same_as)
     verification = ({"by": uploader, "reason": import_reason(batch, row.get("row_number"))}
                     if entity == "actor" and not same else None)
     return decision, verification
@@ -868,7 +888,7 @@ def admit_directory(session, batch: Mapping[str, Any], result: Mapping[str, Any]
     transaction, idempotent on the batch and row): a record the writer refuses is
     reported with the reason and the others stand.
     """
-    from agents.review.admission import apply_review_decision
+    from agents.review.admission import apply_review_decision, directory_route
 
     by_row = {row.get("row_number"): row for row in batch["rows"]}
     outcomes = []
@@ -876,9 +896,19 @@ def admit_directory(session, batch: Mapping[str, Any], result: Mapping[str, Any]
         if row.get("outcome") != "staged":
             continue
         sent = by_row.get(row.get("row_number")) or {}
-        decision, verification = directory_decision(batch, result["batch_key"], row, sent)
         item = {"row_number": row.get("row_number"), "source_id": row.get("source_id")}
         try:
+            # The one duplicate rule decides here, not the preview (8 Dec 2026): the
+            # same record updates it, maybe-the-same waits for a person.
+            verdict, target = directory_route(session, batch["record_type"],
+                                              row["source_table"], row["source_id"])
+            session.rollback()  # the check only read; the writer opens its own transaction
+            if verdict == "possible":
+                outcomes.append({**item, "outcome": "possible_duplicate",
+                                 "reason": HELD_FOR_A_PERSON})
+                continue
+            decision, verification = directory_decision(
+                batch, result["batch_key"], row, sent, same_as=target if verdict == "same" else None)
             done = apply_review_decision(session, decision, import_verification=verification)
             if done.get("promotion_action") == "queued_for_review":
                 # The writer held it for a person: nothing was stored or updated. Its id is

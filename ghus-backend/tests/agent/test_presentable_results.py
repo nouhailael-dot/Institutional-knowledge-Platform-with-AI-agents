@@ -77,20 +77,22 @@ def test_promotion_writes_the_bio_else_the_description_to_the_person(monkeypatch
 
 
 def test_one_event_is_staged_once_however_its_pages_spell_it():
-    from agents.discovery.quality_gates import event_name_key, same_event
+    from agents.common.same_record import event_key
+    from agents.discovery.quality_gates import same_event
 
     official = {"title": "2027 WateReuse Symposium", "start_date": "2027-03-01",
                 "source_url": "https://watereuse.org/news-events/conferences/2027-watereuse-symposium/"}
     # Measured 2026-10-28: staged six times in three runs.
-    assert same_event({**official, "title": "anything"},
-                      {"name": "x", "source_url": "https://www.watereuse.org/news-events/"
-                                                  "conferences/2027-watereuse-symposium"})
+    assert same_event({**official, "title": "WateReuse Symposium"},
+                      {"name": "2027 WaterReuse Symposium",
+                       "source_url": "https://www.watereuse.org/news-events/"
+                                     "conferences/2027-watereuse-symposium"})
     assert same_event({"title": "2027 WaterReuse Symposium", "start_date": "2027-03-01",
                        "source_url": "https://allianceforwaterefficiency.org/2027-waterreuse-symposium"},
                       official)
     assert same_event({"title": "WateReuse Symposium 2027 (42nd Annual)", "start_date": "2027-03-01",
                        "source_url": "https://emitree.com/conferences/watereuse-symposium"}, official)
-    assert event_name_key("WateReuse Symposium 2027 (42nd Annual)") == "watereusesymposium"
+    assert event_key("WateReuse Symposium 2027 (42nd Annual)") == "watereuse symposium"
     # Another edition, another series, or a name alone without dates: not the same.
     assert not same_event({**official, "start_date": "2028-03-06", "source_url": "u1"},
                           {**official, "source_url": "u2"})
@@ -100,6 +102,10 @@ def test_one_event_is_staged_once_however_its_pages_spell_it():
                           {"name": "2027 WateReuse Symposium", "source_url": "u2"})
     assert same_event({"title": "2027 WateReuse Symposium", "source_url": "u1"},
                       {"name": "WateReuse Symposium", "source_url": "u2"})
+    # 8 Dec 2026, the one duplicate rule: two events read from one listing page
+    # are two events, not one.
+    assert not same_event({"title": "Water Week", "source_url": "https://x.org/events/"},
+                          {"name": "Desalination Forum", "source_url": "https://x.org/events"})
 
 
 def test_an_update_reads_actors_whose_sites_answer_before_one_that_refused(monkeypatch):

@@ -86,6 +86,8 @@ STATUS_LABELS = {
     "invalid": "Needs correction", "new": "New record", "existing": "Matches an existing record",
     "possible": "Possible duplicate", "waiting": "Already waiting in Review",
     "deleted": "Matches a deleted record",
+    # The same record as an earlier row of the file: merged into it (8 Dec 2026).
+    "merged": "Merged into another row",
 }
 
 
@@ -224,8 +226,10 @@ class DataFeedService:
             if (extras or {}).get(result["row_number"]) and isinstance(result.get("payload"), dict):
                 result["payload"][MAP_FACTS] = extras[result["row_number"]]
         matcher_notes: list[str] = list(notes or [])
-        self._match(record_type, results, matcher_notes)
+        # Rows of the file that are one record become one first, so the Directory is
+        # checked once, with everything the copies said (the one duplicate rule).
         validate.file_duplicates(record_type, results)
+        self._match(record_type, results, matcher_notes)
         backend = self._backend_check(record_type, method, results, file_info)
         if backend.get("message"):
             matcher_notes.append(backend["message"])
@@ -241,7 +245,7 @@ class DataFeedService:
             with self.connect() as conn:
                 matcher = matching.Matcher(conn)
                 for result in results:
-                    if result["errors"]:
+                    if result["errors"] or result.get("merged_into"):
                         continue
                     payload = result["payload"]
                     if record_type == "actor" and payload.get("parent_name"):
@@ -286,7 +290,7 @@ class DataFeedService:
         }
 
     def _backend_check(self, record_type, method, results, file_info) -> dict[str, Any]:
-        valid = [r for r in results if not r["errors"]]
+        valid = [r for r in results if not r["errors"] and not r.get("merged_into")]
         if not valid:
             return {"checked": False}
         if not self.bridge.configured:
@@ -315,6 +319,8 @@ class DataFeedService:
             match = result.get("match") or {"kind": "new"}
             if result["errors"]:
                 status = "invalid"
+            elif result.get("merged_into"):
+                status = "merged"
             elif result.get("backend_outcome") == "already_awaiting_review":
                 status = "waiting"
             elif match.get("pending_deletion"):
@@ -328,17 +334,20 @@ class DataFeedService:
             rows.append({"row_number": result["row_number"], "status": status,
                          "errors": result["errors"], "warnings": result["warnings"],
                          "missing": result["missing"], "match": match,
+                         "merged_into": result.get("merged_into"),
                          "payload": result["payload"], "values": result["values"]})
         counts = {
             "total": len(rows),
-            "valid": sum(r["status"] != "invalid" for r in rows),
+            "valid": sum(r["status"] not in ("invalid", "merged") for r in rows),
+            "merged": sum(r["status"] == "merged" for r in rows),
             "needs_correction": sum(r["status"] == "invalid" for r in rows),
             "possible_duplicates": sum(r["status"] == "possible" for r in rows),
             "existing_matches": sum(r["status"] == "existing" for r in rows),
             "new": sum(r["status"] == "new" for r in rows),
             "already_waiting": sum(r["status"] == "waiting" for r in rows),
             "deleted_matches": sum(r["status"] == "deleted" for r in rows),
-            "missing_optional": sum(bool(r["missing"]) for r in rows if r["status"] != "invalid"),
+            "missing_optional": sum(bool(r["missing"]) for r in rows
+                                    if r["status"] not in ("invalid", "merged")),
         }
         backend = backend or {}
         stageable = counts["valid"] - counts["already_waiting"] - counts["deleted_matches"]
@@ -532,7 +541,7 @@ class DataFeedService:
         held_deleted = [{"row_number": r["row_number"], "outcome": "not_stored",
                          "reason": pending_deletion_note(r["match"])}
                         for r in preview["rows"] if r["status"] == "deleted"]
-        send = [r for r in preview["rows"] if r["status"] not in ("invalid", "deleted")]
+        send = [r for r in preview["rows"] if r["status"] not in ("invalid", "deleted", "merged")]
         results = [{"row_number": r["row_number"], "payload": r["payload"], "values": r["values"],
                     "match": r["match"], "warnings": r["warnings"]} for r in send]
         batch = self._batch(

@@ -1198,7 +1198,9 @@ def test_duplicate_urls_collapse_before_triage_and_keep_all_queries(monkeypatch,
     assert store.candidates[0].query == "q1 | q2"
 
 
-def test_four_accepted_urls_on_one_domain_collapse_to_one():
+def test_accepted_urls_on_one_website_collapse_to_one():
+    """One organization per website in a run; a website is the whole host
+    (the one duplicate rule, 8 Dec 2026), so a subdomain is another site."""
     candidates = [
         _accepted_actor_candidate("https://ccst.us/about", score=0.4),
         _accepted_actor_candidate("https://ccst.us/programmes", score=0.8),
@@ -1208,15 +1210,17 @@ def test_four_accepted_urls_on_one_domain_collapse_to_one():
 
     collapsed = search_run._collapse_accepted_actor_domains(candidates)
 
-    assert collapsed == 3
+    assert collapsed == 2
     survivor = candidates[1]
     assert survivor.triage_verdict == "accepted"
-    duplicates = [candidate for candidate in candidates if candidate is not survivor]
+    duplicates = [candidates[0], candidates[2]]
     assert all(candidate.triage_verdict == "duplicate" for candidate in duplicates)
     assert all(candidate.duplicate_of == survivor.candidate_id for candidate in duplicates)
+    assert candidates[3].triage_verdict == "accepted"
 
 
-def test_institutional_subdomains_collapse_together():
+def test_units_on_their_own_subdomains_are_two_organizations():
+    # 8 Dec 2026: EPIC and Urban Labs are two University of Chicago units, not one.
     candidates = [
         _accepted_actor_candidate("https://epic.uchicago.edu/lab", score=0.8),
         _accepted_actor_candidate("https://urbanlabs.uchicago.edu/lab", score=0.7),
@@ -1224,10 +1228,8 @@ def test_institutional_subdomains_collapse_together():
 
     collapsed = search_run._collapse_accepted_actor_domains(candidates)
 
-    assert collapsed == 1
-    assert candidates[0].triage_verdict == "accepted"
-    assert candidates[1].triage_verdict == "duplicate"
-    assert candidates[1].duplicate_of == candidates[0].candidate_id
+    assert collapsed == 0
+    assert [c.triage_verdict for c in candidates] == ["accepted", "accepted"]
 
 
 def test_every_search_result_gets_candidate_row(monkeypatch, tmp_path):

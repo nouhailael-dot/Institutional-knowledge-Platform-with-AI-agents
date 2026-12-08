@@ -1364,7 +1364,9 @@ def _save_picks(job_id: str, records: list[SavePick], service=None):
             raise HTTPException(status_code=404, detail=f"{pick.name} is no longer in this map.")
         sector = pick.sector.strip() or map_save.auto_sector(
             found[0], entities, record.get("description") or "", sectors)
-        picks.append((pick.kind, found[0], sector))
+        # Every other sector the card was found under goes with it (8 Dec 2026).
+        others = [s for s in map_save.named_sectors(found[0].get("sector"), sectors) if s != sector]
+        picks.append((pick.kind, {**found[0], "_other_sectors": others} if others else found[0], sector))
     return picks
 
 

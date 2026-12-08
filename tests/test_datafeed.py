@@ -302,11 +302,29 @@ def test_people_need_an_organisation_a_checkable_link_and_a_real_linkedin():
         **person, "Public LinkedIn URL": "", "Source URL": "https://a.edu/x"})["warnings"])
 
 
-def test_duplicate_rows_in_one_file_are_named():
-    rows = [check("actor", ACTOR, 2), check("actor", {**ACTOR, "Website":
-                                                      "https://www.prairiewaterlab-test.org/x"}, 7)]
+def test_the_same_record_twice_in_one_file_is_merged_and_gains_the_other_sector():
+    """8 Dec 2026, the one duplicate rule: a copy is merged into the first row, not
+    sent back for correction; a sector only the copy had is added, never swapped."""
+    rows = [check("actor", ACTOR, 2),
+            check("actor", {**ACTOR, "Official name": "Prairie Water Lab",
+                            "Website": "https://www.prairiewaterlab-test.org/",
+                            "Sector": "Energy", "City": ""}, 7)]
     validate.file_duplicates("actor", rows)
-    assert rows[1]["errors"] == ["Row 7: same record as row 2 (website)."]
+    first, copy = rows
+    assert copy["errors"] == [] and copy["merged_into"] == 2
+    assert first["payload"]["primary_sector"] == "WATER"
+    assert first["payload"]["sector_codes"] == ["WATER", "ENERGY"]
+    assert "sectors added: ENERGY" in first["warnings"][-1]
+    assert first["payload"]["city"] == "Wichita"            # the first row's values stay
+
+
+def test_rows_that_may_be_one_record_are_both_kept_and_flagged():
+    # The same name on two different websites: perhaps two places - Review decides.
+    rows = [check("actor", ACTOR, 2),
+            check("actor", {**ACTOR, "Website": "https://prairie-water-lab.example"}, 3)]
+    validate.file_duplicates("actor", rows)
+    assert not rows[1].get("merged_into") and rows[1]["errors"] == []
+    assert "may be the same record as row 2" in rows[1]["warnings"][-1]
 
 
 # ------------------------------------------------------------------ service
@@ -391,6 +409,21 @@ def test_the_uploader_is_named_confirms_the_source_and_attests_for_verified(serv
         service.confirm(events["preview_id"], import_name="E", accept_left_out=False,
                         uploaded_by="Ana", attest_source=True, admission="verified",
                         attest_authorized=True)
+
+
+def test_a_copy_merged_in_the_preview_is_not_sent_on_its_own(service):
+    copy = {**ACTOR, "Official name": "Prairie Water Lab", "Sector": "Energy"}
+    preview = service.validate_upload("actor", "a.csv", csv_bytes("actor", [ACTOR, copy]))
+    assert [r["status"] for r in preview["rows"]] == ["new", "merged"]
+    assert preview["counts"]["valid"] == 1 and preview["counts"]["merged"] == 1
+    assert preview["counts"]["needs_correction"] == 0
+    assert preview["rows"][1]["merged_into"] == preview["rows"][0]["row_number"]
+    assert [r["row_number"] for r in service.bridge.checked[-1]["rows"]] == [
+        preview["rows"][0]["row_number"]]
+    service.confirm(preview["preview_id"], import_name="Merged", accept_left_out=False,
+                    uploaded_by="Test Uploader", attest_source=True, attest_authorized=True)
+    sent = service.bridge.staged[-1]["rows"]
+    assert len(sent) == 1 and sent[0]["payload"]["sector_codes"] == ["WATER", "ENERGY"]
 
 
 def test_a_preview_needs_a_name_and_expires(service, monkeypatch):

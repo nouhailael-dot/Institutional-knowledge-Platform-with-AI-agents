@@ -338,8 +338,11 @@ def promote(
                 fetched_at=staged.extracted_at,
                 description="agent discovery event sighting",
             )
-            _append_event_sectors(session, event_id=route.target_entity_id, staged=staged,
-                                  source_id=sighting)
+            # The same event found under another sector gains it; the same sector is
+            # kept once (the one duplicate rule, 8 Dec 2026).
+            if _append_event_sectors(session, event_id=route.target_entity_id, staged=staged,
+                                     source_id=sighting):
+                fields.append("sectors")
             if _table_columns(session, "event_fact"):
                 _append_record_facts(session, entity_type="event",
                                      entity_id=route.target_entity_id, staged=staged)
@@ -560,6 +563,34 @@ def _append_actor_sectors(session, *, actor_id: str, staged: StagedRecord, sourc
         )
         written += 1
     return written
+
+
+def _add_other_actor_sectors(session, *, actor_id: str, staged: StagedRecord,
+                             source_id: str) -> list[str]:
+    """Add the sectors an actor does not have yet, never as its primary (GHUS, 8 Dec
+    2026: the same sector merges; another sector is added to the record)."""
+    from agents.common.same_record import add_sectors
+
+    if not _table_columns(session, "actor_sector"):
+        return []
+    held = [r[0] for r in session.execute(text(
+        "SELECT s.code FROM actor_sector x JOIN sector s ON s.sector_id = x.sector_id "
+        "WHERE x.actor_id = CAST(:actor AS uuid)"), {"actor": actor_id}).all()]
+    _, added = add_sectors(held, [str(c).strip().upper() for c in staged.sector_codes])
+    if not added:
+        return []
+    rows = session.execute(text(
+        "SELECT sector_id::text AS sector_id, code FROM sector "
+        "WHERE active AND code = ANY(CAST(:codes AS text[]))"), {"codes": added}).mappings().all()
+    for sector in rows:
+        session.execute(text(
+            "INSERT INTO actor_sector (actor_id,sector_id,source_id,match_strength,match_reason,"
+            "is_primary) VALUES (CAST(:actor AS uuid),CAST(:sector AS uuid),CAST(:source AS uuid),"
+            "'moderate',:reason,false) ON CONFLICT DO NOTHING"),
+            {"actor": actor_id, "sector": sector["sector_id"], "source": source_id,
+             "reason": f"The same organization was found again under {sector['code']}: added "
+                       "as another sector (one duplicate rule, 8 Dec 2026)."})
+    return [r["code"] for r in rows]
 
 
 # What a record shows in Review that no column holds (migration 600): kept as
@@ -929,6 +960,11 @@ def map_new_actor(
                 source_id=source_id,
                 topic_id=topic_id,
             )
+            # The one duplicate rule (8 Dec 2026): the same organization found under
+            # another sector gains that sector as an other sector; its primary stays.
+            if _add_other_actor_sectors(session, actor_id=route.target_entity_id,
+                                        staged=staged, source_id=source_id):
+                fields = [*fields, "sectors"]
             result = PromotionResult(
                 action="appended_to_existing",
                 entity_type="actor",

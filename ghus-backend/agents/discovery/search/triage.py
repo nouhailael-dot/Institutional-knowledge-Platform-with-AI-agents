@@ -522,8 +522,11 @@ def deterministic_rejection(
     domain = normalized_domain(result.url)
     if not domain:
         return DeterministicReject("invalid URL", domain="")
+    # The one duplicate rule (agents.common.same_record, 8 Dec 2026): the same
+    # website is the same host. A unit on its own subdomain (decisiontheater.asu.edu)
+    # is its own organization, not the university already in the database.
     for existing in _normalized_domains(existing_actor_domains):
-        if _domain_matches(domain, existing):
+        if domain == existing:
             return DeterministicReject("actor already in database", domain=domain)
     if entity_type == "actor" and _is_actor_news_or_press_page(
         domain=domain,
