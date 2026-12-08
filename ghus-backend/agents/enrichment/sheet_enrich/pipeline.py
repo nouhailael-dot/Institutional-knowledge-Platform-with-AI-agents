@@ -13,13 +13,20 @@ from urllib.parse import urlparse
 
 from . import claude_calls as cc
 from .catalog import (
+    ESSENTIAL,
     FOLLOW_UP,
+    LIST_FIELDS,
     NEVER_FILLED,
     NO_PAGES_EXTRA,
     NUMERIC,
     OPUS_CHECKED,
+    REPEATS_ALLOWED,
     Catalog,
+    category_issue,
     derive_region,
+    geography_issues,
+    normalize_geo,
+    valid_website,
 )
 from .pages import (
     MAX_PAGES,
@@ -31,6 +38,7 @@ from .pages import (
     normalize,
     numbers_in,
     page_from_text,
+    page_words_for,
     pick_links,
     prompt_pages,
     quote_on_page,
@@ -232,14 +240,69 @@ class Pipeline:
         s.findings[key] = asdict(Finding(value, ev, source, None, note))
 
     # --- stages ---------------------------------------------------------------
+    def website_problem(self, s: OrgState) -> str:
+        """Why the sheet's website does not establish the organization ("" when it does).
+
+        Free: its home page (or a recent archive copy) must open and name the organization.
+        Only then is the search skipped (8 Dec 2026: the search runs when the website is
+        wrong, cannot be opened or does not show who the organization is)."""
+        if blank(s.values.get("website")):
+            return ""
+        if not valid_website(s.website):
+            return f"the website on the sheet ({s.website}) is not a valid address"
+        page, _ = self.fetcher.get(s.website)
+        if page.status in FAILED:
+            copy, _ = self.fetcher.archive_copy(s.website)
+            page = copy if copy.status == "ok" else page
+        if page.status != "ok":
+            return "the website on the sheet could not be opened"
+        if not names_org(s.name, known_names(s), page):
+            return "the website on the sheet does not name the organization"
+        return ""
+
     def identity(self, states: list[OrgState]) -> None:
         def build(s):
-            if not blank(s.website):
+            if blank(s.website):
+                return cc.identity_request(s.name, s.values, self.settings.reader_model)
+            problem = self.website_problem(s)
+            if not problem:
                 return None
+            s.notes.append(f"identity: {problem}; searched")
             return cc.identity_request(s.name, s.values, self.settings.reader_model)
+
+        def recheck(s, data):
+            """The search for an organization whose sheet website was in doubt: a found
+            site that names it is read instead (and proposed, the cell is never
+            overwritten); its other pages are read too (authoritative sources)."""
+            other = [u for u in data.get("other_pages", [])
+                     if isinstance(u, str) and u.startswith("http")][:3]
+            s.other_pages = other
+            url = str(data.get("website", "")).strip()
+            if not url.startswith("http") or normalize(url.rstrip("/")) == normalize(
+                    s.website.rstrip("/")):
+                return
+            page, _ = self.fetcher.get(url)
+            if page.status in FAILED:
+                copy, _ = self.fetcher.archive_copy(url)
+                page = copy if copy.status == "ok" else page
+            if page.status != "ok" or not names_org(
+                    s.name, known_names(s, data.get("official_name")), page):
+                s.rejected.append({"key": "website", "value": url,
+                                   "why": "the page found does not name the organization",
+                                   "url": url, "quote": page.title})
+                return
+            s.website, s.website_found = page.url, True
+            how = "page names the organization" + (f" ({page.via})" if page.via else "")
+            s.findings["website"] = asdict(Finding(
+                page.url, [{"url": page.url, "quote": page.title or page.text[:200],
+                            "verified": True, "how": how}], "identity",
+                note="the website on the sheet did not establish the organization"))
 
         def handle(s, result):
             data = result.json() or {}
+            if not blank(s.values.get("website")):
+                recheck(s, data)
+                return
             url = str(data.get("website", "")).strip()
             if data.get("status") and data.get("status") != "active":
                 s.notes.append(f"identity: {data.get('status')} - {data.get('note', '')}")
@@ -287,7 +350,9 @@ class Pipeline:
                 continue  # its website is looked for first (live run)
             extra = list(s.other_pages)
             if s.website:
-                pages = collect_site(self.fetcher, s.website, extra_urls=None)
+                missing = [k for k in self.missing_first(s) if blank(s.values.get(k))]
+                pages = collect_site(self.fetcher, s.website, extra_urls=None,
+                                     wanted=page_words_for(missing))
                 pages += [self.fetcher.get(u)[0] for u in extra
                           if not any(p.url == u for p in pages)]
             else:
@@ -476,7 +541,28 @@ class Pipeline:
         if cat is not None and blank(s.values.get("category_type")) \
                 and "category_type" not in s.findings:
             keys.append("category_type")
+        if not blank(s.values.get("category")):
+            # The sheet's own category and type are checked in the same read (8 Dec 2026).
+            keys += [k for k in ("category", "category_type") if k not in keys]
         return keys
+
+    def missing_first(self, s: OrgState, category_code: str | None = None) -> list[str]:
+        """The fields to look for, essential first, then the category's own, then the rest."""
+        if category_code is None:
+            cat = self.catalog.category_by_label(s.category)
+            category_code = cat.code if cat else None
+        own = self.catalog.category_keys(category_code)
+        rest = [k for k in FOLLOW_UP if k not in ESSENTIAL]
+        return list(dict.fromkeys([*ESSENTIAL, *own, *rest]))
+
+    def proposed_category(self, s: OrgState):
+        """The category the read found instead of the sheet's own, if any."""
+        f = s.findings.get("category")
+        if not f or f.get("source") != "read" or blank(s.values.get("category")):
+            return None
+        cat = self.catalog.category_by_label(f["value"])
+        current = self.catalog.category_by_label(s.values.get("category"))
+        return cat if cat is not None and cat is not current else None
 
     def read(self, states: list[OrgState]) -> None:
         def build(s):
@@ -494,8 +580,22 @@ class Pipeline:
                                "nothing taken from them")
                 return
             cat = self.catalog.category_by_label(s.category)
-            for item in data.get("fields", []):
+            items = list(data.get("fields", []))
+            # A category found instead of the sheet's: its type is one of its own types.
+            for item in items:
+                if item.get("key") == "category":
+                    found = self.catalog.category_by_label(item.get("value"))
+                    if found is None:
+                        s.rejected.append({"key": "category", "value": item.get("value"),
+                                           "why": "not in the approved category list",
+                                           "url": "", "quote": ""})
+                        item["key"] = None
+                    else:
+                        item["value"], cat = found.label, found
+            for item in items:
                 key = item.get("key")
+                if key is None:
+                    continue
                 if key == "category_type":
                     labels = cat.type_labels if cat else []
                     value = next((t for t in labels
@@ -514,9 +614,20 @@ class Pipeline:
 
     def follow_up_keys(self, s: OrgState) -> list[str]:
         allowed = set(self.read_keys(s))
-        wanted = list(FOLLOW_UP)
+        wanted = [k for k in self.missing_first(s) if k in FOLLOW_UP]
         if not any(p.get("status") == "ok" for p in s.pages):
             wanted += [k for k in NO_PAGES_EXTRA if k not in wanted]  # nothing was read
+        corrected = self.proposed_category(s)
+        if corrected is not None:
+            # The read found another category: its own fields are the ones researched,
+            # within the same search, after the essential fields.
+            old = self.catalog.category_by_label(s.category)
+            old_own = set(self.catalog.category_keys(old.code)) if old else set()
+            own = self.catalog.category_keys(corrected.code)
+            allowed = (allowed - old_own) | set(self.catalog.read_keys(corrected.code))
+            first = [k for k in wanted if k in ESSENTIAL]
+            rest = [k for k in wanted if k not in ESSENTIAL and k not in old_own]
+            wanted = list(dict.fromkeys([*first, *own, *rest]))
         return [k for k in wanted if k in allowed and k not in s.findings
                 and blank(s.values.get(k))]
 
@@ -599,7 +710,7 @@ class Pipeline:
             data = result.json() or {}
             for v in data.get("verdicts", []):
                 if v.get("key") in s.findings and v.get("verdict") in ("keep", "correct",
-                                                                        "reject"):
+                                                                        "reject", "review"):
                     s.findings[v["key"]]["check"] = {
                         "verdict": v["verdict"],
                         "corrected_value": v.get("corrected_value", ""),
@@ -654,12 +765,13 @@ def known_names(s: OrgState, *extra: Any) -> str:
 
 
 # --- final decision ---------------------------------------------------------
-def _listed_label(catalog: Catalog, s: OrgState, key: str, value: str) -> str | None:
-    """The catalog's own spelling of a category or type label, or None if not listed."""
+def _listed_label(catalog: Catalog, key: str, value: str, category: str | None) -> str | None:
+    """The catalog's own spelling of a category or type label, or None if not listed.
+    A type is looked up among the types of ``category``."""
     if key == "category":
         cat = catalog.category_by_label(value)
         return cat.label if cat else None
-    cat = catalog.category_by_label(s.category or s.values.get("category"))
+    cat = catalog.category_by_label(category)
     labels = cat.type_labels if cat else []
     return next((t for t in labels if t.casefold() == value.casefold()), None)
 
@@ -668,7 +780,7 @@ def _listed_label(catalog: Catalog, s: OrgState, key: str, value: str) -> str | 
 class Decision:
     key: str
     value: str
-    status: str   # written | proposed | same | not_written
+    status: str   # written | added | proposed | same | review | not_written
     why: str
     url: str = ""
     quote: str = ""
@@ -687,12 +799,32 @@ def _read_or_its_home(s: OrgState, url: str) -> bool:
     return is_home and bool(host(url)) and any(host(u) == host(url) for u in read)
 
 
+def _items(value: Any) -> list[str]:
+    """The items of a "; " list, each once, in their order."""
+    seen, out = set(), []
+    for item in str(value or "").split(";"):
+        item = " ".join(item.split())
+        if item and normalize(item) not in seen:
+            seen.add(normalize(item))
+            out.append(item)
+    return out
+
+
+def site_key(url: str | None) -> str:
+    """A website without its scheme, www., case or trailing slash: one per organization."""
+    parts = urlparse((url or "").strip())
+    return (host(url) + parts.path.rstrip("/")).casefold() if parts.netloc else ""
+
+
 def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
-    """What is written for one organization. Filled cells are never overwritten."""
+    """What is written for one organization. Filled cells are never overwritten: a
+    different finding is proposed, and a list only gains the items it lacks."""
     if s.excluded:  # a reviewer decides what happens to the entry first
         return []
     out: list[Decision] = []
     kept: dict[str, tuple[str, dict]] = {}
+    found_category = (s.findings.get("category") or {}).get("value")
+    category_for_types = found_category or s.category or s.values.get("category")
     for key, f in s.findings.items():
         if key in NEVER_FILLED:  # e.g. saved by an earlier run, before the rule changed
             continue
@@ -708,6 +840,12 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
             why = "not checked by Opus (budget, cap or error)"
         elif check.get("verdict") == "reject":
             why = "rejected by the Opus check"
+        elif check.get("verdict") == "review":
+            # Conflicting or uncertain: a person decides; nothing is written.
+            out.append(Decision(key, f["value"], "review",
+                                f"the Opus check found it uncertain: {check.get('reason', '')}",
+                                first["url"], first["quote"], check_text))
+            continue
         elif check.get("verdict") == "correct":
             value = " ".join(str(check.get("corrected_value", "")).split())
             if not value:
@@ -716,7 +854,7 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
                 if not _read_or_its_home(s, value):
                     why = "Opus proposed a page that was not read"
             elif key in ("category", "category_type"):
-                listed = _listed_label(catalog, s, key, value)
+                listed = _listed_label(catalog, key, value, category_for_types)
                 if listed:
                     value = listed
                 else:  # a label outside the list is never written; the checked one stays
@@ -726,6 +864,8 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
             nums = set().union(*(numbers_in(e["quote"]) for e in verified))
             if not numbers_in(value) or not numbers_in(value) <= nums:
                 why = "the number is not in the quote"
+        if not why and key == "website" and not valid_website(value):
+            why = "not a valid web address"
         if why:
             out.append(Decision(key, f["value"], "not_written", why, first["url"],
                                 first["quote"], check_text))
@@ -733,22 +873,67 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
         kept[key] = (value, {"url": first["url"], "quote": first["quote"], "check": check_text,
                              "how": first.get("how", "")})
 
+    def drop(key: str, why: str) -> None:
+        value, ev = kept.pop(key)
+        out.append(Decision(key, value, "not_written", why, ev["url"], ev["quote"], ev["check"]))
+
+    # The sheet's own form for places; each list item once.
+    country = kept.get("country", (s.values.get("country"), {}))[0]
+    for key in ("country", "state"):
+        if key in kept:
+            value, ev = kept[key]
+            kept[key] = (normalize_geo(key, value, country), ev)
+    for key, (value, ev) in list(kept.items()):
+        if ";" in value:
+            kept[key] = ("; ".join(_items(value)), ev)
+    # Other sectors never repeat the primary sector.
+    if "other_sectors" in kept:
+        primary = kept.get("primary_sector", (s.values.get("primary_sector"), {}))[0]
+        value, ev = kept["other_sectors"]
+        left = [i for i in _items(value) if normalize(i) != normalize(str(primary or ""))]
+        if not left:
+            drop("other_sectors", "it only repeats the primary sector")
+        else:
+            kept["other_sectors"] = ("; ".join(left), ev)
+    # The same information is not written in two fields.
+    seen: dict[str, str] = {normalize(str(v)): k for k, v in s.values.items()
+                            if k not in REPEATS_ALLOWED and k not in NEVER_FILLED
+                            and not blank(v) and len(normalize(str(v))) >= 20}
+    for key in list(kept):
+        if key in REPEATS_ALLOWED:
+            continue
+        text = normalize(kept[key][0])
+        other = seen.get(text)
+        if len(text) >= 20 and other and other != key:
+            drop(key, f"the same information is already in {other}")
+        elif len(text) >= 20:
+            seen.setdefault(text, key)
+
     # Dependent fields.
     if "funding_summary" in kept and "funding_signal" not in kept \
             and blank(s.values.get("funding_signal")):
-        value, ev = kept.pop("funding_summary")
-        out.append(Decision("funding_summary", value, "not_written",
-                            "its funding signal was not kept", ev["url"], ev["quote"]))
+        drop("funding_summary", "its funding signal was not kept")
     if "category_type" in kept and blank(s.values.get("category")) and "category" not in kept:
-        value, ev = kept.pop("category_type")
-        out.append(Decision("category_type", value, "not_written",
-                            "its category was not kept", ev["url"], ev["quote"]))
+        drop("category_type", "its category was not kept")
     if "classification_note" in kept and "category" not in kept:
         kept.pop("classification_note")
+    # A category found instead of the sheet's is proposed; its own fields wait for it.
+    other_category = None
+    if "category" in kept and not blank(s.values.get("category")):
+        new = catalog.category_by_label(kept["category"][0])
+        if new is not None and new is not catalog.category_by_label(s.values.get("category")):
+            other_category = new
 
     for key, (value, ev) in kept.items():
         current = s.values.get(key)
-        if key == "classification_note" and not blank(current):
+        field = catalog.fields.get(key)
+        if other_category is not None and field is not None \
+                and field.category == other_category.code and blank(current):
+            out.append(Decision(key, value, "proposed",
+                                f"a field of {other_category.label}, the category proposed "
+                                "instead of the sheet's: written once that category is accepted",
+                                ev["url"], ev["quote"], ev["check"]))
+        elif key == "classification_note" and not blank(current):
             out.append(Decision(key, f"{current}; 4 Dec 2026 AI: {value}", "written",
                                 "note added", ev["url"], ev["quote"], ev["check"]))
         elif blank(current):
@@ -756,33 +941,79 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
                                 ev["check"]))
         elif normalize(str(current)) == normalize(value):
             out.append(Decision(key, value, "same", "", ev["url"], ev["quote"], ev["check"]))
+        elif key in LIST_FIELDS:
+            have = _items(current)
+            known = {normalize(h) for h in have}
+            new_items = [i for i in _items(value) if normalize(i) not in known]
+            if new_items:
+                out.append(Decision(key, "; ".join(have + new_items), "added",
+                                    f"{len(new_items)} item(s) added after the existing ones",
+                                    ev["url"], ev["quote"], ev["check"]))
+            else:
+                out.append(Decision(key, value, "same", "", ev["url"], ev["quote"],
+                                    ev["check"]))
         else:
             out.append(Decision(key, value, "proposed", "the cell already has a value",
                                 ev["url"], ev["quote"], ev["check"]))
 
     final = {k: s.values.get(k) for k in s.values}
     for d in out:
-        if d.status == "written":
+        if d.status in ("written", "added"):
             final[d.key] = d.value
     # Derived: region from the state, multi-location from other locations, sources.
     if blank(s.values.get("region")):
         region = derive_region(final.get("country"), final.get("state"))
         if region:
             out.append(Decision("region", region, "written", "derived from the state"))
+            final["region"] = region
     if blank(s.values.get("is_multi_location")) and not blank(final.get("other_locations")):
         out.append(Decision("is_multi_location", "Yes", "written",
                             "derived from other locations"))
+    # Checked by code, for a reviewer: places that disagree, a category and type that do
+    # not go together, a website that is not an address.
+    for issue in geography_issues(final.get("city"), final.get("state"), final.get("region"),
+                                  final.get("country")):
+        out.append(Decision("location", "", "review", issue))
+    issue = category_issue(catalog, final.get("category"), final.get("category_type"))
+    if issue:
+        out.append(Decision("category_type", str(final.get("category_type") or ""), "review",
+                            issue))
+    if not blank(s.values.get("website")) and not valid_website(str(s.values["website"])):
+        out.append(Decision("website", str(s.values["website"]), "review",
+                            "the website on the sheet is not a valid web address"))
     # Values found without a website: said plainly, for a reviewer.
     found = [d for d in out if d.status == "written" and d.key not in ("region",
                                                                        "is_multi_location")]
-    if blank(s.values.get("website")) and found             and not any(d.key == "website" and d.status == "written" for d in out):
+    if blank(s.values.get("website")) and found \
+            and not any(d.key == "website" and d.status == "written" for d in out):
         out.append(Decision("website", "", "not_written",
                             f"no website could be confirmed although {len(found)} values were "
                             "found from other sources: review"))
-    urls = [d.url for d in out if d.status == "written" and d.url]
+    urls = [d.url for d in out if d.status in ("written", "added") and d.url]
     have = [u.strip() for u in str(s.values.get("source_urls") or "").split(";") if u.strip()]
     new = [u for u in dict.fromkeys(urls) if u not in have]
     if new:
         out.append(Decision("source_urls", "; ".join(have + new), "written",
                             f"{len(new)} source(s) added"))
     return out
+
+
+def cross_checks(results: list[tuple[OrgState, list[Decision]]]) -> None:
+    """One website, one organization: organizations that share a website go to Review."""
+    by_site: dict[str, list[tuple[OrgState, list[Decision]]]] = {}
+    for s, decisions in results:
+        written = next((d.value for d in decisions
+                        if d.key == "website" and d.status == "written"), "")
+        key = site_key(written or str(s.values.get("website") or ""))
+        if key:
+            by_site.setdefault(key, []).append((s, decisions))
+    for group in by_site.values():
+        if len(group) < 2:
+            continue
+        for s, decisions in group:
+            others = sorted({o.name for o, _ in group if o is not s})
+            website = str(s.values.get("website") or "") or next(
+                (d.value for d in decisions if d.key == "website"), "")
+            decisions.append(Decision("website", website, "review",
+                                      "the same website as " + "; ".join(others)
+                                      + ": one website is one organization"))

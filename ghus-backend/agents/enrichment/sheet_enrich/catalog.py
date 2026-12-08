@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -17,6 +19,15 @@ DEFAULT_CATEGORIES = BACKEND / "config" / "actor_categories.yaml"
 # Never filled by the agent. match_reason and match_strength belong to topic
 # mapping, not to this general enrichment.
 NEVER_FILLED = {"name", "ghus_notes", "match_reason", "match_strength"}
+# Zahra's and David's mappings (8 Dec 2026): who mapped the organization, from which
+# workbook, hub and section, and what they called it. Kept as they are, separately; the
+# agent never writes them, and never writes any sheet but the one it enriches.
+MAPPING_FIELDS = {
+    "reference_id", "mapping_owner", "source_workbook", "source_sheet", "source_rows",
+    "source_composition_lines", "source_hub", "source_section", "original_category",
+    "original_location", "review_note",
+}
+NEVER_FILLED |= MAPPING_FIELDS
 # Set by code, not researched.
 DERIVED = {"region", "source_urls", "is_multi_location"}
 # Asked only in the classify step.
@@ -32,7 +43,13 @@ OPUS_CHECKED = {
     "fund_size", "assets_under_management", "company_public_private",
     "institution_control", "national_designation", "sponsoring_agency",
     "tax_exempt_status", "named_members", "website",
+    # Sectors and places are where attribution goes wrong most (8 Dec 2026: sectors
+    # taken from a hub, project sites taken for offices). Checked in the same call.
+    "primary_sector", "other_sectors", "other_locations",
 }
+# Fields a record is not useful without: searched first when missing.
+ESSENTIAL = ("description", "city", "state", "country", "parent_organization",
+             "current_activities", "funding_signal")
 # Important fields searched on the open web when the organization's own pages lack them.
 FOLLOW_UP = (
     "description", "city", "state", "country", "parent_organization", "operated_by",
@@ -48,6 +65,14 @@ NO_PAGES_EXTRA = (
 )
 # Values that must contain a number taken from their quote.
 NUMERIC = {"founding_year", "fund_size", "assets_under_management", "trl", "financial_scale"}
+# Lists to which new, checked items are added after what the sheet already has: the
+# existing items are kept as they are, and an item already there is not repeated.
+LIST_FIELDS = ("other_names", "topics", "other_locations", "international_connections",
+               "named_members")
+# Fields where the same words may rightly appear in another field (a place, a label).
+REPEATS_ALLOWED = {"city", "state", "country", "region", "founding_location", "category",
+                   "category_type", "website", "source_urls", "is_multi_location",
+                   "classification_note", "primary_sector", "other_sectors"}
 
 REGION_LABELS = {
     "northeast": "Northeast",
@@ -203,7 +228,8 @@ CHECK_SCHEMA = {
                 "type": "object",
                 "properties": {
                     "key": {"type": "string"},
-                    "verdict": {"type": "string", "enum": ["keep", "correct", "reject"]},
+                    "verdict": {"type": "string",
+                                "enum": ["keep", "correct", "reject", "review"]},
                     "corrected_value": {"type": "string"},
                     "reason": {"type": "string"},
                 },
@@ -231,3 +257,56 @@ def derive_region(country: str | None, state: str | None) -> str | None:
     if not is_us(country):
         return NON_US_REGION
     return REGION_LABELS.get(region_for_state(state) or "")
+
+
+# --- checks made by code, without a model (8 Dec 2026) ------------------------------
+SHEET_US = "United States"   # how the COMPASS sheet writes the country
+_WEBSITE = re.compile(r"^https?://[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?(/\S*)?$", re.IGNORECASE)
+
+
+def valid_website(url: str | None) -> bool:
+    """A full web address: http(s), a host with a dot, no spaces."""
+    return bool(_WEBSITE.match((url or "").strip()))
+
+
+def normalize_geo(key: str, value: str, country: str | None = None) -> str:
+    """The sheet's own form: a US state as its two-letter code, the US as United States."""
+    if key == "country":
+        return SHEET_US if is_us(value) else value
+    if key == "state" and (not (country or "").strip() or is_us(country)):
+        return normalize_state(value) or value
+    return value
+
+
+def geography_issues(city: Any, state: Any, region: Any, country: Any) -> list[str]:
+    """Where city, state, region and country disagree with each other."""
+    city, state, region, country = (str(v or "").strip() for v in (city, state, region, country))
+    code = normalize_state(state) if state else None
+    issues = []
+    if code and country and not is_us(country):
+        issues.append(f"state {state} is a US state but the country is {country}")
+    if state and is_us(country) and not code:
+        issues.append(f"state {state} is not a US state but the country is {country}")
+    if region:
+        expected = derive_region(country, state) if (state or country) else None
+        if expected and region != expected:
+            issues.append(f"region {region} does not match {state or country} ({expected})")
+    tail = re.search(r",\s*([A-Za-z .]+)$", city)
+    other = normalize_state(tail.group(1)) if tail else None
+    if other and code and other != code:
+        issues.append(f"city {city} is in {other}, but the state is {state}")
+    return issues
+
+
+def category_issue(catalog: Catalog, category: Any, category_type: Any) -> str | None:
+    """A category outside the approved list, or a type that is not one of its types."""
+    category, ctype = str(category or "").strip(), str(category_type or "").strip()
+    if not category:
+        return None
+    cat = catalog.category_by_label(category)
+    if cat is None:
+        return f"category {category} is not in the approved list"
+    if ctype and ctype.casefold() != "not applicable" \
+            and not any(t.casefold() == ctype.casefold() for t, _ in cat.types):
+        return f"{ctype} is not a type of {cat.label}"
+    return None

@@ -22,7 +22,18 @@ from pathlib import Path
 from . import claude_calls as cc
 from .catalog import DEFAULT_CATEGORIES, DEFAULT_DEFINITIONS, Catalog
 from .pages import Fetcher, prompt_pages
-from .pipeline import BudgetStop, Pipeline, Settings, Store, blank, decide
+from .pipeline import (
+    FAILED,
+    BudgetStop,
+    Pipeline,
+    Settings,
+    Store,
+    blank,
+    cross_checks,
+    decide,
+    known_names,
+    names_org,
+)
 from .workbook import read_orgs, write_output
 
 REPO = Path(__file__).resolve().parents[4]
@@ -64,8 +75,16 @@ def estimate(states, store: Store, catalog: Catalog, batch: bool) -> dict:
     pages_tokens_seen = []
     for s in states:
         row = {"name": s.name, "rows": s.rows}
-        text = prompt_pages(store.load_pages(s.key))
+        pages = store.load_pages(s.key)
+        text = prompt_pages(pages)
         page_tok = tokens(text) if text else 0
+        if not blank(s.website) and pages and (
+                pages[0].status in FAILED or (pages[0].status == "ok"
+                                              and not names_org(s.name, known_names(s), pages[0]))):
+            # The sheet's website is searched again when it cannot be opened or does
+            # not name the organization (the archive may still save the search).
+            row["identity"] = cost(s_model, ASSUME["identity_input"], ASSUME["identity_output"],
+                                   searches=ASSUME["identity_searches"])
         if blank(s.website):
             row["identity"] = cost(s_model, ASSUME["identity_input"], ASSUME["identity_output"],
                                    searches=ASSUME["identity_searches"])
@@ -194,10 +213,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"STOPPED: {stop}. Rerun with a higher --budget to continue.")
     # The existence check alone writes no field: only its report sheet.
     results = [(s, [] if args.screen_only else decide(s, catalog)) for s in states]
+    if not args.screen_only:
+        cross_checks(results)
     out = args.out or args.input.with_name(args.input.stem + "_AI_Enriched.xlsx")
     counts = write_output(args.input, out, args.sheet, catalog, results)
     spent = sum(s.spent for s in states)
-    print(f"written {counts.get('written', 0)} cells, proposed {counts.get('proposed', 0)}, "
+    print(f"written {counts.get('written', 0)} cells, added to {counts.get('added', 0)} lists, "
+          f"proposed {counts.get('proposed', 0)}, for review {counts.get('review', 0)}, "
           f"not written {counts.get('not_written', 0)}; cost ${spent:.2f}")
     print(f"enriched copy: {out}")
     return 0

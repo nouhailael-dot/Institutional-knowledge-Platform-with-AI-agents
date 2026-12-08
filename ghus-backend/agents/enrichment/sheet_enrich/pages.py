@@ -39,6 +39,41 @@ LINK_WORDS = (
     "news", "press", "product", "solution", "technology", "facilit", "member",
     "leadership", "contact", "location",
 )
+# The pages most likely to state a field (8 Dec 2026): read first when the field is missing,
+# within the same number of pages.
+FIELD_PAGE_WORDS = {
+    "description": ("about", "mission", "overview", "who-we-are"),
+    "city": ("contact", "location", "about"),
+    "state": ("contact", "location", "about"),
+    "country": ("contact", "location", "about"),
+    "other_locations": ("location", "office", "campus", "facilit"),
+    "parent_organization": ("about", "governance", "leadership", "history"),
+    "operated_by": ("about", "governance", "management", "history"),
+    "founding_year": ("history", "about"),
+    "funding_signal": ("fund", "grant", "award", "sponsor", "news", "press"),
+    "funding_summary": ("fund", "grant", "award", "sponsor"),
+    "main_funders": ("fund", "sponsor", "support", "partner"),
+    "current_activities": ("research", "program", "project", "initiative"),
+    "recent_activity": ("news", "press", "update", "announcement"),
+    "international_connections": ("partner", "international", "global"),
+    "named_members": ("member",),
+    "member_types": ("member",),
+    "products_segments": ("product", "solution"),
+    "technology_use_case": ("technology", "solution", "product"),
+    "fund_size": ("fund", "portfolio", "invest"),
+    "investment_thesis": ("strategy", "approach", "invest", "thesis"),
+    "testing_capabilities": ("capabilit", "facilit", "service", "testing"),
+}
+
+
+def page_words_for(missing: list[str]) -> list[str]:
+    """Link words for the missing fields, the first missing field's words first."""
+    words: list[str] = []
+    for key in missing:
+        words += [w for w in FIELD_PAGE_WORDS.get(key, ()) if w not in words]
+    return words
+
+
 ARTICLE_DIRS = {"news", "blog", "blogs", "press", "press-releases", "stories", "story",
                 "posts", "post", "articles", "article", "events", "event", "insights",
                 "updates", "publications", "media"}
@@ -274,9 +309,13 @@ def pick_links(html: str, base_url: str, limit: int = MAX_PAGES - 1) -> list[str
 
 
 def rank_links(candidates: dict[str, str], base_url: str,
-               limit: int = MAX_PAGES - 1) -> list[str]:
+               limit: int = MAX_PAGES - 1, wanted: list[str] | None = None) -> list[str]:
     """The most useful same-site pages among candidates (address -> link text, which is
-    empty for sitemap entries): about, research, funding... one page per kind first."""
+    empty for sitemap entries): about, research, funding... one page per kind first.
+
+    ``wanted`` are the link words of the fields still missing (``page_words_for``):
+    a page they match comes before the general ones."""
+    wanted = list(wanted or [])
     scored: dict[str, int] = {}
     for raw, text in candidates.items():
         url = raw.split("#")[0].rstrip("/")
@@ -300,6 +339,10 @@ def rank_links(candidates: dict[str, str], base_url: str,
                 score = len(LINK_WORDS) - rank - len(segments) - (30 if article else 0)
                 scored[url] = max(scored.get(url, -99), score)
                 break
+        hit = next((i for i, w in enumerate(wanted) if w in probe), None)
+        if hit is not None:
+            boost = 2 * len(LINK_WORDS) - hit - len(segments) - (30 if article else 0)
+            scored[url] = max(scored.get(url, -99), boost)
     ordered = sorted(scored, key=lambda u: -scored[u])
     picked, seen_words = [], set()
     for url in ordered:  # one page per kind first, then the rest
@@ -312,9 +355,9 @@ def rank_links(candidates: dict[str, str], base_url: str,
 
 
 def collect_site(fetcher: Fetcher, website: str, extra_urls: list[str] | None = None,
-                 max_pages: int = MAX_PAGES) -> list[Page]:
-    """Home page, the best pages linked from it or listed in the site's sitemap, and
-    any extra URLs."""
+                 max_pages: int = MAX_PAGES, wanted: list[str] | None = None) -> list[Page]:
+    """Home page, the best pages linked from it or listed in the site's sitemap (the
+    pages of the missing fields first, ``wanted``), and any extra URLs."""
     pages: list[Page] = []
     home, html = fetcher.get(website)
     pages.append(home)
@@ -322,7 +365,7 @@ def collect_site(fetcher: Fetcher, website: str, extra_urls: list[str] | None = 
     if home.status == "ok":
         for url in fetcher.sitemap_urls(home.url):
             candidates.setdefault(url.split("#")[0].rstrip("/"), "")
-    links = rank_links(candidates, home.url)
+    links = rank_links(candidates, home.url, wanted=wanted)
     for url in list(extra_urls or []) + links:
         if len([p for p in pages if p.status == "ok"]) >= max_pages:
             break

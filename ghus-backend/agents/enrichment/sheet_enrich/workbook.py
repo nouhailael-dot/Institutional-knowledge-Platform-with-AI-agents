@@ -12,8 +12,8 @@ from .catalog import Catalog
 from .pipeline import Decision, OrgState, blank, org_key
 
 FILLED = PatternFill("solid", fgColor="E2EFDA")  # light green: written by the agent
-REPORT_SHEETS = ("AI screening", "AI evidence", "AI proposed changes", "AI not written",
-                 "AI completeness", "AI run cost")
+REPORT_SHEETS = ("AI screening", "AI evidence", "AI proposed changes", "AI review",
+                 "AI not written", "AI completeness", "AI run cost")
 
 
 def read_orgs(path: Path, sheet: str = "Organizations",
@@ -72,6 +72,9 @@ def write_output(src: Path, out: Path, sheet: str, catalog: Catalog,
     proposed = _sheet(wb, "AI proposed changes", ["Rows", "Organization", "Field",
                                                   "Current value", "Value found",
                                                   "Source URL", "Quote", "Opus check"])
+    review = _sheet(wb, "AI review", ["Rows", "Organization", "Field", "Current value",
+                                      "Value found", "Why it needs a person", "Source URL",
+                                      "Quote", "Opus check"])
     rejected = _sheet(wb, "AI not written", ["Rows", "Organization", "Field", "Value",
                                              "Why not written", "Source URL", "Quote",
                                              "Opus check"])
@@ -82,19 +85,22 @@ def write_output(src: Path, out: Path, sheet: str, catalog: Catalog,
     screening = _sheet(wb, "AI screening", ["Rows", "Organization", "Kind", "Status",
                                             "Official name", "Enriched", "Note",
                                             "Checked from", "Source URL", "Quote"])
-    counts = {"written": 0, "proposed": 0, "not_written": 0, "same": 0}
+    counts = {"written": 0, "added": 0, "proposed": 0, "review": 0, "not_written": 0,
+              "same": 0}
     for state, decisions in results:
         rows = ", ".join(str(r) for r in state.rows)
         after = dict(state.values)
         for d in decisions:
             counts[d.status] = counts.get(d.status, 0) + 1
-            if d.status == "written":
+            if d.status in ("written", "added"):
                 col = header.get(d.key)
                 if col is None:
                     continue
                 for r in state.rows:
                     cell = ws.cell(row=r, column=col)
-                    if blank(cell.value) or d.key in ("classification_note", "source_urls"):
+                    # A list gains items after its own (added); other filled cells stay.
+                    if blank(cell.value) or d.status == "added" \
+                            or d.key in ("classification_note", "source_urls"):
                         cell.value = d.value
                         cell.fill = FILLED
                 after[d.key] = d.value
@@ -103,6 +109,10 @@ def write_output(src: Path, out: Path, sheet: str, catalog: Catalog,
             elif d.status == "proposed":
                 proposed.append([rows, state.name, d.key, str(state.values.get(d.key)),
                                  d.value, d.url, d.quote, d.check])
+            elif d.status == "review":
+                current = state.values.get(d.key)
+                review.append([rows, state.name, d.key, "" if blank(current) else str(current),
+                               d.value, d.why, d.url, d.quote, d.check])
             elif d.status == "not_written":
                 rejected.append([rows, state.name, d.key, d.value, d.why, d.url, d.quote,
                                  d.check])
