@@ -18,7 +18,7 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 3 Dec | Nouhaila owns the build; no need to tell Ismail about it | Her decision | - | Done |
 | 3 Dec | The first project (US West) deleted | Region mismatch with Render | - | Done |
 | 3 Dec | One column per data field of "Field definitions.docx", with its definition as the column comment, plus the columns the platform needs | The approved data fields are the contract | 001 | Done |
-| 3 Dec | Sectors and topics are list columns on each record (no record-sector table) | Simpler; filters still work | 001 | Done |
+| 3 Dec | Sectors and topics are list columns on each record (no record-sector table) | Simpler; filters still work | 001 | Done; **replaced 7 Dec** (records link to sectors) |
 | 3 Dec | `state` and `us_city` reference tables kept | State filter and region; city spelling and map coordinates | 002, 003 | Done |
 | 3 Dec | The new project keeps its own migration ledger (`directory.migration_ledger`) | Approved by Nouhaila | 000 | Done |
 | 3 Dec | Only the 69 active category types copied (37 old inactive ones left out) | They match the field definitions | 003 | Done |
@@ -26,7 +26,7 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 4 Dec | The code for the new database goes on **one branch, `new-database`**, page by page; it goes into `main` only on switch day, together with the database settings on Render; `main` is brought into the branch from time to time | Render runs the live platform from `main` | branch `new-database` | Done (in use) |
 | 4 Dec | Pages are tested with a **sample copied read-only from the live database** (test data only, removed before the real load) | Realistic checks before the real load | `copy_sample.py` | Done |
 | 4 Dec | The 356 original-mapping events are to be deleted: not copied | Team plan | `copy_sample.py` | Done |
-| 4 Dec | Sectors: today's 8 active names as they are (Agriculture, Water, Energy Transition, Healthcare, Artificial Intelligence, Mining, Specialty Chemicals, Sustainability) | Matches the live data; a name can be changed later | 005 | Done |
+| 4 Dec | Sectors: today's 8 active names as they are (Agriculture, Water, Energy Transition, Healthcare, Artificial Intelligence, Mining, Specialty Chemicals, Sustainability) | Matches the live data; a name can be changed later | 005 | Done; **replaced 7 Dec** (7 priority sectors) |
 | 4 Dec | The partnership profiles (28 organizations, June 2026) are dropped | Original-mapping data; no agent fills them | Ask, Directory | Done |
 | 4 Dec | People are in Ask | Part of what the new design is for | `src/assemble.py` | Done |
 | 4 Dec | Ask's AI-written SQL is told never to select email or phone | Privacy | `src/router.py` | Done |
@@ -38,6 +38,27 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 4 Dec | This log is kept up to date with every decision and change | Asked by Nouhaila | this file | Done |
 | 4 Dec | Explore and Map's reading side on the new database: the sector list, and the "already in the Directory?" check with the same rules (same website, same or other name, close name, event within 7 days, person with organization; a deleted record still matches and says who deleted it) | Next page after Ask and the Directory | `src/datafeed/matching.py`, `src/db.py`, `src/datafeed/service.py` | Done (`4ade04b`) |
 | 4 Dec | Every connection the platform opens goes through one helper that points it at the new tables and sets the time limit | One place; the Data Feed and Browse had their own | `src/db.py` `apply_session_settings` | Done (`4ade04b`) |
+| 7 Dec | **One writer for the new database**: every change to a record (Directory buttons, Review decisions, Map Save, Data Feed, agents, purge) goes through one module, one transaction per change, with who made it named (account or agent) so the safety rules log it | One set of rules instead of a copy per page; `promote.py` / `decisions.py` know only the old tables | `writer/` (to build) | Decided |
+| 7 Dec | The writer lives in its own package, **`writer/` at the repository root** | Pages and agents can both import it directly; in `src/` it would be a frontend writer, in `ghus-backend/agents/` the pages could reach it only through the bridge (seconds per click) | `writer/` | Decided |
+| 7 Dec | `promote.py` and `decisions.py` stay the live database's writers until switch day, unchanged | The live platform keeps working | - | Decided |
+| 7 Dec | **AGENTS.md rule 1 changed**: `writer/` for the new database, the two backend writers for the live one until switch day | The rule named only the old writers | `AGENTS.md` | Done (not committed) |
+| 7 Dec | **Sector list in three kinds**: the 7 **UM6P Priority Sectors** (Agriculture, Water, Energy, AI & Data, Mining, Specialty Chemicals, Health), **Verified** sectors added by the team (Finance and Investment first; Chemistry and others the team expects to map, to define now), and **Suggested** ones waiting for a person. Each has a definition, examples included and what belongs elsewhere | Meeting with Fatima Zahra and Ismail on Zahra's sectors document; Compass reads the list before naming a sector (no "AgTech" next to Agriculture) | migration 008 (to write) | Agreed (meeting) |
+| 7 Dec | **A sector not on the list is Suggested**, with a definition Compass writes; a person approves it, edits its name or rejects it where it appears (a text box). What happens to rejected ones is open. A monthly 10-minute admin review of new sectors comes after the pilot | Stops sector sprawl and near-duplicates | Review, Explore and Map | Agreed (meeting) |
+| 7 Dec | **Sustainability is not a sector**: Fatima Zahra relabels its records in the spreadsheet (e.g. Colorado State Water Center → Water) and deletes the ones not needed before the load | Data clean-up, before the load | spreadsheet | Agreed (meeting) |
+| 7 Dec | **Investors and banks**: their sector is what they fund, never "Finance"; one with no other sector is **Finance and Investment**. Investment focus stays free text and Ask searches it | Consistency between VC firms and banks; "a VC firm in real estate" must still be found | Ask, prompts | Agreed (meeting) |
+| 7 Dec | **One record per organization, whatever the sector.** Three checks on Save: (1) is the organization already in the Directory (name, not word for word; website; state; no sector)? If not, a new record and stop. (2) Does it already have this map's sector? If not, add the sector, never overwrite. (3) Is the item itself (lab, accelerator, event, person) already there? Then keep it once | Five people mapping UC Davis must not make five records | `writer/`, matching | Agreed (meeting) |
+| 7 Dec | **Primary Sector** = the sector of the first map that found the organization, set by the code, never changed by a later map. **Other Sectors** = every other sector on the list it really works in, found the first time it is mapped, no limit. A later map's sector not yet on the record is added. Both count equally in Ask, the Directory filters and hubs; the Directory list shows "Water +3". Renaming the two fields (e.g. one "Sectors") is parked | Ask must find an organization by any of its sectors | 008, prompts, Ask, Directory | Agreed (meeting) |
+| 7 Dec | **Parent organization pages**: only an organization that is a parent gets a section listing the verified organizations, events and people linked to it as parent, grouped by the sector of the map that found them, then by category, each clickable to its own page. A child's page has no such section; an event or person with no parent stands alone; the Directory's tabs stay as they are | One place to see everything mapped at UC Davis | Directory card | Agreed (meeting) |
+| 7 Dec | **No parent organization is created automatically**: it is linked only if it is already in the Directory | Avoid empty records | `writer/`, prompts | Agreed (meeting) |
+| 7 Dec | **Highlighted topics**: each map's topic is added to the records it verified, the way sectors are; no "Found for" field shown, the link to the maps stays in the back end | Keep what each organization was mapped for | to design | Agreed (meeting); how open |
+| 7 Dec | **Description is about the organization only**, never the mapped sector (reverses the 2 Dec "descriptions fit the mapped sector"); Fatima Zahra adds a description prompt to her document. Current Activities may be dropped | A second map must not need a second description | prompts | Agreed (meeting) |
+| 7 Dec | Match Reason / Match Strength: kept for now; moving them to the map link is for us to decide, not done if it breaks anything | Fatima Zahra | - | Agreed (meeting) |
+| 7 Dec | Enrichment of the spreadsheet: Fatima Zahra deletes the rows not needed first, then Claude fills the simple fields (city, state, country, region, description) in batches of about 20, she checks them, then Ismail's enrichment agent does the last pass. Ismail sends the spreadsheet as it is and the agent's prompts | Cost: about $80 for 500 organizations with the agent alone | outside the platform | Agreed (meeting) |
+| 8 Dec | **Parent links and hub members share one table, `relationship`**, told apart by `type` (`unit of`, `organizes`, `affiliated with` for parents; `member of hub` for hubs). No new table for parents; the parent page is a query on it | Every link gets the same duplicate check, source and "who saved it" | 002 (exists) | Decided |
+| 8 Dec | **Roles are migration 007** (admin, editor, viewer, the live platform's permissions); the sector tables move to **008** | `directory.role` was empty, so no account could be added | 007 | Done |
+| 8 Dec | **The writer starts with the Directory buttons**: Verify, Reject, Park, Remove, Restore, Edit, Delete (kept 30 days), Restore deleted. Each is a person's action: active account, role checked in the writer (review.decide, records.edit, records.remove, records.delete_permanent) | They need neither migration 008 nor the agents | `writer/directory.py` | Built, tested locally |
+| 8 Dec | Restore to the Directory puts back the status the record had before it was removed (from change_log); Pending review when unknown | Today Restore always shows Verified | `writer/directory.py` | Proposed |
+| 8 Dec | An Edit saves only the fields whose value really changes, and an emptied field is saved as empty (not "") | No empty history rows | `writer/directory.py` | Proposed |
 
 ## 2. On hold
 
@@ -50,8 +71,8 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 
 | Raised | Question |
 |---|---|
-| 4 Dec | Who writes records in the new database: one new writer module, and AGENTS.md rule 1 updated to name it; tell Ismail? |
-| 4 Dec | Accounts in the new project: your own user now for testing; re-invite the team on switch day? |
+| 4 Dec | Tell Ismail about the writer and the rule 1 change (AGENTS.md: "with the other told"), with decisions 4 and 5 (decided 7 Dec: one writer, `writer/`, rule 1 changed) |
+| 4 Dec | Accounts in the new project: your own user done 8 Dec; re-invite the team on switch day? |
 | 4 Dec | `hub_assignment_evidence` (why an organization is or is not in a hub): decide when hub detection is rebuilt |
 | 4 Dec | `discovered_domain` (websites the agents already read): decide when the Updating agent is rewritten |
 | 4 Dec | Origin word "Imported" or "Original Mapping" (2 Dec renaming) |
@@ -62,6 +83,11 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 4 Dec | `run_item.outcome`: add `Updated existing` (Import History counts new and matched apart) and `Withdrawn` (today a rejection with a fixed reason)? |
 | 4 Dec | Data Feed's original files: rebuild the Excel sheet from the `run_item`s, or keep them in a Supabase Storage bucket? (Today on the server's disk, emptied on redeploy) |
 | 4 Dec | Dashboard spending: from `run.cost_usd` only, or every AI call in `usage` (Ask and the Directory included)? |
+| 7 Dec | Suggested sectors that are rejected: kept in a list, or dropped? |
+| 7 Dec | Highlighted topics: stored per map (`request` has no sector or topic column today, only `scope`) or as a list on the record? |
+| 7 Dec | Hubs: counting Other Sectors with no limit lets the same large universities fill every sector's hub; keep, or count Primary only? |
+| 7 Dec | Sector summary at the top of each box (Zahra's document): still wanted now that the boxes list linked records? |
+| 7 Dec | When a parent organization is added later, are its existing children linked to it? |
 
 ## 4. Changes made
 
@@ -78,6 +104,8 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 4 Dec | Ask's index built for the 113 sample records | (data) |
 | 4 Dec | 004 safety rules: updated_at, change log, purge guard, history append-only, names in step, history kept after purge (28 triggers) | 004 |
 | 4 Dec | 006 `record.source_ref` | 006 |
+| 8 Dec | 007 the three roles (admin 19 permissions, editor 15, viewer 5) | 007 |
+| 8 Dec | Your account: Auth user (made by you) + `app_user` row, admin, Active | (data) |
 
 ### To the code (branch `new-database` unless said)
 
@@ -89,3 +117,4 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 4 Dec | `bc15ed3` | Ecosystem Directory lists and card on the new database (`src/browse.py`) |
 | 4 Dec | `3ee4fa1` | Migrations 004 (with history kept) and 006 applied, sample wipe with the rules on, this decision log |
 | 4 Dec | `4ade04b` | Explore and Map's reading side: matching and sector lists on the new database, one connection helper |
+| 8 Dec | (not committed) | `writer/` (core + Directory buttons), migration 007 roles, `tests/test_writer_directory.py` (13 tests on a throwaway local database, port 55433, outside the repo) |

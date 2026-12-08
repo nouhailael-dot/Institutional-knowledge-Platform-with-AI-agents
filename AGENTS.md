@@ -26,10 +26,10 @@
 - Isolated test database: local PostgreSQL `ghus_v2_test` (and other
   `ghus_v2_*_test` databases) at `127.0.0.1:55432`; its data directory stays
   outside all repositories.
-- Shared Supabase database: the team's one database since 2026-10-29 (decision
-  of the platform owner, Ismail Sabbar). Data is written there only through the
-  approved backend writers and the platform's own flows, never by hand. A
-  schema change is a numbered migration the platform owner approves, applied
+- Shared Supabase database: the team's one database since 2026-10-29. Data is
+  written there only through the approved backend writers and the platform's
+  own flows, never by hand. A schema change is a numbered migration approved by
+  Nouhaila or Ismail, with the other told before it is applied, applied
   only after a fresh backup (`C:\Users\Ismail\GHUS-data\backups`) and recorded
   in `architecture_v2_migration_ledger`. The local `ghus_v2_demo_test` database
   is retired; local `ghus_v2_*_test` databases remain for tests only.
@@ -55,12 +55,20 @@ feature branches.
 
 ## Architecture V2 standing rules
 
-1. Canonical entity writes exist only in backend
-   `agents/discovery/promote.py` and `agents/enrichment/decisions.py`. Frontend
-   code must not become a third canonical writer; mutation endpoints must
-   delegate to the approved backend workflow.
-2. Canonical schema changes are numbered migrations approved by the platform
-   owner, applied to shared Supabase only after a fresh backup and recorded in
+1. One writer per database, never a second one.
+   - New database (schema `directory`, built from 3 Dec 2026): records are
+     written only by `writer/` at the repository root (decided by Nouhaila,
+     7 Dec 2026). One transaction per change, with who made it named (an
+     account, or an agent by name). Pages, agents and jobs call it; none
+     writes `record`, `organization`, `event`, `person`, `relationship`,
+     `record_source` or `decision` directly.
+   - Live database, until switch day: canonical entity writes stay only in
+     backend `agents/discovery/promote.py` and `agents/enrichment/decisions.py`.
+     Frontend code must not become a third writer; mutation endpoints must
+     delegate to the approved backend workflow.
+2. Canonical schema changes are numbered migrations approved by Nouhaila or
+   Ismail, with the other told before it is applied, applied to shared
+   Supabase only after a fresh backup and recorded in
    `architecture_v2_migration_ledger`. Data reaches it only through the
    approved writers (rule 1).
 3. Every new job and script defaults to dry-run. Live execution requires an

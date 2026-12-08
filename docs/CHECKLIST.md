@@ -464,3 +464,62 @@ or only part of one:
 - [ ] **4 Dec 2026** - Dashboard's Directory activity and spending match people by a typed name
       (`reviewer`, `decided_by`, `initiated_by`), not by account; spending misses Ask, the
       Directory's AI calls and maps run on another computer (SQLite map store). N
+
+## "Compass: sectors and mapping the same organization twice" (Zahra, 6 Dec 2026) vs the new database (checked 7 Dec 2026)
+
+- [ ] **7 Dec 2026** - Sector names conflict: the document's 7 UM6P Priority Sectors (Agriculture,
+      Water, Energy, AI & Data, Mining, Specialty Chemicals, Health) vs migration 005's 8
+      (Energy Transition, Healthcare, Artificial Intelligence, and Sustainability, which the
+      document does not have). N
+- [ ] **7 Dec 2026** - The document says records point to sectors by link, never by typed name;
+      the new database stores `primary_sector` / `other_sectors` as text (decision of 3 Dec). N
+- [ ] **7 Dec 2026** - `organization.other_sectors` says "up to two more"; the document says no
+      fixed limit. The `primary_sector` comment says to write a new name freely; the document
+      says Suggested, approved by a person. N
+- [ ] **7 Dec 2026** - `sector` has no Definition / Examples included / Belongs elsewhere /
+      Status (Approved, Suggested) / Created from. N
+- [ ] **7 Dec 2026** - Sector boxes: the document puts every field whose answer depends on the
+      mapped sector in a per-sector box that maps add to; the new database keeps them as single
+      columns on `organization` (Match Reason, Current Activities, Technical Focus, the
+      category fields "on the requested topic"...), which a second map would overwrite. The
+      field definitions are not yet tagged Organization info / Sector box. N
+- [ ] **7 Dec 2026** - Investment focus / Grant focus (free text, incl. areas not on the list)
+      vs `investment_sector_focus text[]`; foundations have no Grant focus column. N
+- [ ] **7 Dec 2026** - Topics: the document keeps topics per sector box and per map; the new
+      database has one `topics` list per record. N
+
+## Meeting 7 Dec 2026 (sectors, duplicates, parent pages) vs the new database (checked 8 Dec 2026)
+
+- [ ] **8 Dec 2026** - `organization.primary_sector` comment says "decide from what the
+      organization does, not from the search that found it"; the meeting set it from the first
+      map's sector, by the code. `other_sectors` says "up to two"; the meeting says no limit,
+      list sectors only. N
+- [ ] **8 Dec 2026** - `event.sectors` and `person.sectors` comments still suggest names off the
+      list ("Healthcare", "Finance", "Education"). N
+- [ ] **8 Dec 2026** - `organization.topics` is "from the organization's own programs, not the
+      search that found it"; the meeting's highlighted topics are what it was mapped for: two
+      different things, only one column. N
+- [ ] **8 Dec 2026** - `request` / `run` have no sector or topic column (only `scope` jsonb), yet
+      parent pages group children by the sector of the map that found them. N
+- [ ] **8 Dec 2026** - Parent stored twice: `organization.parent_organization` (text) and
+      `relationship` type `unit of`. The parent pages need the link; the text can disagree. N
+- [ ] **8 Dec 2026** - The live database's duplicate check treats a different sector as a new
+      organization (promote.py sector test), so the live data and spreadsheets may hold one
+      organization several times by sector: merge before the load. The new database's
+      matching (website, or name + state) already ignores sector, as check 1 wants. N + I
+- [ ] **8 Dec 2026** - Description: 2 Dec said "fit the mapped sector", 7 Dec says "about the
+      organization only"; Ismail's enrichment prompts must follow 7 Dec. I
+- [ ] **8 Dec 2026** - Pausing Render takes the live platform offline (team logins, the pilot)
+      until the hosting email to Mehdi is answered. N
+- [ ] **8 Dec 2026** - `directory.role` is empty in the new database (002 created it, no
+      migration fills it), and `app_user.role` must name a role: no account row can be added
+      until admin / editor / viewer are loaded. N
+- [ ] **8 Dec 2026** - Review kinds: "link to this parent?" (parents added later) has no
+      `review_item.kind` either; add it with the four missing kinds (open since 4 Dec). N
+- [ ] **8 Dec 2026** - The writer is not wired to the pages yet: `backend/app.py`'s Directory
+      routes still call the admission bridge, and an Edit with a value the database refuses
+      (e.g. state "XX") comes back as a database error; the route must turn it into a
+      readable message. N
+- [ ] **8 Dec 2026** - `decision.action` has no "Restore to directory" apart from "Restore": a
+      restore after a removal and after a deletion are told apart only by the decision's
+      notes. N
