@@ -24,14 +24,16 @@ KINDS = {"actors": "organization", "events": "event", "people": "person", "hubs"
 PAGE_TYPE = {"organization": "actor", "event": "event", "person": "person", "hub": "hub"}
 
 # Page field -> (column, how the value is stored).
-#   text: as typed; list: comma-separated -> a list; json: free text kept in a json
-#   column; state: a state's name or code -> its code.
+#   text: as typed; list: separated by ";" (as the page shows lists) or, when there is
+#   no ";", by ","; names: separated by ";" only (organization names hold commas);
+#   json: free text kept in a json column; state: a state's name or code -> its code;
+#   region, frequency, access: only the values on their list (CHOICES).
 PAGE_FIELDS = {
     "organization": {
         "name": ("name", "text"), "alt_names": ("other_names", "list"),
         "actor_type": ("category", "text"), "category_type": ("category_type", "text"),
         "website": ("website", "text"), "city": ("city", "text"), "state": ("state", "state"),
-        "country_raw": ("country", "text"), "region": ("region", "text"),
+        "country_raw": ("country", "text"), "region": ("region", "region"),
         "description": ("description", "text"),
         "primary_technical_focus": ("technical_focus", "text"),
         "technical_approach": ("technical_approach", "text"),
@@ -50,9 +52,9 @@ PAGE_FIELDS = {
     "event": {
         "name": ("name", "text"), "website": ("website", "text"),
         "start_date": ("start_date", "text"), "end_date": ("end_date", "text"),
-        "recurring_pattern": ("frequency", "text"), "access_type": ("access_type", "list"),
+        "recurring_pattern": ("frequency", "frequency"), "access_type": ("access_type", "access"),
         "description": ("description", "text"), "thematic_focus": ("topics", "list"),
-        "expected_attendance": ("attendance", "json"), "sponsoring_orgs": ("sponsors", "list"),
+        "expected_attendance": ("attendance", "json"), "sponsoring_orgs": ("sponsors", "names"),
     },
     "person": {"name": ("full_name", "text"), "title": ("title", "text")},
 }
@@ -63,6 +65,16 @@ NOT_EDITABLE_HERE = {
                              "they can't be edited here yet.",
     ("person", "ghus_notes"): "People have no GHUS Notes in the new database.",
 }
+
+
+# The values a field may take (the field definitions, migration 001). "Not Found" on the
+# page's Frequency list means nothing is known: saved as empty.
+CHOICES = {
+    "frequency": ("One-time", "Annual", "Every two years", "Twice a year", "Quarterly",
+                  "Monthly", "Irregular"),
+    "access": ("Open registration", "Members only", "Invitation only", "Paid", "Free"),
+}
+LABELS = {"frequency": "Frequency", "access": "Access", "region": "Region"}
 
 
 class NoAccount(WriterError):
@@ -106,13 +118,38 @@ def _state_code(cur, value: str) -> str | None:
     return row["state_code"]
 
 
+def _items(value, *, commas: bool) -> list[str]:
+    if isinstance(value, list):
+        items = [str(v) for v in value]
+    else:
+        text = str(value or "")
+        items = text.split(";") if ";" in text or not commas else text.split(",")
+    return [" ".join(v.split()) for v in items if v.strip()]
+
+
+def _one_of(how: str, value: str, allowed) -> str:
+    match = {a.lower(): a for a in allowed}.get(value.lower())
+    if match is None:
+        raise WriterError(f"{LABELS[how]} must be one of: {', '.join(allowed)}.")
+    return match
+
+
 def _value(cur, how: str, value):
-    if how == "list":
-        if isinstance(value, list):
-            items = [str(v).strip() for v in value]
-        else:
-            items = [v.strip() for v in str(value or "").split(",")]
-        return [v for v in items if v] or None
+    if how in ("list", "names"):
+        return _items(value, commas=how == "list") or None
+    if how == "frequency":
+        text = " ".join(str(value or "").split())
+        if not text or text.lower() == "not found":
+            return None
+        return _one_of(how, text, CHOICES[how])
+    if how == "access":
+        return [_one_of(how, v, CHOICES[how]) for v in _items(value, commas=True)] or None
+    if how == "region":
+        text = " ".join(str(value or "").split())
+        if not text:
+            return None
+        cur.execute("SELECT DISTINCT region FROM directory.state WHERE region IS NOT NULL ORDER BY 1")
+        return _one_of(how, text, [r["region"] for r in cur.fetchall()])
     if how == "json":
         text = " ".join(str(value or "").split())
         return Jsonb(text) if text else None

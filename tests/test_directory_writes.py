@@ -90,6 +90,8 @@ class WithoutDatabaseTests(unittest.TestCase):
     def test_people_and_events_have_the_notes_key_the_page_reads(self):
         from src import browse
         self.assertIn('"ghus_notes": None', inspect.getsource(browse.load_people))
+        page = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("const HAS_NOTES={actor:true,event:false,person:false};", page)
 
 
 @unittest.skipUnless(URL, "WRITER_TEST_DATABASE_URL is not set")
@@ -196,6 +198,29 @@ class ThroughTheRoutesTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as raised:
             app.review_restore_deleted(str(uuid.uuid4()), app.RestoreRequest(confirm=True))
         self.assertEqual(raised.exception.status_code, 404)
+
+    def test_event_lists_choices_and_region_follow_their_lists(self):
+        rid = self.record("event", name="Water Week")
+        app.directory_edit("events", rid, app.DirectoryEdit(changes={
+            "sponsoring_orgs": "Acme, Inc.; Water Foundation", "thematic_focus": "soil; water, reuse",
+            "access_type": "paid, Free", "recurring_pattern": "annual"}))
+        self.assertEqual(self.get("SELECT sponsors, topics, access_type, frequency FROM directory.event "
+                                  "WHERE record_id=%s", rid),
+                         (["Acme, Inc.", "Water Foundation"], ["soil", "water, reuse"], ["Paid", "Free"], "Annual"))
+        app.directory_edit("events", rid, app.DirectoryEdit(changes={"recurring_pattern": "Not Found"}))
+        self.assertIsNone(self.get("SELECT frequency FROM directory.event WHERE record_id=%s", rid)[0])
+        for changes, words in (({"access_type": "Open"}, "Access must be one of: Open registration"),
+                               ({"recurring_pattern": "Weekly"}, "Frequency must be one of")):
+            with self.assertRaises(HTTPException) as raised:
+                app.directory_edit("events", rid, app.DirectoryEdit(changes=changes))
+            self.assertIn(words, raised.exception.detail)
+        org = self.record()
+        region = self.get("SELECT region FROM directory.state WHERE state_code = 'CA'")[0]
+        app.directory_edit("actors", org, app.DirectoryEdit(changes={"region": region.upper()}))
+        self.assertEqual(self.get("SELECT region FROM directory.organization WHERE record_id=%s", org)[0], region)
+        with self.assertRaises(HTTPException) as raised:
+            app.directory_edit("actors", org, app.DirectoryEdit(changes={"region": "Somewhere"}))
+        self.assertIn("Region must be one of", raised.exception.detail)
 
     def test_people_name_and_title(self):
         rid = self.record("person", name=None, full_name="Jane Doe")

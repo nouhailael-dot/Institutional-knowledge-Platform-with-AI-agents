@@ -537,3 +537,11 @@ or only part of one:
 - [ ] **8 Dec 2026** - Not on the new database yet (errors or empty when run locally on it):
       Dashboard (directory activity reads `review_admission_decision`), Monitor and Update
       (discovery requests), Review Results, Data Feed imports, Explore and Map Save. N
+- [x] **8 Dec 2026** - Directory buttons tested on the new database (browser + routes). Fixed:
+      (1) people and events showed a GHUS Notes box they cannot save - hidden; (2) event lists
+      shown with ";" but split on "," - now ";" first, sponsors only ";"; (3) Frequency offered
+      "Not Found", refused by the database - saved as empty; (4) a wrong Access value got a vague
+      message - now lists the allowed values; (5) Region took any text ("Somewhere") - now only
+      the regions of the state list. N
+- [ ] **8 Dec 2026** - Park has no Directory button or route (the writer has it; Review
+      Results parks today). N

@@ -56,10 +56,11 @@ def change(conn: psycopg.Connection, who: Who, *, run_id: str | None = None,
 
     Everything inside is saved together or not at all."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        settings = {"directory.user_id": who.user_id, "directory.agent": who.agent,
-                    "directory.run_id": run_id, "directory.source_id": source_id}
-        for name, value in settings.items():
-            cur.execute("SELECT set_config(%s, %s, true)", (name, str(value) if value else ""))
+        values = [str(v) if v else "" for v in (who.user_id, who.agent, run_id, source_id)]
+        cur.execute("SELECT set_config('directory.user_id', %s, true), "
+                    "set_config('directory.agent', %s, true), "
+                    "set_config('directory.run_id', %s, true), "
+                    "set_config('directory.source_id', %s, true)", values)   # one round trip
         yield cur
 
 
