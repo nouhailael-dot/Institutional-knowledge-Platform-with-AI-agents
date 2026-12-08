@@ -70,7 +70,7 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 8 Dec | Countries are written in full ("United States", never USA/US/UK), as the new tables require, for map saves and Directory edits | The tables refuse the short forms | `src/directory_writes.py` | Done |
 | 8 Dec | Checked on the new project: FIPR and Coronet Industries saved from the Florida phosphate map by clicking Verify (Verified, origin Explore and Map, map:6328b59d..., sources, FIPR's parent kept as text) | - | - | Done |
 | 8 Dec | **Organization matching, new rules** (Map Save and Data Feed): (1) same name, same state or one missing -> same record; (2) same name, other state -> possible; (3) the same address, host and path -> same record; (4) same main domain, different name, the other is the card's parent -> its own record, linked unit of; (5) same main domain, different name -> possible; (6) a blog, news or press address never counts, on either side; (7) name 90% similar -> possible; (8) otherwise new. Before: any shared main domain made them the same record | The UF test: UF/IFAS and Everglades REC were merged into SWES | `src/datafeed/matching.py`, `src/map_writes.py` | Done |
-| 8 Dec | **Maps move into request / run / run_item (option A, the full move)**: a map is a request + a run (its 12 states in `run.map_status`, conversation, plan and results in `run.state`), a people search a run linked to its map, saved work in `run_cache`, each paid call in `usage` with the money held before it runs, each card in `run_item`. Same functions as the SQLite store, so the map agent is unchanged; used when the platform runs on the new database | Render empties the SQLite file on every deploy | `src/map_agent/pg_run_store.py`, migration 009 | Built, tested locally; 009 not applied |
+| 8 Dec | **Maps move into request / run / run_item (option A, the full move)**: a map is a request + a run (its 12 states in `run.map_status`, conversation, plan and results in `run.state`), a people search a run linked to its map, saved work in `run_cache`, each paid call in `usage` with the money held before it runs, each card in `run_item`. Same functions as the SQLite store, so the map agent is unchanged; used when the platform runs on the new database | Render empties the SQLite file on every deploy | `src/map_agent/pg_run_store.py`, migration 009 | Done |
 
 ## 2. On hold
 
@@ -118,6 +118,7 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 4 Dec | 006 `record.source_ref` | 006 |
 | 8 Dec | 007 the three roles (admin 19 permissions, editor 15, viewer 5) | 007 |
 | 8 Dec | 008 people's names in the name rule (checked: a person added and renamed in a transaction that was then undone) | 008 |
+| 8 Dec | 009 maps in request / run / run_item: run's map columns, run_cache, usage's held and settled money, run_item.card_key. Checked: the Florida phosphate map put in the new store, The Mosaic Company saved from the page (record map:7462678455e44074b814ee618152ed45, its run_item Saved) | 009 |
 | 8 Dec | Your account: Auth user (made by you) + `app_user` row, admin, Active | (data) |
 
 ### To the code (branch `new-database` unless said)

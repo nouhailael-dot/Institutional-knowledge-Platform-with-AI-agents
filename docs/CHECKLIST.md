@@ -557,3 +557,9 @@ or only part of one:
       ("Everglades Research and Education Center, University of Florida" and "UF/IFAS
       Everglades Research and Education Center"): their names are under 90% similar, so both
       are saved. Catching it belongs to the map's own de-duplication (src/map_agent/dedup). N
+- [ ] **8 Dec 2026** - On the new database, Review Results' background sync
+      (`retire_map_copies` in src/review/store.py) still opens the SQLite map file; it fails
+      (logged, caught) until Review Results moves. N
+- [ ] **8 Dec 2026** - The maps in the local SQLite file are not in the new store; only the
+      Florida phosphate map was put there for the check. A copy script (dry run first) is
+      needed before switch day. N
