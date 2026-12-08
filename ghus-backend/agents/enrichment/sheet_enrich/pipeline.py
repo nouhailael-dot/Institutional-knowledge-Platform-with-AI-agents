@@ -886,11 +886,13 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
     for key, (value, ev) in list(kept.items()):
         if ";" in value:
             kept[key] = ("; ".join(_items(value)), ev)
-    # Other sectors never repeat the primary sector.
+    # Other sectors never repeat the primary sector: the one found, nor the sheet's own
+    # while a different one is only proposed.
     if "other_sectors" in kept:
-        primary = kept.get("primary_sector", (s.values.get("primary_sector"), {}))[0]
+        primaries = {normalize(str(p)) for p in (
+            kept.get("primary_sector", ("", {}))[0], s.values.get("primary_sector")) if p}
         value, ev = kept["other_sectors"]
-        left = [i for i in _items(value) if normalize(i) != normalize(str(primary or ""))]
+        left = [i for i in _items(value) if normalize(i) not in primaries]
         if not left:
             drop("other_sectors", "it only repeats the primary sector")
         else:
@@ -974,6 +976,11 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
     for issue in geography_issues(final.get("city"), final.get("state"), final.get("region"),
                                   final.get("country")):
         out.append(Decision("location", "", "review", issue))
+    primary = normalize(str(final.get("primary_sector") or ""))
+    if primary and primary in {normalize(i) for i in _items(final.get("other_sectors"))}:
+        out.append(Decision("other_sectors", str(final.get("other_sectors")), "review",
+                            "the other sectors repeat the primary sector "
+                            f"({final.get('primary_sector')})"))
     issue = category_issue(catalog, final.get("category"), final.get("category_type"))
     if issue:
         out.append(Decision("category_type", str(final.get("category_type") or ""), "review",

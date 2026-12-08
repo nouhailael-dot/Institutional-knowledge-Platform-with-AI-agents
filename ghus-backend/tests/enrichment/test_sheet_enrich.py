@@ -959,6 +959,33 @@ def test_an_uncertain_fact_goes_to_review_and_is_not_written(catalog, tmp_path):
     assert wb["Organizations"].cell(2, header["description"]).value is None
 
 
+def test_other_sectors_never_repeat_the_sheets_primary_or_the_new_one(catalog):
+    # A different primary sector is only proposed: the sheet's own still counts.
+    state = _state(primary_sector="Agriculture")
+    state.findings = {"primary_sector": _finding("Computing"),
+                      "other_sectors": _finding("AI; Agriculture")}
+    d = {x.key: x for x in decide(state, catalog)}
+    assert d["primary_sector"].status == "proposed"
+    assert d["other_sectors"].value == "AI"
+    # A new primary that the sheet's other sectors already list goes to a person.
+    state = _state(other_sectors="Agriculture; Water")
+    state.values["primary_sector"] = ""
+    state.findings = {"primary_sector": _finding("Water")}
+    out = decide(state, catalog)
+    assert any(x.key == "primary_sector" and x.status == "written" for x in out)
+    assert any(x.key == "other_sectors" and x.status == "review"
+               and "repeat the primary sector" in x.why for x in out)
+
+
+def test_a_universitys_units_stay_in_the_university_category(catalog):
+    rule = cc.UNITS_ARE_NOT_THE_UNIVERSITY
+    assert "stays in the university category" in rule and "never Main Institution" in rule
+    cat = catalog.category_by_label("Startup")
+    read = cc.reader_request(catalog, cat, "Acme", {"category": cat.label}, "<p/>",
+                             catalog.read_keys(cat.code) + ["category", "category_type"])
+    assert rule in json.dumps(read)  # the same sentence in the category check
+
+
 def test_lists_gain_new_items_after_their_own_and_nothing_repeats(catalog, tmp_path):
     state = _state(other_locations="Phoenix, AZ", primary_sector="Water")
     state.findings = {
