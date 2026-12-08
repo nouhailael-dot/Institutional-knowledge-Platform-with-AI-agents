@@ -43,36 +43,18 @@ class FakeConn:
         return False
 
 
-def test_directory_activity_needs_a_name_and_only_reads(monkeypatch):
+def test_nobody_signed_in_has_no_activity_and_no_spending(monkeypatch):
     calls = []
     monkeypatch.setattr(dashboard, "_readonly", lambda: calls.append(1))
-    assert dashboard.directory_activity("   ") == []
+    assert dashboard.directory_activity(None) == []
+    assert dashboard.my_spending(None)["total_usd"] == 0.0
     assert calls == []
 
-    when = datetime(2026, 11, 1, 9, tzinfo=timezone.utc)
-    cursor = FakeCursor([("actor", "a1", "verified", when, "BioSTL")],
-                        ["entity_type", "entity_id", "action", "decided_at", "name"])
-    monkeypatch.setattr(dashboard, "_readonly", lambda: FakeConn(cursor))
-    rows = dashboard.directory_activity(" Ismail Sabbar ", days=7)
-    assert rows == [{"entity_type": "actor", "entity_id": "a1", "action": "verified",
-                     "decided_at": when.isoformat(), "name": "BioSTL"}]
-    sql, params = cursor.executed[0]
-    assert params == {"me": "Ismail Sabbar", "days": 7, "limit": 5}
-    assert sql.lstrip().upper().startswith("WITH")
-    for word in ("INSERT", "UPDATE ", "DELETE"):
-        assert word not in sql.upper()
-    # A record whose name cannot be read is left out, never given a made-up one.
-    assert "IS NOT NULL" in sql
 
-
-def test_spending_by_month_keeps_every_month(monkeypatch):
-    cursor = FakeCursor([("2026-11", "ismail", 2, 1.5), ("2026-11", "not recorded", 1, 0.25),
-                         ("2026-10", "not recorded", 46, 12.2795)], ["month", "who", "runs", "spent"])
-    monkeypatch.setattr(dashboard, "_readonly", lambda: FakeConn(cursor))
-    months = dashboard.spending_by_month()
-    assert [m["month"] for m in months] == ["2026-11", "2026-10"]
-    assert months[0]["spent_usd"] == 1.75 and months[0]["runs"] == 3
-    assert months[1]["by"] == [{"initiated_by": "not recorded", "runs": 46, "spent_usd": 12.2795}]
+def test_the_dashboard_reads_only():
+    import re
+    for sql in (dashboard._ACTIVITY_SQL, dashboard._MONTH_SQL, dashboard._BY_MONTH_SQL):
+        assert not re.search(r"\b(INSERT|UPDATE|DELETE)\b", sql.upper())
 
 
 def test_recent_maps_carry_type_and_spend(tmp_path):
@@ -111,9 +93,10 @@ def test_directory_activity_is_the_accounts_never_a_typed_name(monkeypatch):
     seen = []
     monkeypatch.setattr(dashboard, "directory_activity",
                         lambda who, days=30: seen.append(who) or [{"name": "X"}])
+    monkeypatch.delenv("COMPASS_LOCAL_TEST_USER_ID", raising=False)
     client = TestClient(app_module.app)
     body = client.get("/api/dashboard/directory-activity?reviewer=Someone&days=7").json()
     assert body == {"activity": [], "signed_in": False} and seen == []
-    monkeypatch.setattr(app_module, "current_user", lambda request=None: "Ismail Sabbar")
+    monkeypatch.setattr("src.identity.current_user_id", lambda: "11111111-2222-3333-4444-555555555555")
     body = client.get("/api/dashboard/directory-activity?reviewer=Someone&days=7").json()
-    assert body["signed_in"] is True and seen == ["Ismail Sabbar"]
+    assert body["signed_in"] is True and seen == ["11111111-2222-3333-4444-555555555555"]

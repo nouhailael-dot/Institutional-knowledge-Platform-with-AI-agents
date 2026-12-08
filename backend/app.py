@@ -438,9 +438,15 @@ def ask_stream(question: str = Query(..., min_length=1),
     except personal.OwnershipUnavailable:
         own_maps = lambda _id: False  # noqa: E731
 
+    from src import usage_ledger
+    from src.identity import current_user_id
+    new_database = usage_ledger.on_new_database()
+    asker_id = current_user_id()          # on the new database: the account (or local test account)
+
     def on_usage(model, usage):
-        """The answer's token usage, priced like the maps' calls (accounts Phase 5)."""
-        if asker is None:
+        """The answer's token usage, priced like the maps' calls (accounts Phase 5); on the
+        new database one row in usage per call (decision 8, 8 Dec 2026)."""
+        if asker is None and not new_database:
             return
         import uuid
 
@@ -453,6 +459,12 @@ def ask_stream(question: str = Query(..., min_length=1),
             cost = usage_cost(model, data) / 1_000_000 if priced else None
         except Exception:  # noqa: BLE001 - unpriced tool use: tokens kept, cost unknown
             cost, priced = None, False
+        if new_database:
+            usage_ledger.record("Ask", user_id=asker_id, cost_usd=cost,
+                                cost_basis="usage_priced" if priced else "unknown",
+                                input_tokens=tokens_in, output_tokens=tokens_out,
+                                detail={"model": model}, reference=uuid.uuid4().hex)
+            return
         activity.record_usage("ask", uuid.uuid4().hex, cost_usd=cost,
                               cost_basis="usage_priced" if priced else "unknown",
                               input_tokens=tokens_in, output_tokens=tokens_out,
@@ -907,11 +919,12 @@ def dashboard_directory_activity(days: int = Query(30, ge=1, le=366)):
     sign-in exists nobody is known, so the list is empty and says so.
     """
     from src.dashboard import directory_activity
-    who = current_user()
-    if who == NO_SIGN_IN_YET:
+    from src.identity import current_user_id
+    me = current_user_id()
+    if not me:
         return {"activity": [], "signed_in": False}
     try:
-        return {"activity": directory_activity(who, days=days), "signed_in": True}
+        return {"activity": directory_activity(me, days=days), "signed_in": True}
     except Exception:
         logger.exception("Dashboard directory activity failed")
         raise HTTPException(503, "The Directory activity could not be read right now.")
@@ -931,17 +944,25 @@ def dashboard_start():
 @app.get("/api/dashboard/spending")
 def dashboard_spending():
     """Every month's request spending and the maps run on this computer. For the admin."""
-    from src.dashboard import spending_by_month
+    from src.dashboard import NOT_COUNTED_YET, spending_by_month
     try:
         months = spending_by_month()
     except Exception:
         logger.exception("Dashboard spending failed")
         raise HTTPException(503, "Spending could not be read right now.")
-    maps: dict[str, float] = {}
-    for m in map_store().recent():
-        month = time.strftime("%Y-%m", time.localtime(m["created"]))
-        maps[month] = round(maps.get(month, 0.0) + float(m.get("spent_usd") or 0), 4)
-    return {"months": months, "maps_on_this_computer": maps}
+    return {"months": months, "not_counted": list(NOT_COUNTED_YET)}
+
+
+@app.get("/api/dashboard/my-spending")
+def dashboard_my_spending():
+    """The signed-in person's spending this month, every AI call (decision 8, 8 Dec 2026)."""
+    from src.dashboard import my_spending
+    from src.identity import current_user_id
+    try:
+        return {"signed_in": bool(current_user_id()), **my_spending(current_user_id())}
+    except Exception:
+        logger.exception("Dashboard spending failed")
+        raise HTTPException(503, "Spending could not be read right now.")
 
 
 def require_research():

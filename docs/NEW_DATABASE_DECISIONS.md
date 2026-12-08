@@ -71,6 +71,9 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 8 Dec | Checked on the new project: FIPR and Coronet Industries saved from the Florida phosphate map by clicking Verify (Verified, origin Explore and Map, map:6328b59d..., sources, FIPR's parent kept as text) | - | - | Done |
 | 8 Dec | **Organization matching, new rules** (Map Save and Data Feed): (1) same name, same state or one missing -> same record; (2) same name, other state -> possible; (3) the same address, host and path -> same record; (4) same main domain, different name, the other is the card's parent -> its own record, linked unit of; (5) same main domain, different name -> possible; (6) a blog, news or press address never counts, on either side; (7) name 90% similar -> possible; (8) otherwise new. Before: any shared main domain made them the same record | The UF test: UF/IFAS and Everglades REC were merged into SWES | `src/datafeed/matching.py`, `src/map_writes.py` | Done |
 | 8 Dec | **Maps move into request / run / run_item (option A, the full move)**: a map is a request + a run (its 12 states in `run.map_status`, conversation, plan and results in `run.state`), a people search a run linked to its map, saved work in `run_cache`, each paid call in `usage` with the money held before it runs, each card in `run_item`. Same functions as the SQLite store, so the map agent is unchanged; used when the platform runs on the new database | Render empties the SQLite file on every deploy | `src/map_agent/pg_run_store.py`, migration 009 | Done |
+| 8 Dec | **Decision 8: spending counts every AI call** (maps and their people searches, update requests, one-off checks, Data Feed completions, Ask), from `usage`, by person and by month | Your decision; the Dashboard card today leaves Ask and Data Feed out | `usage`, Dashboard | Decided |
+| 8 Dec | **Dashboard on the new database**: Recent Directory Activity by account (records I added, my decisions; one row per record, its latest action; rejected and deleted left out); My Spending This Month from `usage` (every AI call of mine since the 1st, by feature), naming the features not counted yet; the admin's months by person and feature. Ask writes one `usage` row per answer | Decision 8 | `src/dashboard.py`, `src/usage_ledger.py`, `frontend/dashboard.js` | Done (not committed) |
+| 8 Dec | Checked on the new project: one Ask question recorded at $0.057; the card shows $0.06 with "Not counted yet: Data Feed research, Monitor and Update, One-off organization updates" | - | - | Done |
 
 ## 2. On hold
 
@@ -94,7 +97,7 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 4 Dec | Who rewrites what the agents write (`agents/collection`, `agents/discovery`, about 30,000 lines of backend code on the old working tables)? |
 | 4 Dec | `run_item.outcome`: add `Updated existing` (Import History counts new and matched apart) and `Withdrawn` (today a rejection with a fixed reason)? |
 | 4 Dec | Data Feed's original files: rebuild the Excel sheet from the `run_item`s, or keep them in a Supabase Storage bucket? (Today on the server's disk, emptied on redeploy) |
-| 4 Dec | Dashboard spending: from `run.cost_usd` only, or every AI call in `usage` (Ask and the Directory included)? |
+| 4 Dec | Dashboard spending: decided 8 Dec, every AI call |
 | 7 Dec | Suggested sectors that are rejected: kept in a list, or dropped? |
 | 7 Dec | Highlighted topics: stored per map (`request` has no sector or topic column today, only `scope`) or as a list on the record? |
 | 7 Dec | Hubs: counting Other Sectors with no limit lets the same large universities fill every sector's hub; keep, or count Primary only? |

@@ -34,7 +34,8 @@ export const STATE_LABELS = {
 };
 const MAP_CATEGORIES = {organizations: "Organizations", people: "People", events: "Events"};
 const RECORD_CATEGORIES = {actor: "Organization", person: "Person", event: "Event"};
-const ACTIONS = {verified: "Verified", parked: "Parked", added: "Added", updated: "Updated"};
+const ACTIONS = {verified: "Verified", parked: "Parked", added: "Added", updated: "Updated",
+  removed: "Removed from the Directory", restored: "Restored"};
 const MAP_RUNNING = ["running", "planning", "verifying", "queued"];
 
 function time(value) {
@@ -378,6 +379,8 @@ export function createDashboardPage({html, useState, useEffect}) {
         .then(body => { setData(prev => ({...prev, ...apply(body)})); setProblems(prev => ({...prev, [name]: false})); })
         .catch(() => setProblems(prev => ({...prev, [name]: true})));
       read("maps", "/api/maps", body => ({maps: body.maps || []}));
+      // Every AI call this month, from the server's usage ledger (decision 8, 8 Dec 2026).
+      read("spending", "/api/dashboard/my-spending", body => ({mySpending: body}));
       if (!seesRequests) return;      // a Viewer: no Monitor and Update
       read("requests", "/api/discovery/requests", body => ({requests: visibleRequests(body.requests || [], email)}));
       read("organization updates", "/api/discovery/update-requests", body => ({
@@ -421,8 +424,10 @@ export function createDashboardPage({html, useState, useEffect}) {
     const now = new Date();
     const allReady = requestsReady && mapsReady;
     // The whole month, from the 1st to today, whatever the trial start (GHUS, 11 Nov).
-    const spent = monthSpending({requests: data.requests || [], updates: data.updates || [],
-      oneTime: data.oneTime || [], maps: data.maps || []}, now);
+    const ledger = data.mySpending && data.mySpending.signed_in ? data.mySpending : null;
+    const spent = ledger ? Number(ledger.total_usd || 0)
+      : monthSpending({requests: data.requests || [], updates: data.updates || [],
+          oneTime: data.oneTime || [], maps: data.maps || []}, now);
     const failed = Object.keys(problems).filter(name => problems[name]);
     const maps = recentMaps(shown.maps, days, now);
     const requests = recentRequests(rows, days, now);
@@ -441,7 +446,9 @@ export function createDashboardPage({html, useState, useEffect}) {
       ${seesRequests && show("spending") && html`<div class="dash-spending">
         <span class="dash-spending-icon">${ICONS.coins}</span>
         <div class="dash-spending-label"><strong>My Spending This Month</strong><span>${monthRangeLabel(now)}</span></div>
-        <strong class="dash-spending-amount">${allReady ? formatUsd(spent) || "$0.00" : "…"}</strong>
+        <strong class="dash-spending-amount">${(ledger || allReady) ? formatUsd(spent) || "$0.00" : "…"}</strong>
+        ${ledger && (ledger.not_counted || []).length > 0 && html`<span class="hint dash-spending-note">
+          Not counted yet: ${ledger.not_counted.join(", ")}.</span>`}
       </div>`}
 
       ${(notes || deletions) && html`<div class="dash-panels">

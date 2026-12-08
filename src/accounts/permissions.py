@@ -122,7 +122,8 @@ ROUTE_POLICY: list[Rule] = [
     # Ask Compass
     *_rules("ask.use", "GET /api/ask/stream", "POST /api/upload"),
     # Dashboard
-    *_rules("dashboard.view", "GET /api/dashboard/start", "GET /api/dashboard/directory-activity"),
+    *_rules("dashboard.view", "GET /api/dashboard/start", "GET /api/dashboard/directory-activity",
+             "GET /api/dashboard/my-spending"),
     # Everyone's spending by month: admins only (personal pages, 23 Nov 2026).
     *_rules("usage.view_all", "GET /api/dashboard/spending"),
     # Monitor and Update (Discovery and Update requests run paid agents)

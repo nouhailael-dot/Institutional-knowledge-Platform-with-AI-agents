@@ -563,3 +563,7 @@ or only part of one:
 - [ ] **8 Dec 2026** - The maps in the local SQLite file are not in the new store; only the
       Florida phosphate map was put there for the check. A copy script (dry run first) is
       needed before switch day. N
+- [ ] **8 Dec 2026** - The page tests (`tests/*.mjs`, Node) cannot run on this Mac (no Node):
+      the Dashboard card change is checked in the browser only. N
+- [ ] **8 Dec 2026** - Spending on the new database leaves out Data Feed research, Monitor and
+      Update and one-off organization updates until they write `usage` (the card says so). N

@@ -1,97 +1,113 @@
-"""Dashboard reads: what a person did in the Ecosystem Directory, and spending by month.
+"""Dashboard reads on the new database (8 Dec 2026): what a person did in the Ecosystem
+Directory, and spending.
 
-GHUS Dashboard Design, 2026-11-02. Read only: every figure comes from records
-the approved writers already keep in the shared database -
-``review_admission_decision`` (Review admissions: Add, Update, Park) and
-``review_item_decision`` (Review decisions on an existing record: Verify and
-field updates), and ``collection_run.spent_usd`` for spending. Nothing here
-writes, and nothing is invented: a record whose name cannot be read is left
-out rather than shown under a made-up one.
+Read only. Who is asking is their account id, never a typed name:
+
+    activity  the records they added (record.created_by) and their decisions on records
+              (decision.by_user_id: Verify, Edit, Park, Remove, Restore, Delete)
+    spending  every AI call (decision 8, 8 Dec 2026), one row each in ``usage``: maps and
+              their people searches and Ask today; Data Feed research, update requests and
+              one-off checks once they write there. Nothing is estimated: a feature not
+              connected yet is named as not counted, never filled in.
 """
 
 from __future__ import annotations
 
 from src.browse import _readonly
 
-# Review admission decision -> what it did to the Directory.
-ADMISSION_ACTIONS = {"new": "added", "same_existing": "updated", "defer": "parked"}
+# What a decision did to a record, as the Dashboard words it.
+DECISION_ACTIONS = {"Verify": "verified", "Edit": "updated", "Park": "parked",
+                    "Remove from directory": "removed", "Restore": "restored",
+                    "Delete": "deleted", "Reject": "rejected"}
+PAGE_TYPE = {"organization": "actor", "event": "event", "person": "person", "hub": "hub"}
+
+# usage.kind -> the feature named on the pages.
+FEATURES = {"Explore and Map": "Explore and Map", "Ask": "Ask COMPASS",
+            "Data Feed": "Data Feed research", "Update request": "Monitor and Update",
+            "Record check": "One-off organization updates"}
+# Features that spend money but do not write ``usage`` on the new database yet.
+NOT_COUNTED_YET = ("Data Feed research", "Monitor and Update", "One-off organization updates")
 
 _ACTIVITY_SQL = """
 WITH acts AS (
-  SELECT d.entity_type,
-         COALESCE(d.target_entity_id::text, d.outcome->>'canonical_entity_id') AS entity_id,
-         CASE d.decision_kind WHEN 'new' THEN 'added' WHEN 'same_existing' THEN 'updated'
-              ELSE 'parked' END AS action,
-         COALESCE(d.edited_payload->>'name', d.edited_payload->>'full_name') AS payload_name,
-         d.decided_at
-    FROM review_admission_decision d
-   WHERE lower(btrim(d.reviewer)) = lower(btrim(%(me)s))
-     AND d.decision_kind IN ('new', 'same_existing', 'defer')
-     AND d.decided_at >= now() - make_interval(days => %(days)s)
+  SELECT r.record_id, r.record_type, 'added' AS action, r.created_at AS decided_at
+    FROM directory.record r
+   WHERE r.created_by = %(me)s AND r.created_at >= now() - make_interval(days => %(days)s)
   UNION ALL
-  SELECT i.entity_type, i.entity_id::text,
-         CASE WHEN i.review_kind = 'verify_actor' THEN 'verified' ELSE 'updated' END,
-         NULL, x.decided_at
-    FROM review_item_decision x
-    JOIN review_item i ON i.review_item_id = x.review_item_id
-   WHERE lower(btrim(x.decided_by)) = lower(btrim(%(me)s))
-     AND x.decision IN ('approve', 'resolve')
-     AND x.decided_at >= now() - make_interval(days => %(days)s)
+  SELECT d.record_id, r.record_type, d.action, d.decided_at
+    FROM directory.decision d JOIN directory.record r ON r.record_id = d.record_id
+   WHERE d.by_user_id = %(me)s AND d.decided_at >= now() - make_interval(days => %(days)s)
 )
-SELECT a.entity_type, a.entity_id, a.action, a.decided_at,
-       COALESCE(ac.name, p.full_name, e.name, a.payload_name) AS name
-  FROM acts a
-  LEFT JOIN actor ac ON a.entity_type = 'actor' AND ac.actor_id::text = a.entity_id
-  LEFT JOIN person p ON a.entity_type = 'person' AND p.person_id::text = a.entity_id
-  LEFT JOIN event e ON a.entity_type = 'event' AND e.event_id::text = a.entity_id
- WHERE COALESCE(ac.name, p.full_name, e.name, a.payload_name) IS NOT NULL
-   -- A rejected organization (an aggregate set aside, 30 Nov 2026) is shown nowhere.
-   AND COALESCE(to_jsonb(ac)->>'status', '') <> 'rejected'
- ORDER BY a.decided_at DESC
+SELECT entity_id, record_type, action, decided_at, name FROM (
+  -- One row per record: its latest action; added and verified in one save show as added.
+  SELECT DISTINCT ON (a.record_id) a.record_id::text AS entity_id, a.record_type, a.action,
+         a.decided_at, r.name
+    FROM acts a JOIN directory.record r ON r.record_id = a.record_id
+   WHERE r.record_type IN ('organization', 'event', 'person')
+     -- A rejected record is shown nowhere (30 Nov 2026); a deleted one only under Pending Deletion.
+     AND lower(r.status) <> 'rejected' AND r.deleted_at IS NULL AND r.merged_into IS NULL
+   ORDER BY a.record_id, a.decided_at DESC, (a.action = 'added') DESC
+) latest
+ ORDER BY decided_at DESC
  LIMIT %(limit)s
 """
 
-_SPENDING_SQL = """
-SELECT to_char(date_trunc('month', started_at), 'YYYY-MM') AS month,
-       COALESCE(NULLIF(btrim(initiated_by), ''), 'not recorded') AS initiated_by,
-       count(*) AS runs, COALESCE(sum(spent_usd), 0) AS spent_usd
-  FROM collection_run
- WHERE NOT dry_run AND started_at IS NOT NULL
- GROUP BY 1, 2
- ORDER BY 1 DESC, 4 DESC
+_MONTH_SQL = """
+SELECT u.kind, count(*) AS calls, COALESCE(sum(u.cost_usd), 0) AS spent,
+       count(*) FILTER (WHERE u.status IN ('pending', 'unknown')) AS unsettled
+  FROM directory.usage u
+ WHERE u.user_id = %(me)s
+   AND u.occurred_at >= date_trunc('month', now())
+ GROUP BY u.kind
+"""
+
+_BY_MONTH_SQL = """
+SELECT to_char(date_trunc('month', u.occurred_at), 'YYYY-MM') AS month,
+       COALESCE(a.full_name, 'not recorded') AS person, u.kind,
+       count(*) AS calls, COALESCE(sum(u.cost_usd), 0) AS spent
+  FROM directory.usage u LEFT JOIN directory.app_user a ON a.user_id = u.user_id
+ GROUP BY 1, 2, 3
+ ORDER BY 1 DESC, 5 DESC
 """
 
 
-def directory_activity(reviewer: str, *, days: int = 30, limit: int = 5) -> list[dict]:
-    """The reviewer's latest Directory contributions, newest first.
-
-    A blank name has no activity: there is no sign-in, so the name typed in
-    Review Results is the only way to say whose decisions these are.
-    """
-    me = str(reviewer or "").strip()
-    if not me:
+def directory_activity(user_id: str | None, *, days: int = 30, limit: int = 5) -> list[dict]:
+    """The person's latest Directory contributions, newest first. Nobody signed in: none."""
+    if not user_id:
         return []
     with _readonly() as conn, conn.cursor() as cur:
-        cur.execute(_ACTIVITY_SQL, {"me": me, "days": int(days), "limit": int(limit)})
-        cols = [c.name for c in cur.description]
-        rows = [dict(zip(cols, row)) for row in cur.fetchall()]
-    for row in rows:
-        row["decided_at"] = row["decided_at"].isoformat() if row["decided_at"] else None
-    return rows
+        cur.execute(_ACTIVITY_SQL, {"me": user_id, "days": int(days), "limit": int(limit)})
+        rows = cur.fetchall()
+    return [{"entity_type": PAGE_TYPE[t], "entity_id": rid,
+             "action": DECISION_ACTIONS.get(action, action), "name": name,
+             "decided_at": when.isoformat() if when else None}
+            for rid, t, action, when, name in rows]
+
+
+def my_spending(user_id: str | None) -> dict:
+    """This month's spending of one person, from the 1st, by feature."""
+    out = {"total_usd": 0.0, "by_feature": [], "not_counted": list(NOT_COUNTED_YET), "unsettled_calls": 0}
+    if not user_id:
+        return out
+    with _readonly() as conn, conn.cursor() as cur:
+        cur.execute(_MONTH_SQL, {"me": user_id})
+        for kind, calls, spent, unsettled in cur.fetchall():
+            out["by_feature"].append({"feature": FEATURES.get(kind, kind), "calls": int(calls),
+                                      "spent_usd": round(float(spent), 4)})
+            out["unsettled_calls"] += int(unsettled)
+    out["total_usd"] = round(sum(f["spent_usd"] for f in out["by_feature"]), 4)
+    return out
 
 
 def spending_by_month() -> list[dict]:
-    """Every month's request spending, by who started the runs. For the admin.
-
-    Months are never reset or deleted: the Dashboard shows the current month,
-    and this keeps the earlier ones readable.
-    """
+    """Every month's spending, by person and feature. For the admin; months are never reset."""
+    months: dict[str, dict] = {}
     with _readonly() as conn, conn.cursor() as cur:
-        cur.execute(_SPENDING_SQL)
-        months: dict[str, dict] = {}
-        for month, who, runs, spent in cur.fetchall():
-            entry = months.setdefault(month, {"month": month, "spent_usd": 0.0, "runs": 0, "by": []})
+        cur.execute(_BY_MONTH_SQL)
+        for month, person, kind, calls, spent in cur.fetchall():
+            entry = months.setdefault(month, {"month": month, "spent_usd": 0.0, "calls": 0, "by": []})
             entry["spent_usd"] = round(entry["spent_usd"] + float(spent), 4)
-            entry["runs"] += int(runs)
-            entry["by"].append({"initiated_by": who, "runs": int(runs), "spent_usd": float(spent)})
+            entry["calls"] += int(calls)
+            entry["by"].append({"person": person, "feature": FEATURES.get(kind, kind),
+                                "calls": int(calls), "spent_usd": round(float(spent), 4)})
     return list(months.values())
