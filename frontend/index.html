@@ -840,6 +840,17 @@
   .mcard.dcard .msec{margin:22px 0 0}
   .mcard.dcard .msec>.mhead{font-size:14.5px;font-weight:650;color:var(--slate);margin-bottom:8px}
   .mcard.dcard .msec table.grid{margin-top:4px}
+  /* Linked Ecosystem Intelligence: one collapsed box per sector on a parent's page (8 Dec 2026). */
+  .sector-box{margin:8px 0 0;padding:10px 14px;border:1px solid var(--line);border-radius:8px}
+  .sector-box>summary{display:flex;justify-content:space-between;align-items:center;gap:12px;list-style:none;cursor:pointer}
+  .sector-box>summary::-webkit-details-marker{display:none}
+  .sector-box[open]>summary{margin-bottom:6px}
+  .sector-box-t{font-weight:650;font-size:15px}
+  .sector-box-n{color:var(--muted);font-size:13.5px}
+  .sector-box-g{margin:8px 0 0}
+  .sector-box-g .k{font-size:13.5px;font-weight:650;color:var(--slate)}
+  .sector-box-g ul{margin:2px 0 0;padding-left:18px}
+  .sector-box-g li{margin:2px 0}
   /* Select and Delete several on a Directory list (28 Nov 2026). */
   .dir-actions{display:inline-flex;flex-wrap:wrap;gap:8px;align-items:center}
   table.grid .pick-cell{width:36px;padding-right:0}
@@ -1604,6 +1615,27 @@ const richOf=(v,limit)=>shown(v)?html`<${RichText} text=${v} limit=${limit}/>`:n
 function CardSection({title,children}){
   return html`<div class="msec"><div class="mhead">${titleCase(title)}</div>${children}</div>`;
 }
+/* Linked Ecosystem Intelligence (sectors document Part 2.9; meeting of 8 Dec 2026): a
+   parent's units - organizations that are a unit of it or that it operates - in one
+   collapsed box per sector, grouped by category. Names only: each opens the unit's own
+   page, which holds its details and links back here. Nothing is copied from the unit. */
+function LinkedUnits({boxes,onOpen}){
+  if(!boxes||!boxes.length) return null;
+  return html`<${CardSection} title="Linked Ecosystem Intelligence">
+    ${boxes.map(b=>html`<details class="sector-box" key=${b.label}>
+      <summary>
+        <span class="sector-box-t">${b.label}${b.suggested?html` <span class="mtag">Suggested</span>`:null}</span>
+        <span class="sector-box-n">${b.role?`${b.role} · `:""}${b.sector?`Units in ${b.label}`:"Units with no sector yet"} (${b.count})<span class="mchev" aria-hidden="true"> ▾</span></span>
+      </summary>
+      ${b.groups.map(g=>html`<div class="sector-box-g" key=${g.category}>
+        <div class="k">${g.category}</div>
+        <ul>${g.units.map(u=>html`<li key=${u.id}>
+          <button class="linkbtn" type="button" onClick=${()=>onOpen(u.id)}>${u.name}</button>
+          ${u.link==="operated by"?html`<span class="hint"> · operated by this organization</span>`:null}</li>`)}</ul>
+      </div>`)}
+    </details>`)}
+  </${CardSection}>`;
+}
 function RecordPage({kind,r,onBack,onChanged,onSaved,sections,children,options,tags,strip=[]}){
   const [editing,setEditing]=useState(false);
   const [saved,setSaved]=useState(null);
@@ -1818,6 +1850,14 @@ function Actors({focus,visit}){
   // Technology and IP, Constraints and Lifecycle role are gone (migration 750).
   const us=!!sel&&(!sel.country||isUS(sel.country));
   const people=sel&&peopleAt(sel);
+  // Link, don't copy (sectors document Part 2.9): a linked organization's name opens its
+  // own page; one not on the Directory (deleted, merged) stays plain text.
+  const openActor=id=>{const row=actors.find(a=>String(a.id)===String(id));
+    if(row){setSel(row);window.scrollTo(0,0);}};
+  const linked=x=>shown(x.name)&&x.id&&actors.some(a=>String(a.id)===String(x.id))
+    ?html`<button class="linkbtn" type="button" onClick=${()=>openActor(x.id)}>${x.name}</button>`:keep(x.name);
+  // The parent's own units are listed by sector below, not one by one in the facts.
+  const unitLink=x=>!x.outgoing&&(x.type==="unit_of"||x.type==="operated_by");
   if(sel) return html`<${RecordPage} kind="actor" r=${sel} options=${editOptions} onBack=${()=>setSel(null)} onChanged=${changed}
     onSaved=${v=>{setSel(x=>({...x,...v}));setVersion(n=>n+1);}}
     tags=${(typeOf(sel)||(sel.sectors||[]).length>0)&&html`<div class="mtags">${typeOf(sel)&&html`<span class="mtag">${typeOf(sel)}</span>`}
@@ -1836,9 +1876,11 @@ function Actors({focus,visit}){
         ["Funding",richOf(sel.funding_summary,320)],
         ["Other Names",keep(sel.alt_names)],
         ["Website",shown(sel.website)?extLink(sel.website):null],
-        ...((profile&&profile.relationships)||[]).map(x=>[(RELATION_LABELS[x.type]||[x.type,x.type])[x.outgoing?0:1],keep(x.name)]),
+        ...((profile&&profile.relationships)||[]).filter(x=>!(unitLink(x)&&(profile.sector_boxes||[]).length))
+          .map(x=>[(RELATION_LABELS[x.type]||[x.type,x.type])[x.outgoing?0:1],linked(x)]),
         ["Events It Organizes",profile&&profile.events.length?profile.events.map(e=>e.name+(e.start_date?` (${usDate(e.start_date)})`:"")).join(" · "):null,true],
       ]}/>`,
+      profile&&html`<${LinkedUnits} key="units" boxes=${profile.sector_boxes} onOpen=${openActor}/>`,
       people&&people.length>0&&html`<${CardSection} key="people" title=${`People (${people.length})`}>
         <${Facts} items=${people.map(x=>[x.name,keep(x.title)||" "])}/></${CardSection}>`,
       shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`]}/>`;

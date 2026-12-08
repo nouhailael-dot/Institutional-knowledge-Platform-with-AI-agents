@@ -256,13 +256,98 @@ def load_removed_actors() -> list[dict]:
 _DECISION_WORDS = {"Verify": "verified", "Park": "parked", "Reject": "rejected",
                    "Remove from directory": "rejected", "Restore": "verified"}
 
+# Linked Ecosystem Intelligence (Zahra's sectors document, Part 2.9; meeting of 8 Dec
+# 2026): on a parent's page, its units - organizations that are a unit of it, or that it
+# operates - in one box per sector each unit works in (its Primary Sector and Other
+# Sectors), grouped by category. Names only: each opens the unit's own page, which holds
+# its details and links back to the parent. Nothing is copied from the unit.
+PARENT_LINKS = ("unit of", "operated by")
+NO_SECTOR = "No Sector Yet"
+NO_CATEGORY = "No Category Yet"
+
+
+def sector_boxes(own_primary: str | None, own_other: list[str] | None, units: list[dict],
+                 suggested: set[str] | frozenset[str] = frozenset()) -> list[dict]:
+    """One box per sector that has units: the parent's Primary Sector first, then its Other
+    Sectors, then the units' other sectors A to Z, and units with no sector last. A unit
+    with several sectors is listed in each of their boxes. Inside a box, units are grouped
+    by category (A to Z) and sorted by name.
+
+    `units`: dicts with id, name, category, category_type, primary_sector, other_sectors and
+    link ("unit of" or "operated by"). `suggested`: sector names not approved yet."""
+    own_other = [s for s in (own_other or []) if s]
+    # A unit linked twice (unit of and operated by) is listed once, as a unit.
+    once: dict[str, dict] = {}
+    for unit in units:
+        if unit["id"] not in once or unit.get("link") == "unit of":
+            once[unit["id"]] = unit
+    by_sector: dict[str | None, list[dict]] = {}
+    for unit in once.values():
+        sectors = list(dict.fromkeys(
+            s for s in [unit.get("primary_sector"), *(unit.get("other_sectors") or [])] if s))
+        for sector in sectors or [None]:
+            by_sector.setdefault(sector, []).append(unit)
+    rank = {s: i for i, s in enumerate(dict.fromkeys([own_primary, *own_other])) if s}
+
+    def order(sector):
+        if sector is None:
+            return (2, 0, "")
+        return (0, rank[sector], "") if sector in rank else (1, 0, sector.casefold())
+
+    boxes = []
+    for sector in sorted(by_sector, key=order):
+        groups: dict[str, list[dict]] = {}
+        for unit in by_sector[sector]:
+            groups.setdefault(unit.get("category") or NO_CATEGORY, []).append(unit)
+        boxes.append({
+            "sector": sector,
+            "label": sector or NO_SECTOR,
+            "role": ("Primary Sector" if sector and sector == own_primary
+                     else "Other Sector" if sector in own_other else None),
+            "suggested": bool(sector and sector in suggested),
+            "count": len(by_sector[sector]),
+            "groups": [{"category": category,
+                        "units": [{"id": u["id"], "name": u["name"],
+                                   "category_type": u.get("category_type"),
+                                   "link": u.get("link")}
+                                  for u in sorted(members, key=lambda u: u["name"].casefold())]}
+                       for category, members in sorted(
+                           groups.items(),
+                           key=lambda kv: (kv[0] == NO_CATEGORY, kv[0].casefold()))],
+        })
+    return boxes
+
+
+def _load_sector_boxes(cur, actor_id: str) -> list[dict]:
+    """The parent's units, read from current 'unit of' / 'operated by' links to live records."""
+    cur.execute(f"""
+        SELECT DISTINCT u.record_id::text, u.name, u.category, u.category_type,
+               u.primary_sector, u.other_sectors, m.type
+          FROM relationship m
+          JOIN organization u ON u.record_id = m.from_record_id
+          JOIN record ur ON ur.record_id = u.record_id
+         WHERE m.to_record_id = %s::uuid AND m.type = ANY(%s) AND m.is_current
+           AND {_live('ur')}""", (actor_id, list(PARENT_LINKS)))
+    units = [{"id": i, "name": n, "category": c, "category_type": t, "primary_sector": p,
+              "other_sectors": list(o or []), "link": link}
+             for i, n, c, t, p, o, link in cur.fetchall()]
+    if not units:
+        return []
+    cur.execute("SELECT primary_sector, other_sectors FROM organization WHERE record_id = %s::uuid",
+                (actor_id,))
+    row = cur.fetchone() or (None, None)
+    # Status exists from migration 009; before it, every sector counts as approved.
+    cur.execute("SELECT name FROM sector s WHERE to_jsonb(s) ->> 'status' = 'Suggested'")
+    suggested = {name for (name,) in cur.fetchall()}
+    return sector_boxes(row[0], list(row[1] or []), units, suggested)
+
 
 def load_actor_profile(actor_id: str) -> dict:
     """What an organization's card adds to the list: the sources behind its
     fields, its latest decision, the events it organizes and its links to other
     organizations. Read-only; unknown ids give empty lists."""
     empty = {"sources": [], "verification": None, "events": [], "relationships": [],
-             "origin_source": None}
+             "origin_source": None, "sector_boxes": []}
     try:
         actor_id = str(UUID(str(actor_id)))
     except ValueError:
@@ -298,20 +383,23 @@ def load_actor_profile(actor_id: str) -> dict:
         events = [{"id": i, "name": n, "start_date": d.isoformat() if d else None}
                   for i, n, d in cur.fetchall()]
         cur.execute(f"""
-            SELECT m.type, (m.from_record_id = %s::uuid) AS outgoing, o.name
+            SELECT m.type, (m.from_record_id = %s::uuid) AS outgoing, o.name, o.record_id::text
               FROM relationship m
               JOIN organization o ON o.record_id = CASE WHEN m.from_record_id = %s::uuid
                                                        THEN m.to_record_id ELSE m.from_record_id END
               JOIN record r ON r.record_id = o.record_id
              WHERE (m.from_record_id = %s::uuid OR m.to_record_id = %s::uuid) AND {_live('r')}
              LIMIT 30""", (actor_id,) * 4)
-        relationships = [{"type": t.replace(" ", "_"), "outgoing": bool(out), "name": n}
-                         for t, out, n in cur.fetchall()]
+        # The other record's id: its name opens its own page (Part 2.9, link, don't copy).
+        relationships = [{"type": t.replace(" ", "_"), "outgoing": bool(out), "name": n, "id": i}
+                         for t, out, n, i in cur.fetchall()]
         cur.execute("SELECT origin FROM record WHERE record_id = %s::uuid", (actor_id,))
         row = cur.fetchone()
         origin_source = {"type": row[0], "description": None} if row else None
+        boxes = _load_sector_boxes(cur, actor_id)
     return {"sources": sources, "verification": verification, "events": events,
-            "relationships": relationships, "origin_source": origin_source}
+            "relationships": relationships, "origin_source": origin_source,
+            "sector_boxes": boxes}
 
 
 # Our own US city list (GHUS, 23 Nov 2026: Directory filters use our lists, not the
