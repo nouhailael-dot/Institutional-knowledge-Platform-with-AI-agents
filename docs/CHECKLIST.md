@@ -531,3 +531,9 @@ or only part of one:
       `directory.app_user`. N
 - [ ] **8 Dec 2026** - Owner notifications from the Directory buttons are off on the new
       database (they read the old accounts tables); back with the accounts move. N
+- [ ] **8 Dec 2026** - With individual accounts off, the record page offers "Delete" as Remove
+      from the Directory (no 30 days, no Pending Deletion), and there is no button to restore a
+      removed record: the 30-day Delete only shows once sign-in is on. N
+- [ ] **8 Dec 2026** - Not on the new database yet (errors or empty when run locally on it):
+      Dashboard (directory activity reads `review_admission_decision`), Monitor and Update
+      (discovery requests), Review Results, Data Feed imports, Explore and Map Save. N

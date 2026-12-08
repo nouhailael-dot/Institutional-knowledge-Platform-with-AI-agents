@@ -55,18 +55,40 @@ def current_account() -> "Account | None":
     return _current.get()
 
 
+def local_test_user_id() -> str | None:
+    """Testing the new database on this computer only (8 Dec 2026).
+
+    COMPASS_LOCAL_TEST_USER_ID names an existing account to act as when nobody is signed
+    in, so the Directory's buttons can be tried locally without Supabase sign-in. It is
+    ignored whenever individual accounts are on (GHUS_AUTH_MODE=supabase) or the app runs
+    on Render, so a hosted platform can never act as someone without a sign-in."""
+    import os
+    from uuid import UUID
+    value = (os.environ.get("COMPASS_LOCAL_TEST_USER_ID") or "").strip()
+    if not value or os.environ.get("RENDER") or \
+            (os.environ.get("GHUS_AUTH_MODE") or "").strip().lower() == "supabase":
+        return None
+    try:
+        return str(UUID(value))
+    except ValueError:
+        return None
+
+
 def current_user(request=None) -> str:
     """The acting person's name, as recorded with what they did."""
     account = _current.get()
     if account is not None:
         return account.full_name
+    if _ACTING.get() is None and local_test_user_id():
+        return "Local test account"
     return _ACTING.get() or NO_SIGN_IN_YET
 
 
 def current_user_id() -> str | None:
-    """The acting person's account id (Supabase Auth user id); None with the shared login."""
+    """The acting person's account id (Supabase Auth user id); None with the shared login,
+    except the local test account (``local_test_user_id``)."""
     account = _current.get()
-    return account.user_id if account else None
+    return account.user_id if account else local_test_user_id()
 
 
 def current_user_email(request=None) -> str | None:

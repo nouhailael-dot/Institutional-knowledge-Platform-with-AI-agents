@@ -75,6 +75,18 @@ class WithoutDatabaseTests(unittest.TestCase):
         self.assertNotIn('setDeciding("reject")', page)
         self.assertIn("onClick=${()=>setDeleting(true)}>Delete</button>", page)
 
+    def test_the_local_test_account_works_only_locally_without_sign_in(self):
+        from src import identity
+        uid = str(uuid.uuid4())
+        base = {"COMPASS_LOCAL_TEST_USER_ID": uid, "GHUS_AUTH_MODE": "", "RENDER": ""}
+        with patch.dict(os.environ, base):
+            self.assertEqual(identity.current_user_id(), uid)
+            self.assertEqual(identity.current_user(), "Local test account")
+        for hosted in ({"RENDER": "true"}, {"GHUS_AUTH_MODE": "supabase"},
+                       {"COMPASS_LOCAL_TEST_USER_ID": "not-an-id"}):
+            with patch.dict(os.environ, {**base, **hosted}):
+                self.assertIsNone(identity.current_user_id())
+
     def test_people_and_events_have_the_notes_key_the_page_reads(self):
         from src import browse
         self.assertIn('"ghus_notes": None', inspect.getsource(browse.load_people))
