@@ -1,0 +1,163 @@
+"""Explore and Map's Save on the new database (8 Dec 2026): map cards -> writer.
+
+Runs on the throwaway local database (WRITER_TEST_DATABASE_URL, migrations 000-008),
+never the new Supabase project or the live one."""
+import os
+import unittest
+import uuid
+from unittest.mock import patch
+
+import psycopg
+
+from src import map_writes as mw
+
+URL = os.environ.get("WRITER_TEST_DATABASE_URL", "")
+
+
+@unittest.skipUnless(URL, "WRITER_TEST_DATABASE_URL is not set")
+class MapSaveTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if "supabase" in URL:
+            raise RuntimeError("These tests run on a local throwaway database only.")
+        cls.db = psycopg.connect(URL, autocommit=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db.close()
+
+    def setUp(self):
+        self.tag = uuid.uuid4().hex[:8]                  # keeps each test's names apart
+        self.user = str(uuid.uuid4())
+        self.db.execute("INSERT INTO auth.users (id) VALUES (%s)", (self.user,))
+        self.db.execute("INSERT INTO directory.app_user (user_id, email, full_name, role, status) "
+                        "VALUES (%s, %s, 'Map Tester', 'editor', 'Active')", (self.user, f"{self.user}@test.invalid"))
+        connect = lambda: psycopg.connect(URL, options="-c search_path=directory,extensions,public")
+        for p in (patch.object(mw, "get_connection", side_effect=connect),
+                  patch("src.directory_writes.current_user_id", return_value=self.user)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def org(self, name, website=None, state="CA", **cols):
+        rid = str(uuid.uuid4())
+        self.db.execute("INSERT INTO directory.record (record_id, record_type, name, origin, status) "
+                        "VALUES (%s, 'organization', %s, 'Imported', 'Verified')", (rid, name))
+        cols = {"name": name, "website": website, "state": state, **cols}
+        self.db.execute(f"INSERT INTO directory.organization (record_id, {', '.join(cols)}) "
+                        f"VALUES (%s, {', '.join(['%s'] * len(cols))})", (rid, *cols.values()))
+        return rid
+
+    def get(self, sql, *params):
+        return self.db.execute(sql, params).fetchone()
+
+    def card(self, **extra):
+        return {"name": f"Prairie Soil Lab {self.tag}", "website": f"https://soil{self.tag}.org/lab",
+                "actor_type": "Research Center / Institute / Laboratory", "category_type": "Not a real type",
+                "country": "United States", "state": "California", "location_city": "Davis",
+                "description": "Soil research.", "match_strength": "strong", "multi_location": "False",
+                "um6p_ocp_status": "not_found",
+                "sources": "[{'url': 'https://soil.example.org/about', 'supports': 'description'}]", **extra}
+
+    def test_a_new_organization_is_added_verified_with_its_sources_and_its_parent_link(self):
+        parent = self.org(f"Davis University {self.tag}", f"https://davis{self.tag}.edu")
+        card = self.card(actor_relationships=f"[{{'organization_name': 'Davis University {self.tag}', 'relationship': 'unit of'}}]")
+        self.assertEqual(mw.check([("actor", card, "Agriculture")])[0]["outcome"], "directory")
+        self.assertIsNone(self.get("SELECT 1 FROM directory.organization WHERE name=%s", card["name"]))   # check wrote nothing
+        out = mw.save([("actor", card, "Agriculture")], map_id="m1", map_name="Soil map")[0]
+        self.assertEqual(out["outcome"], "directory")
+        rid = out["record_id"]
+        row = self.get("SELECT r.status, r.origin, r.source_ref, r.owner_user_id::text, o.category, o.category_type, "
+                       "o.state, o.region, o.primary_sector, o.match_strength, o.parent_organization, o.um6p_ocp_status, "
+                       "o.website_domain FROM directory.record r JOIN directory.organization o USING (record_id) "
+                       "WHERE record_id=%s", rid)
+        self.assertEqual(row, ("Verified", "Explore and Map", "map:m1", self.user,
+                               "Research Center / Institute / Laboratory", None, "CA", "West Coast / Pacific",
+                               "Agriculture", "Strong", f"Davis University {self.tag}", "Not found so far",
+                               f"soil{self.tag}.org"))
+        self.assertEqual(self.get("SELECT action, notes FROM directory.decision WHERE record_id=%s", rid),
+                         ("Verify", "Explore and Map: Soil map"))
+        self.assertEqual(self.get("SELECT type, to_record_id::text FROM directory.relationship WHERE from_record_id=%s", rid),
+                         ("unit of", parent))
+        self.assertEqual(self.get("SELECT s.url, rs.supports FROM directory.record_source rs JOIN directory.source s "
+                                  "USING (source_id) WHERE rs.record_id=%s", rid),
+                         ("https://soil.example.org/about", "description"))
+
+    def test_a_parent_not_in_the_directory_stays_text_and_no_record_is_made_for_it(self):
+        card = self.card(actor_relationships="[{'organization_name': 'Nowhere University', 'relationship': 'unit of'}]")
+        out = mw.save([("actor", card, "Water")], map_id="m2", map_name="x")[0]
+        self.assertIn("kept as text: Nowhere University", out["reason"])
+        self.assertIsNone(self.get("SELECT 1 FROM directory.organization WHERE name='Nowhere University'"))
+        self.assertEqual(self.get("SELECT count(*) FROM directory.relationship WHERE from_record_id=%s", out["record_id"])[0], 0)
+
+    def test_an_organization_already_there_is_filled_and_gets_the_new_sector_never_overwritten(self):
+        rid = self.org(f"Prairie Soil Lab {self.tag}", f"https://soil{self.tag}.org",
+                       primary_sector="Agriculture", description="Kept as it is.")
+        out = mw.save([("actor", self.card(), "Water")], map_id="m3", map_name="Water map")[0]
+        self.assertEqual(out["record_id"], rid)
+        self.assertIn("sector added: Water", out["reason"])
+        self.assertEqual(self.get("SELECT description, primary_sector, other_sectors, city FROM directory.organization "
+                                  "WHERE record_id=%s", rid), ("Kept as it is.", "Agriculture", ["Water"], "Davis"))
+        self.assertEqual(self.get("SELECT count(*) FROM directory.organization WHERE name=%s",
+                                  f"Prairie Soil Lab {self.tag}")[0], 1)
+        again = mw.save([("actor", self.card(), "Water")], map_id="m4", map_name="Water map")[0]
+        self.assertIn("nothing new to add", again["reason"])
+
+    def test_a_possible_duplicate_is_held_for_review_once(self):
+        other = self.org(f"Prairie Soil Laboratory {self.tag}x", None)
+        card = self.card(name=f"Prairie Soil Laboratory {self.tag}", website="")
+        out = mw.save([("actor", card, "Water")], map_id="m5", map_name="x")[0]
+        self.assertEqual(out["outcome"], "not_saved")
+        self.assertIn("Review Results", out["reason"])
+        item = self.get("SELECT kind, other_record_id::text, payload->>'name', payload->'columns'->>'city' "
+                        "FROM directory.review_item WHERE other_record_id=%s", other)
+        self.assertEqual(item, ("Possible duplicate", other, card["name"], "Davis"))
+        again = mw.save([("actor", card, "Water")], map_id="m5", map_name="x")[0]
+        self.assertIn("already waiting", again["reason"])
+        self.assertEqual(self.get("SELECT count(*) FROM directory.review_item WHERE other_record_id=%s", other)[0], 1)
+
+    def test_an_event_gets_its_fields_and_its_organizer_link(self):
+        org = self.org(f"Soil Coalition {self.tag}", None)
+        event = {"name": f"Soil Summit {self.tag}", "event_type": "Conference", "next_date": "2027-03-04",
+                 "end_date": "2027-03", "event_format": "In-person", "recurring_pattern": "Annual",
+                 "location": "Mankato, MN - Civic Center", "organizer": f"Soil Coalition {self.tag}",
+                 "date_status": "upcoming", "thematic_focus": "soil health"}
+        out = mw.save([("event", event, "Agriculture")], map_id="m6", map_name="x")[0]
+        rid = out["record_id"]
+        self.assertEqual(self.get("SELECT event_type, start_date::text, end_date, event_format, frequency, city, state, "
+                                  "venue, event_status, sectors, organizers FROM directory.event WHERE record_id=%s", rid),
+                         ("Conference", "2027-03-04", None, "In person", "Annual", "Mankato", "MN", "Civic Center",
+                          "Scheduled", ["Agriculture"], [f"Soil Coalition {self.tag}"]))
+        self.assertEqual(self.get("SELECT from_record_id::text, type FROM directory.relationship WHERE to_record_id=%s", rid),
+                         (org, "organizes"))
+
+    def test_a_person_is_linked_to_their_organization(self):
+        org = self.org(f"Merced College {self.tag}", None)
+        person = {"full_name": f"Wan Du {self.tag}", "title": "Professor", "organization_name": f"Merced College {self.tag}",
+                  "expertise": "irrigation; sensing"}
+        rid = mw.save([("person", person, "Water")], map_id="m7", map_name="x")[0]["record_id"]
+        self.assertEqual(self.get("SELECT p.full_name, r.name, p.topics, p.sectors FROM directory.person p "
+                                  "JOIN directory.record r USING (record_id) WHERE record_id=%s", rid),
+                         (f"Wan Du {self.tag}", f"Wan Du {self.tag}", ["irrigation", "sensing"], ["Water"]))
+        self.assertEqual(self.get("SELECT type, to_record_id::text, role FROM directory.relationship WHERE from_record_id=%s", rid),
+                         ("affiliated with", org, "Professor"))
+
+    def test_a_match_waiting_for_deletion_is_not_saved_and_one_card_never_stops_the_others(self):
+        rid = self.org(f"Prairie Soil Lab {self.tag}", f"https://soil{self.tag}.org")
+        self.db.execute("UPDATE directory.record SET deleted_at = now(), deleted_by = %s, "
+                        "purge_after = now() + interval '30 days' WHERE record_id = %s", (self.user, rid))
+        nameless = {"name": "   "}
+        out = mw.save([("actor", self.card(), "Water"), ("actor", nameless, "Water"),
+                       ("person", {"full_name": f"Ada {self.tag}"}, "Water")], map_id="m8", map_name="x")
+        self.assertEqual([o["outcome"] for o in out], ["not_saved", "not_saved", "directory"])
+        self.assertIn("Pending Deletion", out[0]["reason"])
+        self.assertIn("no name", out[1]["reason"])
+
+    def test_a_viewer_saves_nothing(self):
+        self.db.execute("UPDATE directory.app_user SET role = 'viewer' WHERE user_id = %s", (self.user,))
+        out = mw.save([("actor", self.card(), "Water")], map_id="m9", map_name="x")[0]
+        self.assertEqual(out["outcome"], "not_saved")
+        self.assertIsNone(self.get("SELECT 1 FROM directory.organization WHERE name=%s", self.card()["name"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

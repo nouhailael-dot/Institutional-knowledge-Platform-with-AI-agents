@@ -285,18 +285,17 @@ class ResponseTests(unittest.TestCase):
         self.assertNotIn("_saved", jsonable_encoder({"_saved": 1}))
 
 
-class SetupTests(unittest.TestCase):
-    def test_saving_says_what_is_missing_when_this_computer_is_not_set_up(self):
-        from types import SimpleNamespace
-        from unittest.mock import patch
-        from fastapi import HTTPException
+class NewDatabaseRouteTests(unittest.TestCase):
+    def test_the_map_routes_save_through_the_writer_not_the_data_feed(self):
+        """8 Dec 2026: on the new database the writer saves a map's cards."""
+        import inspect
         import backend.app as app
-        unconfigured = SimpleNamespace(bridge=SimpleNamespace(configured=False))
-        with patch("backend.datafeed_routes.datafeed_service", return_value=unconfigured):
-            with self.assertRaises(HTTPException) as raised:
-                app._save_service()
-        self.assertEqual(raised.exception.status_code, 503)
-        self.assertIn("DATAFEED_DATABASE_URL", raised.exception.detail)
+        check, save = inspect.getsource(app.map_save_check), inspect.getsource(app.map_save_verified)
+        self.assertIn("map_writes.check(", check)
+        self.assertIn("map_writes.save(", save)
+        for source in (check, save):
+            self.assertNotIn("datafeed", source.lower())
+            self.assertNotIn("execute(", source)
 
 
 if __name__ == "__main__":

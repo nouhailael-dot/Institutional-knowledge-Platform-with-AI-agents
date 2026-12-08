@@ -33,7 +33,7 @@ PAGE_FIELDS = {
         "name": ("name", "text"), "alt_names": ("other_names", "list"),
         "actor_type": ("category", "text"), "category_type": ("category_type", "text"),
         "website": ("website", "text"), "city": ("city", "text"), "state": ("state", "state"),
-        "country_raw": ("country", "text"), "region": ("region", "region"),
+        "country_raw": ("country", "country"), "region": ("region", "region"),
         "description": ("description", "text"),
         "primary_technical_focus": ("technical_focus", "text"),
         "technical_approach": ("technical_approach", "text"),
@@ -42,7 +42,7 @@ PAGE_FIELDS = {
     },
     "hub": {
         "name": ("name", "text"), "official_websites": ("official_websites", "list"),
-        "primary_city": ("city", "text"), "state": ("state", "state"), "country": ("country", "text"),
+        "primary_city": ("city", "text"), "state": ("state", "state"), "country": ("country", "country"),
         **{f: (f, "text") for f in (
             "description", "strategic_value_summary", "core_topic_strengths",
             "programs_and_labs_narrative", "talent_narrative", "research_infrastructure_narrative",
@@ -75,6 +75,17 @@ CHOICES = {
     "access": ("Open registration", "Members only", "Invitation only", "Paid", "Free"),
 }
 LABELS = {"frequency": "Frequency", "access": "Access", "region": "Region"}
+
+
+_COUNTRIES = {"usa": "United States", "us": "United States", "u.s.": "United States",
+              "u.s.a.": "United States", "united states of america": "United States",
+              "uk": "United Kingdom", "u.k.": "United Kingdom"}
+
+
+def full_country(value: str | None) -> str | None:
+    """The country written in full, as the new tables require ("United States", never USA)."""
+    text = " ".join(str(value or "").split())
+    return _COUNTRIES.get(text.casefold(), text) or None
 
 
 class NoAccount(WriterError):
@@ -155,6 +166,8 @@ def _value(cur, how: str, value):
         return Jsonb(text) if text else None
     if how == "state":
         return _state_code(cur, value)
+    if how == "country":
+        return full_country(value)
     return value
 
 

@@ -1235,16 +1235,17 @@ class SaveRequest(BaseModel):
     attest: bool = False
 
 
-def _save_picks(job_id: str, records: list[SavePick], service=None):
+def _save_picks(job_id: str, records: list[SavePick]):
     """The verified cards a save names, as (kind, entity, sector). A card sent with no
-    sector gets one without a question (one-click Verify, 23 Nov 2026)."""
+    sector gets one without a question (one-click Verify, 23 Nov 2026), from the new
+    database's sector list."""
     if not records:
         raise HTTPException(status_code=400, detail="Verify at least one result first.")
     if len(records) > 50:
         raise HTTPException(status_code=400, detail="Save at most 50 results at a time.")
     record = map_record(job_id)
     entities = ((record["result"] or {}).get("entities") or {})
-    sectors = ((service.vocabularies() if service else {}).get("sectors") or [])
+    sectors = map_writes.sectors()
     picks = []
     for pick in records:
         found = [e for e in entities.get(pick.kind) or []
@@ -1258,44 +1259,34 @@ def _save_picks(job_id: str, records: list[SavePick], service=None):
     return picks
 
 
-def _save_service():
-    from backend.datafeed_routes import datafeed_service
-    service = datafeed_service()
-    if not service.bridge.configured:
-        raise HTTPException(status_code=503, detail=(
-            "Saving to the database isn't set up on this computer yet: "
-            "DATAFEED_DATABASE_URL is missing from .env."))
-    return service
+# 8 Dec 2026: on the new database a map's verified cards are saved by the writer
+# (src/map_writes -> writer/save), no longer through the Data Feed and the backend's
+# staging and admission.
+from src import map_writes  # noqa: E402
 
 
 @app.post("/api/map/{job_id}/save-check")
 def map_save_check(job_id: str, payload: SaveRequest):
     """Free and writes nothing: what saving each verified card would do."""
-    service = _save_service()
-    picks = _save_picks(job_id, payload.records, service)
-    try:
-        return {"records": map_save.check(service, picks)}
-    except DataFeedError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+    picks = _save_picks(job_id, payload.records)
+    return {"records": map_writes.check(picks)}
 
 
 @app.post("/api/map/{job_id}/save")
 def map_save_verified(job_id: str, payload: SaveRequest):
-    """Verify -> the database, through the Data Feed and the backend's admission
-    (28 Oct 2026). New organizations are added Verified; the rest wait in Review
-    Results. Who verified is the current user (no typed name; accounts will fill it)."""
-    uploader = current_user()
+    """Verify -> the new database, one transaction per card in the writer. New records
+    are added Verified; a record already there has its empty fields filled and the map's
+    sector added; a possible duplicate waits in Review. Who saved is the signed-in account."""
     if payload.attest is not True:
         raise HTTPException(status_code=400, detail="Confirm that you're authorized GHUS staff and checked the sources.")
     record = map_record(job_id)
-    service = _save_service()
-    picks = _save_picks(job_id, payload.records, service)
+    picks = _save_picks(job_id, payload.records)
     try:
-        results = map_save.save(service, picks, uploader=uploader,
-                                map_name=record["description"] or "untitled map")
-    except DataFeedError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        results = map_writes.save(picks, map_id=job_id, map_name=record["description"] or "untitled map")
+    except WriterError as exc:
+        raise HTTPException(status_code=dw.http_status(exc), detail=str(exc)) from exc
     _directory_changed()
+    uploader = current_user()
     when = time.time()
     def change(result, workflow):
         for pick, outcome in zip(payload.records, results):

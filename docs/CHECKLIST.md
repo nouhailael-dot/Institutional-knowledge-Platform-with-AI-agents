@@ -545,3 +545,11 @@ or only part of one:
       the regions of the state list. N
 - [ ] **8 Dec 2026** - Park has no Directory button or route (the writer has it; Review
       Results parks today). N
+- [ ] **8 Dec 2026** - **Shown on real map data**: matching treats every address on one main
+      domain as the same organization. Saving 3 UF cards from the Florida phosphate map (all on
+      ifas.ufl.edu) added SWES, then merged UF/IFAS (its own parent) and Everglades REC into it
+      (local test database only). The matching change (same main domain + different name ->
+      possible) is waiting for a yes. N
+- [ ] **8 Dec 2026** - Several map cards give a blog page as the website (blogs.ifas.ufl.edu,
+      mosaicfloridaphosphate.com for FIPR): the 29 Nov "website must be its own" rule does not
+      catch them. N
