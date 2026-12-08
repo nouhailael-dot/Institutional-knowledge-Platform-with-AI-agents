@@ -184,6 +184,50 @@ svg text { font-family: var(--font-body); }
     <figcaption>One writer, one copy of the truth, and the person behind every change named by their account.</figcaption>
   </figure>
 
+  <h3>What the writer replaced</h3>
+  <p>One click, Verify on a Directory record or on a map card. Everything in grey on the left is what <code>writer/</code> takes over on the new database.</p>
+
+  <figure class="diagram">
+    <h3 style="margin-bottom:12px">Before: the live database</h3>
+    <svg viewBox="0 0 680 520" role="img" aria-label="Before: a Directory button or a map card goes through the Data Feed, the admission bridge, admission.py, then decisions.py or promote.py, before reaching about 15 live tables">
+      <defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/></marker></defs>
+      <rect class="box" x="60" y="40" width="200" height="56" rx="8"/><text class="t-b" x="160" y="63" text-anchor="middle">Directory button</text><text class="t-s" x="160" y="81" text-anchor="middle">Verify, Edit, Delete</text>
+      <rect class="box" x="420" y="40" width="200" height="56" rx="8"/><text class="t-b" x="520" y="63" text-anchor="middle">Map card</text><text class="t-s" x="520" y="81" text-anchor="middle">Verify on a result</text>
+      <rect class="box-old" x="420" y="120" width="200" height="56" rx="8"/><text class="t-b" x="520" y="143" text-anchor="middle">Data Feed, staging</text><text class="t-s" x="520" y="161" text-anchor="middle">card becomes an import row</text>
+      <rect class="box-old" x="240" y="200" width="200" height="56" rx="8"/><text class="t-b" x="340" y="223" text-anchor="middle">Admission bridge</text><text class="t-s" x="340" y="241" text-anchor="middle">starts a backend process</text>
+      <rect class="box-old" x="240" y="280" width="200" height="56" rx="8"/><text class="t-b" x="340" y="303" text-anchor="middle">admission.py</text><text class="t-s" x="340" y="321" text-anchor="middle">checks and routes</text>
+      <rect class="box-old" x="60" y="360" width="200" height="56" rx="8"/><text class="t-b" x="160" y="383" text-anchor="middle">decisions.py</text><text class="t-s" x="160" y="401" text-anchor="middle">2,847 lines</text>
+      <rect class="box-old" x="420" y="360" width="200" height="56" rx="8"/><text class="t-b" x="520" y="383" text-anchor="middle">promote.py</text><text class="t-s" x="520" y="401" text-anchor="middle">2,426 lines</text>
+      <rect class="box-db" x="140" y="444" width="400" height="56" rx="8"/><text class="t-b" x="340" y="467" text-anchor="middle">Live database</text><text class="t-s" x="340" y="485" text-anchor="middle">about 15 tables, name typed as text</text>
+      <path d="M160 96 L160 228 L236 228" fill="none" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#a2)"/>
+      <path d="M520 96 L520 116" fill="none" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#a2)"/>
+      <path d="M520 176 L520 228 L444 228" fill="none" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#a2)"/>
+      <path d="M340 256 L340 276" fill="none" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#a2)"/>
+      <path d="M340 336 L340 348 L160 348 L160 356" fill="none" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#a2)"/>
+      <path d="M340 348 L520 348 L520 356" fill="none" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#a2)"/>
+      <path d="M160 416 L160 440" fill="none" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#a2)"/>
+      <path d="M520 416 L520 440" fill="none" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#a2)"/>
+    </svg>
+    <figcaption>Four layers and two programs between the click and the record; about 15 tables touched; who decided is a typed name.</figcaption>
+  </figure>
+
+  <figure class="diagram">
+    <h3 style="margin-bottom:12px">After: the new database</h3>
+    <svg viewBox="0 0 680 380" role="img" aria-label="After: a Directory button goes straight to writer/; a map card first goes through matching, then to writer/; the writer saves one transaction in the new database, where triggers write the change log">
+      <defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
+      <rect class="box" x="60" y="40" width="200" height="56" rx="8"/><text class="t-b" x="160" y="63" text-anchor="middle">Directory button</text><text class="t-s" x="160" y="81" text-anchor="middle">Verify, Edit, Delete</text>
+      <rect class="box" x="420" y="40" width="200" height="56" rx="8"/><text class="t-b" x="520" y="63" text-anchor="middle">Map card</text><text class="t-s" x="520" y="81" text-anchor="middle">Verify on a result</text>
+      <rect class="box" x="420" y="120" width="200" height="56" rx="8"/><text class="t-b" x="520" y="143" text-anchor="middle">Matching</text><text class="t-s" x="520" y="161" text-anchor="middle">which record is it? (reads only)</text>
+      <rect class="box-key" x="240" y="200" width="200" height="56" rx="8"/><text class="t-b" x="340" y="223" text-anchor="middle">writer/</text><text class="t-s" x="340" y="241" text-anchor="middle">one transaction, the account</text>
+      <rect class="box-db" x="140" y="290" width="400" height="56" rx="8"/><text class="t-b" x="340" y="313" text-anchor="middle">New database</text><text class="t-s" x="340" y="331" text-anchor="middle">record, decision; triggers write the change log</text>
+      <path d="M160 96 L160 228 L236 228" fill="none" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#a3)"/>
+      <path d="M520 96 L520 116" fill="none" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#a2)"/>
+      <path d="M520 176 L520 228 L444 228" fill="none" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#a3)"/>
+      <path d="M340 256 L340 286" fill="none" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#a3)"/>
+    </svg>
+    <figcaption>One module and one transaction; the account is recorded. Review Results decisions, Data Feed imports and the agents still use the old path until their steps are done.</figcaption>
+  </figure>
+
   <figure class="diagram">
     <h3 style="margin-bottom:12px">Saving a map card: which record is it?</h3>
     <svg viewBox="0 0 760 300" role="img" aria-label="Organization matching rules, checked in order">
