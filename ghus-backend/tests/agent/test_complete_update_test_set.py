@@ -45,6 +45,32 @@ def test_a_run_is_scored_against_the_checked_answers(tmp_path, capsys):
     assert summary["right_when_written"] == 0.5 and summary["found_of_what_exists"] == 0.333
 
 
+def test_an_organizations_run_keeps_its_record_check_and_what_an_import_would_hold(monkeypatch):
+    from types import SimpleNamespace
+
+    from agents.collection import light_pull_candidates
+    from agents.collection.light_pull_reader import LightRead
+
+    text = "Partnership with UM6P on desalination pilots in Morocco since 2024."
+    read = LightRead(pages=["https://x.org/"])
+    for key in ("international_connection", "um6p_ocp_connection"):
+        read.evidence[key] = {"collection_state": "found", "value": text, "source_url": "https://x.org/",
+                              "quotes": [text]}
+    read.record_check = {"identity": {"status": "confirmed", "writable": True},
+                         "website": {"status": "ok"}}
+    read.followups = [{"step": "own_site", "boxes": ["funding_signal"], "found": []}]
+    reader = SimpleNamespace(read=lambda **kw: read)
+    monkeypatch.setattr(light_pull_candidates, "_reader",
+                        lambda config, cap, reader_class=None: (reader, SimpleNamespace(spent_usd=0.1), "m"))
+    done = ts._run_actor({"name": "X", "website": "https://x.org"}, {})
+    assert done["record_check"]["website"]["status"] == "ok"
+    assert done["fields"]["international_connection"]["value"] == text
+    repeat = done["fields"]["um6p_ocp_connection"]
+    assert repeat["value"] is None and repeat["proposed"] == text
+    assert "international_connection" in repeat["note"]
+    assert done["steps"] == [{"step": "own_site", "boxes": ["funding_signal"], "found": []}]
+
+
 def test_without_spend_nothing_is_read(capsys):
     assert ts.main(["run", "--out", "unused.json", "--only", "person"]) == 0
     out = capsys.readouterr().out

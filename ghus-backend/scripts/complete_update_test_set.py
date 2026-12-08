@@ -135,8 +135,25 @@ def _run_actor(record: dict, config: dict) -> dict:
                            "source_url": weak.get("source_url"), "note": weak.get("reason")}
     for key, why in (read.rejected or {}).items():
         fields.setdefault(key, {"value": None, "outcome": "rejected", "note": str(why)})
+    # 8 Dec 2026: what an import then concludes (actor_updates.settle_findings) - a
+    # record not confirmed is held, a box the budget stopped is budget_reached, the same
+    # information is written in one box only. A held or repeated value is not written.
+    from agents.collection.actor_updates import settle_findings
+
+    findings = [{"field": k, "outcome": f["outcome"], "proposed": {"value": f.get("value")},
+                 "previous": None} for k, f in fields.items()]
+    check = settle_findings(findings, read)
+    for finding in findings:
+        row = fields[finding["field"]]
+        if finding["outcome"] != row["outcome"]:
+            if row.get("value") is not None:
+                row["proposed"], row["value"] = row["value"], None
+            row.update(outcome=finding["outcome"], note=finding.get("reason") or row.get("note"))
+    steps = [{k: s.get(k) for k in ("step", "boxes", "found", "stopped", "for_category")
+              if s.get(k) is not None} for s in getattr(read, "followups", []) or ()]
     return {"model": model, "cost_usd": round(float(meter.spent_usd or 0), 4),
-            "pages": list(read.pages), "fields": fields, "error": read.error}
+            "pages": list(read.pages), "fields": fields, "error": read.error,
+            "record_check": check, "steps": steps}
 
 
 def _run_record(record: dict, config: dict) -> dict:
