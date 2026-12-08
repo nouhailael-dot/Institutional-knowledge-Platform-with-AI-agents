@@ -11,8 +11,10 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from typing import Any
 from urllib.parse import urlparse
 
 from sqlalchemy import text
@@ -520,8 +522,9 @@ def _append_actor_sectors(session, *, actor_id: str, staged: StagedRecord, sourc
 
     `is_primary` is set only when the evidence names exactly one sector. With
     several, the agent has not ranked them and neither will this: a reviewer
-    chooses. `ux_actor_sector_primary` allows at most one primary per actor, and
-    an unranked set simply has none.
+    chooses. One primary per actor, and an unranked set simply has none - except
+    a record made of two copies merged before it got here (one Data Feed file, one
+    map): each copy's primary stays primary once migration 870 allows it (8 Dec 2026).
     """
 
     if not _table_columns(session, "actor_sector"):
@@ -539,9 +542,13 @@ def _append_actor_sectors(session, *, actor_id: str, staged: StagedRecord, sourc
     # A reviewer's choice at admission is the primary sector; otherwise only a
     # sole evidenced sector is.
     chosen = str(staged.normalized_payload.get("primary_sector") or "").strip().upper()
+    copies = merged_primary_sectors(staged.normalized_payload or {}, staged.sector_codes)
+    if len(copies) < 2 or not several_primary_sectors(session):
+        copies = []
     written = 0
     for sector in sectors:
-        by_reviewer = bool(chosen) and sector["code"] == chosen
+        of_a_copy = sector["code"] in copies
+        by_reviewer = not copies and bool(chosen) and sector["code"] == chosen
         session.execute(
             text(
                 "INSERT INTO actor_sector (actor_id,sector_id,source_id,match_strength,"
@@ -552,8 +559,11 @@ def _append_actor_sectors(session, *, actor_id: str, staged: StagedRecord, sourc
                 "actor": actor_id,
                 "sector": sector["sector_id"],
                 "source": source_id,
-                "primary": by_reviewer or (sole and not chosen),
+                "primary": of_a_copy or by_reviewer or (sole and not chosen),
                 "reason": (
+                    f"The primary sector of one of the copies of this record merged into one "
+                    f"(one duplicate rule, 8 Dec 2026): {sector['code']} stays primary."
+                    if of_a_copy else
                     "Chosen as the primary sector by the GHUS reviewer at admission."
                     if by_reviewer else
                     f"Open-web discovery: the source page's own sector evidence matches "
@@ -565,32 +575,86 @@ def _append_actor_sectors(session, *, actor_id: str, staged: StagedRecord, sourc
     return written
 
 
-def _add_other_actor_sectors(session, *, actor_id: str, staged: StagedRecord,
-                             source_id: str) -> list[str]:
-    """Add the sectors an actor does not have yet, never as its primary (GHUS, 8 Dec
-    2026: the same sector merges; another sector is added to the record)."""
+def several_primary_sectors(session) -> bool:
+    """Whether an organization may hold several primary sectors (migration 870, 8 Dec
+    2026): the one-primary index is gone and no append-only guard without 870's
+    exception is left on actor_sector. Before 870, one primary per organization."""
+    return bool(session.execute(text(
+        "SELECT to_regclass('public.ux_actor_sector_primary') IS NULL "
+        "AND NOT EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid "
+        "WHERE t.tgrelid = 'public.actor_sector'::regclass AND NOT t.tgisinternal "
+        "AND p.prosrc LIKE '%append-only%' AND p.prosrc NOT LIKE '%870%')")).scalar())
+
+
+def _codes(values) -> list[str]:
+    return list(dict.fromkeys(str(c).strip().upper() for c in values or [] if str(c).strip()))
+
+
+def merged_primary_sectors(payload: Mapping[str, Any], sector_codes) -> list[str]:
+    """The primary sectors a record brings to a merge. Two copies of one record merged
+    before it got here (one Data Feed file, one map) bring each copy's primary
+    (``primary_sector_codes``), unless the reviewer chose another one; otherwise the
+    reviewer's choice, or the record's only sector. Several unranked sectors bring none."""
+    chosen = str(payload.get("primary_sector") or "").strip().upper()
+    copies = _codes(payload.get("primary_sector_codes"))
+    if copies and (not chosen or chosen in copies):
+        return copies
+    if chosen:
+        return [chosen]
+    codes = _codes(sector_codes)
+    return codes if len(codes) == 1 else []
+
+
+def _merge_actor_sectors(session, *, actor_id: str, staged: StagedRecord,
+                         source_id: str) -> list[str]:
+    """The sectors of an organization a duplicate was merged into (one duplicate rule,
+    GHUS 8 Dec 2026): the same sector merges, a sector it lacks is added, and the
+    duplicate's primary sector becomes primary too - "it will have both become
+    primary, but this rule applies right now only for the duplicates case". Until
+    migration 870 allows several primaries it is added as an other sector, as before.
+    Returns the sectors added or made primary."""
     from agents.common.same_record import add_sectors
 
     if not _table_columns(session, "actor_sector"):
         return []
-    held = [r[0] for r in session.execute(text(
-        "SELECT s.code FROM actor_sector x JOIN sector s ON s.sector_id = x.sector_id "
-        "WHERE x.actor_id = CAST(:actor AS uuid)"), {"actor": actor_id}).all()]
-    _, added = add_sectors(held, [str(c).strip().upper() for c in staged.sector_codes])
-    if not added:
+    held = {r["code"]: bool(r["is_primary"]) for r in session.execute(text(
+        "SELECT s.code, x.is_primary FROM actor_sector x JOIN sector s ON s.sector_id = x.sector_id "
+        "WHERE x.actor_id = CAST(:actor AS uuid)"), {"actor": actor_id}).mappings()}
+    primaries = merged_primary_sectors(staged.normalized_payload or {}, staged.sector_codes)
+    _, added = add_sectors(list(held), [*primaries, *_codes(staged.sector_codes)])
+    wanted = list(dict.fromkeys([*added, *(c for c in primaries if c in held and not held[c])]))
+    if not wanted:
         return []
-    rows = session.execute(text(
+    sectors = {r["code"]: r["sector_id"] for r in session.execute(text(
         "SELECT sector_id::text AS sector_id, code FROM sector "
-        "WHERE active AND code = ANY(CAST(:codes AS text[]))"), {"codes": added}).mappings().all()
-    for sector in rows:
-        session.execute(text(
-            "INSERT INTO actor_sector (actor_id,sector_id,source_id,match_strength,match_reason,"
-            "is_primary) VALUES (CAST(:actor AS uuid),CAST(:sector AS uuid),CAST(:source AS uuid),"
-            "'moderate',:reason,false) ON CONFLICT DO NOTHING"),
-            {"actor": actor_id, "sector": sector["sector_id"], "source": source_id,
-             "reason": f"The same organization was found again under {sector['code']}: added "
-                       "as another sector (one duplicate rule, 8 Dec 2026)."})
-    return [r["code"] for r in rows]
+        "WHERE active AND code = ANY(CAST(:codes AS text[]))"), {"codes": wanted}).mappings()}
+    several = bool(primaries) and several_primary_sectors(session)
+    changed = []
+    for code in wanted:
+        if code not in sectors:
+            continue
+        primary = code in primaries and (several or not any(held.values()))
+        if code in held:
+            if not (primary and several):
+                continue
+            # Only 870's guard lets an other sector become primary (and nothing else).
+            session.execute(text(
+                "UPDATE actor_sector SET is_primary = true WHERE actor_id = CAST(:actor AS uuid) "
+                "AND sector_id = CAST(:sector AS uuid) AND NOT COALESCE(is_primary, false)"),
+                {"actor": actor_id, "sector": sectors[code]})
+        else:
+            session.execute(text(
+                "INSERT INTO actor_sector (actor_id,sector_id,source_id,match_strength,match_reason,"
+                "is_primary) VALUES (CAST(:actor AS uuid),CAST(:sector AS uuid),CAST(:source AS uuid),"
+                "'moderate',:reason,:primary) ON CONFLICT DO NOTHING"),
+                {"actor": actor_id, "sector": sectors[code], "source": source_id, "primary": primary,
+                 "reason": (f"The same organization was found again with {code} as its primary "
+                            "sector: kept as a primary sector too" if primary else
+                            f"The same organization was found again under {code}: added as "
+                            "another sector") + " (one duplicate rule, 8 Dec 2026)."})
+        held[code] = primary
+        changed.append(code)
+    return changed
 
 
 # What a record shows in Review that no column holds (migration 600): kept as
@@ -961,9 +1025,10 @@ def map_new_actor(
                 topic_id=topic_id,
             )
             # The one duplicate rule (8 Dec 2026): the same organization found under
-            # another sector gains that sector as an other sector; its primary stays.
-            if _add_other_actor_sectors(session, actor_id=route.target_entity_id,
-                                        staged=staged, source_id=source_id):
+            # another sector gains that sector; the duplicate's primary stays primary
+            # too once migration 870 allows several.
+            if _merge_actor_sectors(session, actor_id=route.target_entity_id,
+                                    staged=staged, source_id=source_id):
                 fields = [*fields, "sectors"]
             result = PromotionResult(
                 action="appended_to_existing",

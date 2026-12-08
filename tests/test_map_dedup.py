@@ -95,6 +95,15 @@ class OrganizationDuplicateTests(unittest.TestCase):
             {"_entity_type": "actor", "name": "Water Research Foundation", "sector": "Energy; Water"}])
         self.assertEqual(len(cards), 1)
         self.assertEqual(cards[0]["sector"], "Water; Energy")
+        # Each card's own primary (its first sector) stays primary: "both become primary".
+        self.assertEqual(cards[0]["_primary_sectors"], ["Water", "Energy"])
+
+    def test_cards_with_the_same_primary_sector_bring_one_primary(self):
+        cards = deduplicate([
+            {"_entity_type": "actor", "name": "Water Research Foundation", "sector": "Water"},
+            {"_entity_type": "actor", "name": "Water Research Foundation", "sector": "Water; Energy"}])
+        self.assertEqual(cards[0]["sector"], "Water; Energy")
+        self.assertNotIn("_primary_sectors", cards[0])
 
 
 if __name__ == "__main__":

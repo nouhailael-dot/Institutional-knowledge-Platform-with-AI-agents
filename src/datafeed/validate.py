@@ -448,10 +448,15 @@ def merge_payload(record_type: str, kept: dict[str, Any], extra: dict[str, Any])
     """Fold ``extra`` (a later copy of the same record) into ``kept``: an empty field
     takes the copy's value, lists gain what only the copy had, and the copy's own
     name becomes an other name. Sectors are added, never swapped: the kept row's
-    sector stays primary (GHUS, 8 Dec 2026). Returns the sectors added."""
+    sector stays primary, and an organization's copy keeps its own primary sector
+    primary too (``primary_sector_codes``; GHUS, 8 Dec 2026: "it will have both become
+    primary", only for duplicates). Returns the sectors added."""
     from src import same_record
 
     sectors_before = list(kept.get("sector_codes") or [])
+    primaries, _ = same_record.add_sectors(
+        kept.get("primary_sector_codes") or [kept.get("primary_sector")],
+        extra.get("primary_sector_codes") or [extra.get("primary_sector")])
     for key, value in extra.items():
         if _empty(value) or key == "name":
             continue
@@ -463,6 +468,8 @@ def merge_payload(record_type: str, kept: dict[str, Any], extra: dict[str, Any])
     sectors, added = same_record.add_sectors(sectors_before, extra.get("sector_codes") or [])
     if sectors:
         kept["sector_codes"] = sectors
+    if record_type == "actor" and len(primaries) > 1:
+        kept["primary_sector_codes"] = primaries
     if record_type == "actor":
         name = str(extra.get("name") or "").strip()
         known = [kept.get("name"), *(kept.get("alternate_names") or [])]
@@ -499,7 +506,10 @@ def file_duplicates(record_type: str, results: list[RowResult]) -> None:
                 f"Row {later['row_number']}: the same record as row {first['row_number']} "
                 f"({verdict.reason}); merged into it.")
             note = f"Row {first['row_number']}: row {later['row_number']} is the same record and was merged into it"
-            first["warnings"].append(note + (f"; sectors added: {', '.join(added)}." if added else "."))
+            primaries = first["payload"].get("primary_sector_codes") or []
+            first["warnings"].append(note + (f"; sectors added: {', '.join(added)}" if added else "")
+                                     + (f"; primary sectors: {', '.join(primaries)}" if primaries else "")
+                                     + ".")
         elif verdict.outcome in (same_record.SAME, same_record.POSSIBLE) and right not in flagged:
             flagged.add(right)
             later["warnings"].append(

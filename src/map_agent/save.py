@@ -148,6 +148,11 @@ def to_record(kind: str, entity: dict, sector: str) -> dict:
     extra = map_facts(kind, entity)
     if extra:
         record["map_facts"] = extra
+    # An organization merged from cards found under different sectors keeps each
+    # card's primary sector primary (8 Dec 2026), when the one saved is among them.
+    primaries = [s for s in entity.get("_primary_sectors") or [] if s]
+    if kind == "actor" and len(primaries) > 1 and sector in primaries:
+        record["map_primary_sectors"] = primaries
     return record
 
 

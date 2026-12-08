@@ -108,12 +108,23 @@ def _sectors(value) -> list[str]:
             if p.strip() and p.strip().casefold() not in ("not found", "n/a")]
 
 
+def _primary_sectors(card: dict) -> list[str]:
+    """A card's primary sectors: its first sector, or each merged copy's."""
+    return card.get("_primary_sectors") or _sectors(card.get("sector"))[:1]
+
+
 def _merge_sectors(merged: dict, existing: dict, new: dict) -> None:
     """The same record found under another sector gains that sector; its own
-    sector stays first (GHUS, 8 Dec 2026)."""
+    sector stays first, and each copy's primary sector stays primary
+    (``_primary_sectors``; GHUS, 8 Dec 2026: "it will have both become primary")."""
     every, _ = same_record.add_sectors(_sectors(existing.get("sector")), _sectors(new.get("sector")))
     if every:
         merged["sector"] = "; ".join(every)
+    primaries, _ = same_record.add_sectors(_primary_sectors(existing), _primary_sectors(new))
+    if len(primaries) > 1:
+        merged["_primary_sectors"] = primaries
+    else:
+        merged.pop("_primary_sectors", None)
 
 
 def _merge_pair(existing: dict, new: dict) -> dict:

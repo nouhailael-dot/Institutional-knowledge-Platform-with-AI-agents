@@ -111,6 +111,9 @@ def pending_deletion_note(match: dict[str, Any]) -> str:
 
 # The block Explore and Map adds to a record: card fields with no template column.
 MAP_FACTS = "map_facts"
+# Explore and Map: each primary sector of an organization merged from cards found under
+# different sectors (8 Dec 2026), as sector names.
+MAP_PRIMARY_SECTORS = "map_primary_sectors"
 
 
 class DataFeedError(ValueError):
@@ -129,6 +132,17 @@ def readonly_connector(url: str | None = None) -> Callable[[], Any] | None:
         return connect_resilient(conninfo, options="-c default_transaction_read_only=on",
                                  connect_timeout=15)
     return connect
+
+
+def _merged_primaries(payload: dict[str, Any], names: list[str], vocab) -> None:
+    """A map card merged from copies found under different sectors: each copy's
+    primary sector stays primary (8 Dec 2026), when every one is a GHUS sector of the
+    record and the one saved as its sector is among them."""
+    found = [reference.lookup(vocab.get("sectors") or [], name) for name in names]
+    codes = list(dict.fromkeys(item["code"] for item in found if item))
+    if (len(codes) > 1 and all(found) and payload.get("primary_sector") in codes
+            and set(codes) <= set(payload.get("sector_codes") or [])):
+        payload["primary_sector_codes"] = codes
 
 
 class DataFeedService:
@@ -203,7 +217,7 @@ class DataFeedService:
             raise DataFeedError(f"At most {MAX_MANUAL_ROWS} records at a time by hand; "
                                 "use a spreadsheet for more.")
         by_key = {f.key: f for f in contract.fields(record_type)}
-        rows, extras = [], {}
+        rows, extras, primaries = [], {}, {}
         for index, record in enumerate(records, 1):
             record = dict(record)
             # Explore and Map only: the card fields the template has no column for,
@@ -211,20 +225,26 @@ class DataFeedService:
             facts = record.pop(MAP_FACTS, None) if method == "map" else None
             if isinstance(facts, dict) and facts:
                 extras[index] = facts
+            named = record.pop(MAP_PRIMARY_SECTORS, None) if method == "map" else None
+            if isinstance(named, list) and named:
+                primaries[index] = [str(n) for n in named]
             unknown = sorted(set(record) - set(by_key))
             if unknown:
                 raise DataFeedError("Unknown fields: " + ", ".join(unknown))
             values = {by_key[k].header: str(v if v is not None else "") for k, v in record.items()}
             rows.append((index, values))
-        return self._preview(record_type, method, rows, extras=extras)
+        return self._preview(record_type, method, rows, extras=extras, primaries=primaries)
 
-    def _preview(self, record_type, method, rows, *, file_info=None, notes=None, extras=None):
+    def _preview(self, record_type, method, rows, *, file_info=None, notes=None, extras=None,
+                 primaries=None):
         vocab = self.vocabularies()
         checker = validate.RowChecker(record_type, vocab)
         results = [checker.check(number, values) for number, values in rows]
         for result in results:
             if (extras or {}).get(result["row_number"]) and isinstance(result.get("payload"), dict):
                 result["payload"][MAP_FACTS] = extras[result["row_number"]]
+            if (primaries or {}).get(result["row_number"]) and isinstance(result.get("payload"), dict):
+                _merged_primaries(result["payload"], primaries[result["row_number"]], vocab)
         matcher_notes: list[str] = list(notes or [])
         # Rows of the file that are one record become one first, so the Directory is
         # checked once, with everything the copies said (the one duplicate rule).

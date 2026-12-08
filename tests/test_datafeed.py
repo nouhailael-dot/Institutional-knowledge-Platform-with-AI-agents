@@ -316,6 +316,19 @@ def test_the_same_record_twice_in_one_file_is_merged_and_gains_the_other_sector(
     assert first["payload"]["sector_codes"] == ["WATER", "ENERGY"]
     assert "sectors added: ENERGY" in first["warnings"][-1]
     assert first["payload"]["city"] == "Wichita"            # the first row's values stay
+    # "It will have both become primary" (8 Dec 2026): each copy's primary sector.
+    assert first["payload"]["primary_sector_codes"] == ["WATER", "ENERGY"]
+    assert "primary sectors: WATER, ENERGY" in first["warnings"][-1]
+
+
+def test_copies_under_the_same_primary_sector_bring_one_primary():
+    rows = [check("actor", ACTOR, 2),
+            check("actor", {**ACTOR, "Official name": "Prairie Water Lab",
+                            "Other Sectors": "Energy"}, 3)]
+    validate.file_duplicates("actor", rows)
+    assert rows[1]["merged_into"] == 2
+    assert rows[0]["payload"]["sector_codes"] == ["WATER", "ENERGY"]
+    assert "primary_sector_codes" not in rows[0]["payload"]   # Energy was only an other sector
 
 
 def test_rows_that_may_be_one_record_are_both_kept_and_flagged():
@@ -409,6 +422,24 @@ def test_the_uploader_is_named_confirms_the_source_and_attests_for_verified(serv
         service.confirm(events["preview_id"], import_name="E", accept_left_out=False,
                         uploaded_by="Ana", attest_source=True, admission="verified",
                         attest_authorized=True)
+
+
+def test_a_map_card_merged_from_copies_keeps_each_copys_primary_sector(service):
+    card = {"name": "Prairie Water Lab Inc.", "website": "https://prairiewaterlab-test.org",
+            "actor_category": "Company / Corporate Organization", "category_type": "SME",
+            "description": "A company that builds water sensors for farms.",
+            "primary_sector": "Water", "additional_sectors": "Energy; Mining",
+            "city": "Wichita", "state_code": "Kansas",
+            "source_url": "https://prairiewaterlab-test.org/about",
+            "map_primary_sectors": ["Water", "Energy"]}
+    preview = service.validate_manual("actor", [card], method="map")
+    assert preview["rows"][0]["payload"]["primary_sector_codes"] == ["WATER", "ENERGY"]
+    # Only Explore and Map sends it; a primary the card does not have is left out.
+    with pytest.raises(DataFeedError, match="Unknown fields"):
+        service.validate_manual("actor", [card], method="manual")
+    odd = service.validate_manual("actor", [{**card, "map_primary_sectors": ["Water", "Health"]}],
+                                  method="map")
+    assert "primary_sector_codes" not in odd["rows"][0]["payload"]
 
 
 def test_a_copy_merged_in_the_preview_is_not_sent_on_its_own(service):

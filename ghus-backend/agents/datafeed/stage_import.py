@@ -299,6 +299,14 @@ def check_actor(payload: Mapping[str, Any], *, method: str, submitted_at: str) -
     for code in [payload.get("primary_sector"), *(payload.get("sector_codes") or [])]:
         if _clean(code) and not SECTOR_CODE.match(_clean(code)):
             problems.append(f"{code!r} is not a sector code.")
+    # Two copies of one record merged in one file or map: each copy's primary sector
+    # (8 Dec 2026). Each must be one of the record's own sectors.
+    copies = payload.get("primary_sector_codes")
+    if copies is not None and (
+            not isinstance(copies, list)
+            or any(not SECTOR_CODE.match(_clean(c)) for c in copies)
+            or not {_clean(c) for c in copies} <= {_clean(c) for c in payload.get("sector_codes") or []}):
+        problems.append("primary_sector_codes must be codes of the record's own sectors.")
     topic = _clean(payload.get("topic_id"))
     if topic and not UUID_RE.match(topic):
         problems.append("topic_id must be a topic's id.")

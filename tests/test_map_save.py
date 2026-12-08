@@ -134,6 +134,14 @@ class OtherSectorTests(unittest.TestCase):
         event = {**EVENT, "_other_sectors": ["Water"]}
         self.assertEqual(save.to_record("event", event, "Mining")["sectors"], "Mining; Water")
 
+    def test_an_organization_merged_from_copies_sends_each_copys_primary_sector(self):
+        org = {**ORG, "_other_sectors": ["Water"], "_primary_sectors": ["Mining", "Water"]}
+        self.assertEqual(save.to_record("actor", org, "Mining")["map_primary_sectors"],
+                         ["Mining", "Water"])
+        # Saved under a sector neither copy had as its primary: one primary, as chosen.
+        self.assertNotIn("map_primary_sectors", save.to_record("actor", org, "Energy Transition"))
+        self.assertNotIn("map_primary_sectors", save.to_record("actor", ORG, "Mining"))
+
     def test_two_cards_saved_as_one_record_both_say_where_it_went(self):
         class Merging(FakeService):
             def validate_manual(self, record_type, records, method="manual"):
