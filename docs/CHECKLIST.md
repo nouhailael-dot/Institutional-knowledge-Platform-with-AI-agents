@@ -522,9 +522,9 @@ or only part of one:
 - [ ] **8 Dec 2026** - `decision.action` has no "Restore to directory" apart from "Restore": a
       restore after a removal and after a deletion are told apart only by the decision's
       notes. N
-- [ ] **8 Dec 2026** - **Bug in the new project (004 applied 4 Dec)**: the name rule reads
+- [x] **8 Dec 2026** - **Bug in the new project (004 applied 4 Dec)**: the name rule reads
       `name`, but `person` has `full_name`, so adding or editing any person fails. Fix drafted
-      as migration 008, tested locally, not applied. N
+      as migration 008, tested locally. Applied 8 Dec. N
 - [ ] **8 Dec 2026** - The Directory's buttons need a signed-in account, but signing in still
       reads the old accounts tables (`compass.user_profile`), which the new database does not
       have: on the new database nobody can use the buttons until accounts move to

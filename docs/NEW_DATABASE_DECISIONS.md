@@ -62,7 +62,7 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 8 Dec | **The Directory's routes call the writer** (through `src/directory_writes.py`, which turns the page's fields into the new columns); the admission bridge is no longer used for these buttons on this branch. A button needs a signed-in account; without one nothing is saved ("sign in") | One writer; the branch reads only the new tables already | `backend/app.py`, `src/directory_writes.py` | Done (not committed) |
 | 8 Dec | Fields the new tables keep differently are refused with a reason, not guessed: an event's Location (now venue, city, state), event notes (now Attended, Who attended, Presented, Recommend), people's GHUS Notes (none) | Never invent data (rule 7) | `src/directory_writes.py` | Proposed |
 | 8 Dec | Owner notifications ("a record you brought in was edited / deleted") are not sent from these buttons for now: they read the old accounts tables | Come back with the accounts move | - | Proposed |
-| 8 Dec | **Migration 008: people's names.** 004's name rule read `name`, which a person row does not have (`full_name`), so no person could be added or edited. 008 reads `full_name` for people | Bug found wiring Edit | 008 (drafted, tested locally, not applied) | Proposed |
+| 8 Dec | **Migration 008: people's names.** 004's name rule read `name`, which a person row does not have (`full_name`), so no person could be added or edited. 008 reads `full_name` for people | Bug found wiring Edit | 008 | Done |
 
 ## 2. On hold
 
@@ -109,6 +109,7 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 4 Dec | 004 safety rules: updated_at, change log, purge guard, history append-only, names in step, history kept after purge (28 triggers) | 004 |
 | 4 Dec | 006 `record.source_ref` | 006 |
 | 8 Dec | 007 the three roles (admin 19 permissions, editor 15, viewer 5) | 007 |
+| 8 Dec | 008 people's names in the name rule (checked: a person added and renamed in a transaction that was then undone) | 008 |
 | 8 Dec | Your account: Auth user (made by you) + `app_user` row, admin, Active | (data) |
 
 ### To the code (branch `new-database` unless said)
