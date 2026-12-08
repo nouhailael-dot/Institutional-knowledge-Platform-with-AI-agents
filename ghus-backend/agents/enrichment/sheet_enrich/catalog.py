@@ -15,6 +15,23 @@ from agents.common.geography import normalize_state, region_for_state
 BACKEND = Path(__file__).resolve().parents[3]
 DEFAULT_DEFINITIONS = BACKEND / "agents" / "collection" / "definitions" / "field_definitions.json"
 DEFAULT_CATEGORIES = BACKEND / "config" / "actor_categories.yaml"
+# Definitions this agent reads differently from field_definitions.json (8 Dec 2026,
+# platform owner): a university's rankings are those of the whole university, and a
+# university's sector is the field its work focuses on, as on the sheet (UC Davis:
+# Agriculture; Stanford: AI), never Education.
+DEFINITION_OVERRIDES = {
+    "rankings": (
+        "The university's overall position as a whole institution in the recognised "
+        "world rankings: the Times Higher Education (THE) World University Rankings first, "
+        "then the QS World University Rankings, U.S. News Best Global Universities and "
+        "ARWU, each with publisher, ranking name, edition year and the exact position as "
+        "published (a number, a tie such as '=25', or a band such as '201-250'), for "
+        "example 'THE World University Rankings 2026: 2' for MIT. Used to compare "
+        "academic partners. Only for the university itself (Main Institution). Not: "
+        "subject, department, college or programme rankings, national or 'public "
+        "university' lists, 'top-ranked' claims, a ranking without year or position, or "
+        "the university's rank given to one of its units."),
+}
 
 # Never filled by the agent. match_reason and match_strength belong to topic
 # mapping, not to this general enrichment.
@@ -37,7 +54,7 @@ NOT_READ = NEVER_FILLED | DERIVED | CLASSIFY_FIELDS | {"website"}
 
 # Fields Claude Opus 5.5 always checks, whatever the quote check says.
 OPUS_CHECKED = {
-    "description", "category", "category_type", "parent_organization", "operated_by",
+    "rankings", "description", "category", "category_type", "parent_organization", "operated_by",
     "funding_signal", "funding_summary",
     "um6p_ocp_connection", "founding_year", "development_stage", "trl", "funding_stage",
     "fund_size", "assets_under_management", "company_public_private",
@@ -123,7 +140,8 @@ class Catalog:
             if item.get("record_type") == "actor" and item.get("layer") == "light":
                 fields[item["doc_key"]] = FieldDef(
                     item["doc_key"], item["label"].strip(), item["category"],
-                    " ".join(item["definition"].split()))
+                    " ".join((DEFINITION_OVERRIDES.get(item["doc_key"], item["definition"])
+                              + DEFINITION_ADDITIONS.get(item["doc_key"], "")).split()))
         raw = yaml.safe_load(Path(categories).read_text(encoding="utf-8"))
         cats = {}
         for c in raw["categories"]:
@@ -165,6 +183,15 @@ class Catalog:
                 if label.casefold() != "not applicable":
                     lines.append(f"    - {label}: {meaning}")
         return "\n".join(lines)
+
+
+# Sentences added after an approved definition (8 Dec 2026, platform owner).
+DEFINITION_ADDITIONS = {
+    "primary_sector": (
+        " For a university or one of its units, it is the field its research and "
+        "programmes focus on most (for example Agriculture for UC Davis, AI for Stanford), "
+        "never Education: every university teaches."),
+}
 
 
 # --- JSON schemas (structured outputs) -------------------------------------

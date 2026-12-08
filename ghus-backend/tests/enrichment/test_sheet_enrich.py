@@ -977,6 +977,18 @@ def test_other_sectors_never_repeat_the_sheets_primary_or_the_new_one(catalog):
                and "repeat the primary sector" in x.why for x in out)
 
 
+def test_a_universitys_rankings_are_those_of_the_whole_university():
+    from agents.enrichment.sheet_enrich.catalog import DEFINITION_OVERRIDES, OPUS_CHECKED
+    real = Catalog.load()  # the real definitions, with this agent's overrides
+    text = real.fields["rankings"].definition
+    assert text == " ".join(DEFINITION_OVERRIDES["rankings"].split())
+    assert "whole institution" in text and "Times Higher Education" in text
+    assert "Not: subject, department" in text
+    assert "rankings" in OPUS_CHECKED
+    assert real.fields["primary_sector"].definition.endswith(
+        "never Education: every university teaches.")
+
+
 def test_a_universitys_units_stay_in_the_university_category(catalog):
     rule = cc.UNITS_ARE_NOT_THE_UNIVERSITY
     assert "stays in the university category" in rule and "never Main Institution" in rule
