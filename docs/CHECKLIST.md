@@ -516,10 +516,18 @@ or only part of one:
       until admin / editor / viewer are loaded. N
 - [ ] **8 Dec 2026** - Review kinds: "link to this parent?" (parents added later) has no
       `review_item.kind` either; add it with the four missing kinds (open since 4 Dec). N
-- [ ] **8 Dec 2026** - The writer is not wired to the pages yet: `backend/app.py`'s Directory
-      routes still call the admission bridge, and an Edit with a value the database refuses
-      (e.g. state "XX") comes back as a database error; the route must turn it into a
-      readable message. N
+- [x] **8 Dec 2026** - The writer is not wired to the pages yet, and a value the database
+      refuses comes back as a database error. Done 8 Dec: routes on the writer, refusals as
+      sentences. N
 - [ ] **8 Dec 2026** - `decision.action` has no "Restore to directory" apart from "Restore": a
       restore after a removal and after a deletion are told apart only by the decision's
       notes. N
+- [ ] **8 Dec 2026** - **Bug in the new project (004 applied 4 Dec)**: the name rule reads
+      `name`, but `person` has `full_name`, so adding or editing any person fails. Fix drafted
+      as migration 008, tested locally, not applied. N
+- [ ] **8 Dec 2026** - The Directory's buttons need a signed-in account, but signing in still
+      reads the old accounts tables (`compass.user_profile`), which the new database does not
+      have: on the new database nobody can use the buttons until accounts move to
+      `directory.app_user`. N
+- [ ] **8 Dec 2026** - Owner notifications from the Directory buttons are off on the new
+      database (they read the old accounts tables); back with the accounts move. N

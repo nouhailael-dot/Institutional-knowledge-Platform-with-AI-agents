@@ -642,48 +642,53 @@ personal.candidate_run = lambda candidate_id: (
     review_store().source_run_of(candidate_id) if hasattr(review_store(), "source_run_of") else None)
 
 
+# ------------------------------------------------- The Directory's buttons (new database)
+# 8 Dec 2026: every button goes to the one writer of the new database (writer/, AGENTS.md
+# rule 1) through src/directory_writes, which turns the page's fields into the new
+# columns and names the signed-in account. Delete keeps a record 30 days (GHUS policy,
+# 17 Nov 2026), listed under Pending Deletion, then the purge job removes it.
+from src import directory_writes as dw  # noqa: E402
+from writer import WriterError  # noqa: E402
+
+
+def _writer_call(call, *args, **kwargs) -> dict:
+    try:
+        return call(*args, **kwargs)
+    except WriterError as exc:
+        raise HTTPException(status_code=dw.http_status(exc), detail=str(exc)) from exc
+
+
+def _lists_read_again() -> None:
+    for cached in (_actors, _hubs, _events, _people):
+        cached.cache_clear()
+
+
 class DirectoryDecision(BaseModel):
     reason: str = ""
     confirm: bool = False
 
 
-def _directory_decision(kind: str, actor_id: str, payload: DirectoryDecision):
-    reviewer = current_user()
+@app.post("/api/browse/actors/{actor_id}/remove")
+def directory_remove(actor_id: str, payload: DirectoryDecision):
     reason = " ".join(payload.reason.split())
-    if kind == "remove_from_directory" and not reason:
+    if not reason:
         raise HTTPException(status_code=400, detail="Give a reason: it is kept with the record.")
     if payload.confirm is not True:
         raise HTTPException(status_code=400, detail="Confirm the removal first.")
-    bridge = review_admission_bridge()
-    if not bridge.configured:
-        raise HTTPException(status_code=503, detail=(
-            "Deleting isn't set up on this computer: Review's decision writer is not configured."))
-    try:
-        outcome = bridge.apply({
-            "decision_kind": kind, "entity_type": "actor", "entity_id": actor_id,
-            "reviewer": reviewer, "reason": reason[:500],
-            "idempotency_key": f"directory:{kind}:{actor_id}:{int(time.time())}"})
-    except AdmissionBridgeError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    activity.note(reason=reason[:500], result=outcome.get("status"))
-    activity.notify_owner("actor", actor_id, key=f"directory:{kind}:{actor_id}:{int(time.time())}",
-                          link="browse",
-                          title=f"'{outcome.get('name') or 'An organization'}' was "
-                                f"{'removed from' if kind == 'remove_from_directory' else 'restored to'} "
-                                "the Directory",
-                          body=f"By {reviewer}." + (f" Reason: {reason[:200]}" if reason else ""))
-    _actors.cache_clear()
+    outcome = _writer_call(dw.remove, actor_id, reason[:500])
+    activity.note(reason=reason[:500], result=outcome["status"])
+    _lists_read_again()
     return outcome
-
-
-@app.post("/api/browse/actors/{actor_id}/remove")
-def directory_remove(actor_id: str, payload: DirectoryDecision):
-    return _directory_decision("remove_from_directory", actor_id, payload)
 
 
 @app.post("/api/browse/actors/{actor_id}/restore")
 def directory_restore(actor_id: str, payload: DirectoryDecision):
-    return _directory_decision("restore_to_directory", actor_id, payload)
+    if payload.confirm is not True:
+        raise HTTPException(status_code=400, detail="Confirm the removal first.")
+    outcome = _writer_call(dw.restore, actor_id)
+    activity.note(result=outcome["status"])
+    _lists_read_again()
+    return outcome
 
 
 class DirectoryEdit(BaseModel):
@@ -691,43 +696,17 @@ class DirectoryEdit(BaseModel):
     ghus_notes: str | None = None
 
 
-_DIRECTORY_EDIT_KINDS = {"actors": "actor", "events": "event", "people": "person", "hubs": "hub"}
-
-
 @app.post("/api/browse/{kind}/{record_id}/edit")
 def directory_edit(kind: str, record_id: str, payload: DirectoryEdit):
-    """Save an edit made in the Ecosystem Directory (10 Nov 2026).
-
-    The platform never writes the record itself: the backend's approved writer
-    (decisions.record_directory_edit, through the admission process) checks
-    every field and writes them in one transaction, with the person's name.
-    """
-    entity_type = _DIRECTORY_EDIT_KINDS.get(kind)
-    if entity_type is None:
+    """Save an edit made in the Ecosystem Directory: only the fields that changed, each
+    one logged by the database with the account that changed it."""
+    if kind not in dw.KINDS:
         raise HTTPException(status_code=404, detail="Unknown record type.")
     if not payload.changes and payload.ghus_notes is None:
         raise HTTPException(status_code=400, detail="Nothing to save: no field was changed.")
-    bridge = review_admission_bridge()
-    if not bridge.configured:
-        raise HTTPException(status_code=503, detail=(
-            "Saving isn't set up on this computer: Review's decision writer is not configured."))
-    try:
-        outcome = bridge.apply({
-            "decision_kind": "edit_directory_record", "entity_type": entity_type,
-            "entity_id": record_id, "changes": payload.changes,
-            "ghus_notes": payload.ghus_notes, "reviewer": current_user(),
-            "idempotency_key": f"directory:edit:{record_id}:{time.time_ns()}"})
-    except AdmissionBridgeError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    # The lists are read again; an organization's name also shows on hubs and people.
-    activity.note(changed=outcome.get("changed"), result=outcome.get("status"))
-    if outcome.get("status") == "applied":
-        activity.notify_owner(entity_type, record_id, link="browse",
-                              key=f"edit:{entity_type}:{record_id}:{time.time_ns()}",
-                              title="A record you brought in was edited",
-                              body=f"{current_user()} changed: {', '.join(outcome.get('changed') or []) or 'details'}.")
-    for cached in (_actors, _hubs, _events, _people):
-        cached.cache_clear()
+    outcome = _writer_call(dw.edit, kind, record_id, payload.changes, payload.ghus_notes)
+    activity.note(changed=outcome.get("changed"), result=outcome["status"])
+    _lists_read_again()
     return outcome
 
 
@@ -737,132 +716,54 @@ class DirectoryVerification(BaseModel):
     confirm: bool = False
 
 
-_VERIFY_KINDS = {"actors": "actor", "events": "event", "people": "person"}
+_VERIFY_KINDS = {"actors", "events", "people"}
 
 
 @app.post("/api/browse/{kind}/{record_id}/verify")
 def directory_verify(kind: str, record_id: str, payload: DirectoryVerification):
-    """Verify or reject a record from the Ecosystem Directory (re-review, 25 Nov 2026).
-
-    Every verified organization, event and person was parked so the team goes
-    through each one again. The backend's approved writer
-    (decisions.record_directory_verification) appends the decision to the
-    record's verification history; a rejection needs a reason.
-    """
-    entity_type = _VERIFY_KINDS.get(kind)
-    if entity_type is None:
+    """Verify or reject a record from the Ecosystem Directory; a rejection needs a reason."""
+    if kind not in _VERIFY_KINDS:
         raise HTTPException(status_code=404, detail="Only organizations, events and people are verified here.")
     reason = " ".join(payload.rejection_reason.split())
     if not payload.verified and not reason:
         raise HTTPException(status_code=400, detail="Give a reason to reject: it is kept with the record.")
     if payload.confirm is not True:
         raise HTTPException(status_code=400, detail="Confirm the decision first.")
-    bridge = review_admission_bridge()
-    if not bridge.configured:
-        raise HTTPException(status_code=503, detail=(
-            "Verifying isn't set up on this computer: Review's decision writer is not configured."))
-    try:
-        outcome = bridge.apply({
-            "decision_kind": "verify_directory_record", "entity_type": entity_type,
-            "entity_id": record_id, "verified": payload.verified,
-            "rejection_reason": reason[:500] or None, "reviewer": current_user(),
-            "idempotency_key": f"directory:verify:{record_id}:{time.time_ns()}"})
-    except AdmissionBridgeError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    activity.note(result=outcome.get("status"), decision=outcome.get("current_status"),
-                  reason=reason[:500] or None)
-    for cached in (_actors, _events, _people):
-        cached.cache_clear()
+    outcome = _writer_call(dw.verify, record_id, verified=payload.verified, reason=reason[:500])
+    activity.note(result=outcome["status"], decision=outcome["current_status"], reason=reason[:500] or None)
+    _lists_read_again()
     return outcome
 
 
-# ------------------------------------------------- Delete, keep 30 days, restore (Phase 6)
-# GHUS policy (17 Nov 2026): a deleted record disappears from active use at once,
-# waits 30 days under Pending Deletion (Dashboard; restorable), then the
-# scheduled cleanup removes it permanently. The backend's approved writer does
-# every step (decisions.delete_record / restore_record / purge_record).
 class RecordDeletion(BaseModel):
     reason: str = Field(default="", max_length=500)
     confirm: bool = False
 
 
-def _signed_in_account():
-    from src.identity import current_account
-    me = current_account()
-    if me is None:
-        raise HTTPException(status_code=409, detail="Deleting needs individual accounts (who deleted is recorded).")
-    return me
-
-
-def _deletion_label(entity_type: str, name: str | None) -> str:
-    if entity_type == "person" or not name:
-        return {"person": "A person", "event": "An event", "hub": "A hub"}.get(entity_type, "An organization")
-    return f"'{name}'"
-
-
-def _deletion_call(decision: dict) -> dict:
-    bridge = review_admission_bridge()
-    if not bridge.configured:
-        raise HTTPException(status_code=503, detail=(
-            "Deleting isn't set up on this computer: Review's decision writer is not configured."))
-    try:
-        outcome = bridge.apply(decision)
-    except AdmissionBridgeError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    from backend.accounts_routes import accounts_store
-    accounts_store().forget_hidden()
-    for cached in (_actors, _hubs, _events, _people):
-        cached.cache_clear()
-    return outcome
-
-
 @app.post("/api/browse/{kind}/{record_id}/delete")
 def directory_delete(kind: str, record_id: str, payload: RecordDeletion):
     """Delete a record: hidden at once, restorable for 30 days, then removed for good."""
-    entity_type = _DIRECTORY_EDIT_KINDS.get(kind)
-    if entity_type is None:
+    if kind not in dw.KINDS:
         raise HTTPException(status_code=404, detail="Unknown record type.")
     if payload.confirm is not True:
         raise HTTPException(status_code=400, detail="Confirm the deletion first.")
-    me = _signed_in_account()
-    outcome = _deletion_call({
-        "decision_kind": "delete_record", "entity_type": entity_type, "entity_id": record_id,
-        "reason": " ".join(payload.reason.split())[:500], "user_id": me.user_id, "reviewer": me.full_name,
-        "idempotency_key": f"delete:{entity_type}:{record_id}:{time.time_ns()}"})
-    # The audit history is permanent: a person's name stays out of it (and out of the
-    # owner's notification), so nothing personal outlives the permanent deletion.
-    shown = _deletion_label(entity_type, outcome.get("name"))
-    activity.note(record_name=None if entity_type == "person" else outcome.get("name"),
-                  deletion_id=outcome.get("deletion_id"), purge_after=outcome.get("purge_after"),
+    outcome = _writer_call(dw.delete, kind, record_id, " ".join(payload.reason.split())[:500])
+    # A person's name stays out of the permanent audit history.
+    activity.note(record_name=None if kind == "people" else outcome.get("name"),
+                  deletion_id=outcome["deletion_id"], purge_after=outcome.get("purge_after"),
                   reason=payload.reason.strip() or None)
-    activity.notify_owner(entity_type, record_id, link="deletions", key=f"deleted:{outcome.get('deletion_id')}",
-                          title=f"{shown} you brought in was deleted",
-                          body=f"By {me.full_name}. It can be restored from Pending Deletion "
-                               "(on the Dashboard) for 30 days." + (f" Reason: {payload.reason.strip()[:200]}" if payload.reason.strip() else ""))
+    _lists_read_again()
     return outcome
-
-
-def _deletion_view(d: dict) -> dict:
-    snapshot = d.get("snapshot") or {}
-    row = snapshot.get("row") or {}
-    keep = ("website", "city", "location_city", "country", "description", "title", "event_type", "location",
-            "start_date", "primary_city", "state", "status")
-    return {**{k: d[k] for k in ("deletion_id", "entity_type", "entity_id", "name", "reason", "deleted_at",
-                                 "purge_after", "deleted_by", "days_remaining", "owner")},
-            "details": {k: row[k] for k in keep if row.get(k)}, "links": snapshot.get("links") or {}}
 
 
 @app.get("/api/review/deleted")
 def review_deleted():
-    """Deleted records waiting for permanent removal (Pending Deletion: the Dashboard card and
-    page). Separate from Review Results: a deletion is not a rejection."""
-    from backend.accounts_routes import accounts_store
-    if not _accounts_on():
-        return {"deleted": [], "retention_days": 30}
-    # Each person's own deletions, admins included (personal pages, 23 Nov 2026).
-    me = _signed_in_account()
-    return {"deleted": [_deletion_view(d) for d in accounts_store().deletions()
-                        if d.get("deleted_by_user_id") == me.user_id], "retention_days": 30}
+    """The signed-in person's deleted records waiting for permanent removal (Pending Deletion)."""
+    from src.identity import current_user_id
+    user_id = current_user_id()
+    if not user_id:
+        return {"deleted": [], "retention_days": dw.buttons.KEEP_DELETED_DAYS}
+    return {"deleted": dw.deletions(user_id), "retention_days": dw.buttons.KEEP_DELETED_DAYS}
 
 
 class RestoreRequest(BaseModel):
@@ -871,24 +772,13 @@ class RestoreRequest(BaseModel):
 
 @app.post("/api/review/deleted/{deletion_id}/restore")
 def review_restore_deleted(deletion_id: str, payload: RestoreRequest):
-    """Bring a deleted record back within its 30 days: status, owner, links and history as they were."""
+    """Bring a deleted record back within its 30 days, as it was."""
     if payload.confirm is not True:
         raise HTTPException(status_code=400, detail="Confirm the restore first.")
-    try:
-        deletion_id = str(UUID(deletion_id))
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail="Unknown deletion.") from exc
-    me = _signed_in_account()
-    outcome = _deletion_call({"decision_kind": "restore_record", "deletion_id": deletion_id,
-                              "user_id": me.user_id, "reviewer": me.full_name,
-                              "idempotency_key": f"restore:{deletion_id}"})
-    entity_type = outcome.get("entity_type") or "actor"
-    activity.note(record_type=entity_type, record_id=outcome.get("entity_id"),
-                  record_name=None if entity_type == "person" else outcome.get("name"))
-    activity.notify_owner(entity_type, outcome.get("entity_id"), link="browse",
-                          key=f"restored:{deletion_id}",
-                          title=f"{_deletion_label(entity_type, outcome.get('name'))} you brought in was restored",
-                          body=f"By {me.full_name}.")
+    outcome = _writer_call(dw.restore_deleted, deletion_id)
+    activity.note(record_type=outcome["entity_type"], record_id=outcome["entity_id"],
+                  record_name=None if outcome["entity_type"] == "person" else outcome.get("name"))
+    _lists_read_again()
     return outcome
 
 

@@ -1,0 +1,206 @@
+"""The Ecosystem Directory's buttons on the new database (8 Dec 2026): route -> page
+fields to new columns -> the writer. Replaces the tests of the admission-bridge path.
+
+The checks that need no database always run. The rest go through the real routes into
+a throwaway local database (WRITER_TEST_DATABASE_URL, migrations 000-008, as in
+test_writer_directory); never the new Supabase project or the live one.
+"""
+import inspect
+import os
+import unittest
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
+
+import psycopg
+from fastapi import HTTPException
+
+import backend.app as app
+from src import directory_writes as dw
+from src.accounts.permissions import ROUTE_POLICY
+
+URL = os.environ.get("WRITER_TEST_DATABASE_URL", "")
+
+
+class WithoutDatabaseTests(unittest.TestCase):
+    def test_refused_before_anything_is_written(self):
+        cases = [
+            (lambda: app.directory_verify("hubs", "x", app.DirectoryVerification(verified=True, confirm=True)), 404),
+            (lambda: app.directory_verify("actors", "x", app.DirectoryVerification(verified=False, confirm=True)), 400),
+            (lambda: app.directory_verify("actors", "x", app.DirectoryVerification(verified=True)), 400),
+            (lambda: app.directory_edit("sectors", "x", app.DirectoryEdit(changes={"name": "A"})), 404),
+            (lambda: app.directory_edit("actors", "x", app.DirectoryEdit()), 400),
+            (lambda: app.directory_remove("x", app.DirectoryDecision(reason="  ", confirm=True)), 400),
+            (lambda: app.directory_remove("x", app.DirectoryDecision(reason="Closed")), 400),
+            (lambda: app.directory_delete("sectors", "x", app.RecordDeletion(confirm=True)), 404),
+            (lambda: app.directory_delete("actors", "x", app.RecordDeletion()), 400),
+            (lambda: app.review_restore_deleted("x", app.RestoreRequest()), 400),
+        ]
+        with patch.object(dw, "get_connection", side_effect=AssertionError("no database call")):
+            for call, status in cases:
+                with self.assertRaises(HTTPException) as raised:
+                    call()
+                self.assertEqual(raised.exception.status_code, status)
+
+    def test_without_an_account_nothing_is_saved(self):
+        with patch.object(dw, "current_user_id", return_value=None), \
+                patch.object(dw, "get_connection", side_effect=AssertionError("no database call")):
+            with self.assertRaises(HTTPException) as raised:
+                app.directory_verify("actors", str(uuid.uuid4()), app.DirectoryVerification(verified=True, confirm=True))
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertEqual(app.review_deleted.__wrapped__() if hasattr(app.review_deleted, "__wrapped__")
+                         else app.review_deleted(), {"deleted": [], "retention_days": 30})
+
+    def test_the_routes_never_write_a_table_themselves(self):
+        for route in (app.directory_remove, app.directory_restore, app.directory_edit,
+                      app.directory_verify, app.directory_delete, app.review_restore_deleted):
+            source = inspect.getsource(route)
+            self.assertIn("_writer_call(dw.", source)
+            for word in ("UPDATE ", "INSERT ", "execute(", "bridge"):
+                self.assertNotIn(word, source)
+        module = inspect.getsource(dw)
+        for word in ("UPDATE ", "INSERT ", "DELETE "):
+            self.assertNotIn(word, module)
+
+    def test_permissions_stay_on_the_routes(self):
+        rule = {(r.method, r.template): r.permission for r in ROUTE_POLICY}
+        self.assertEqual(rule[("POST", "/api/browse/{kind}/{record_id}/verify")], "review.decide")
+        self.assertEqual(rule[("POST", "/api/browse/{kind}/{record_id}/delete")], "records.delete_permanent")
+
+    def test_the_record_page_offers_verify_edit_and_delete_but_no_reject(self):
+        """GHUS, 27 Nov 2026: a record not kept is deleted; there is no separate Reject."""
+        page = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('body:JSON.stringify({verified:true,confirm:true})', page)
+        self.assertNotIn('setDeciding("reject")', page)
+        self.assertIn("onClick=${()=>setDeleting(true)}>Delete</button>", page)
+
+    def test_people_and_events_have_the_notes_key_the_page_reads(self):
+        from src import browse
+        self.assertIn('"ghus_notes": None', inspect.getsource(browse.load_people))
+
+
+@unittest.skipUnless(URL, "WRITER_TEST_DATABASE_URL is not set")
+class ThroughTheRoutesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if "supabase" in URL:
+            raise RuntimeError("These tests run on a local throwaway database only.")
+        cls.db = psycopg.connect(URL, autocommit=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db.close()
+
+    def setUp(self):
+        self.user = str(uuid.uuid4())
+        self.db.execute("INSERT INTO auth.users (id) VALUES (%s)", (self.user,))
+        self.db.execute("INSERT INTO directory.app_user (user_id, email, full_name, role, status) "
+                        "VALUES (%s, %s, 'Route Tester', 'editor', 'Active')", (self.user, f"{self.user}@test.invalid"))
+        patches = [patch.object(dw, "get_connection", side_effect=lambda: psycopg.connect(URL)),
+                   patch.object(dw, "current_user_id", return_value=self.user),
+                   patch("src.identity.current_user_id", return_value=self.user)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def record(self, record_type="organization", name="Prairie Water Lab", status="Pending review", **cols):
+        rid = str(uuid.uuid4())
+        self.db.execute("INSERT INTO directory.record (record_id, record_type, name, origin, status) "
+                        "VALUES (%s, %s, %s, 'Manual', %s)", (rid, record_type, name or cols.get("full_name"), status))
+        cols = {"name": name, **cols} if name else cols
+        keys = ", ".join(cols)
+        self.db.execute(f"INSERT INTO directory.{record_type} (record_id, {keys}) "
+                        f"VALUES (%s, {', '.join(['%s'] * len(cols))})", (rid, *cols.values()))
+        return rid
+
+    def get(self, sql, *params):
+        return self.db.execute(sql, params).fetchone()
+
+    def test_verify_then_already_verified(self):
+        rid = self.record()
+        out = app.directory_verify("actors", rid, app.DirectoryVerification(verified=True, confirm=True))
+        self.assertEqual((out["status"], out["current_status"]), ("applied", "verified"))
+        again = app.directory_verify("actors", rid, app.DirectoryVerification(verified=True, confirm=True))
+        self.assertEqual(again["status"], "unchanged")
+        self.assertEqual(self.get("SELECT by_user_id::text FROM directory.decision WHERE record_id=%s", rid)[0], self.user)
+
+    def test_edit_maps_the_page_fields_onto_the_new_columns(self):
+        rid = self.record()
+        out = app.directory_edit("actors", rid, app.DirectoryEdit(
+            changes={"alt_names": "PWL, Prairie Lab", "state": "California", "actor_type": "",
+                     "primary_technical_focus": "Soil sensors", "current_activities": "Field trials"},
+            ghus_notes="Met at CES"))
+        self.assertEqual(out["status"], "applied")
+        row = self.get("SELECT other_names, state, technical_focus, current_activities, ghus_notes "
+                       "FROM directory.organization WHERE record_id=%s", rid)
+        self.assertEqual(row, (["PWL", "Prairie Lab"], "CA", "Soil sensors", "Field trials", "Met at CES"))
+
+    def test_edit_refusals_come_back_as_sentences(self):
+        rid = self.record()
+        for changes, status, words in (
+                ({"state": "Atlantis"}, 422, "Unknown US state"),
+                ({"actor_type": "Not a category"}, 422, "not on its list"),
+                ({"hubs": "X"}, 422, "can't be edited"),
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                app.directory_edit("actors", rid, app.DirectoryEdit(changes=changes))
+            self.assertEqual(raised.exception.status_code, status)
+            self.assertIn(words, raised.exception.detail)
+        with self.assertRaises(HTTPException) as raised:
+            app.directory_edit("events", rid, app.DirectoryEdit(changes={"name": "X"}))
+        self.assertEqual(raised.exception.status_code, 404)        # an organization, not an event
+
+    def test_event_fields(self):
+        rid = self.record("event", name="Soil Summit")
+        app.directory_edit("events", rid, app.DirectoryEdit(changes={
+            "thematic_focus": "soil, water", "start_date": "2027-03-04", "recurring_pattern": "Annual"}))
+        self.assertEqual(self.get("SELECT topics, start_date::text, frequency FROM directory.event WHERE record_id=%s", rid),
+                         (["soil", "water"], "2027-03-04", "Annual"))
+        with self.assertRaises(HTTPException) as raised:
+            app.directory_edit("events", rid, app.DirectoryEdit(changes={"start_date": "4 March"}))
+        self.assertIn("date", raised.exception.detail)
+        with self.assertRaises(HTTPException) as raised:
+            app.directory_edit("events", rid, app.DirectoryEdit(changes={"location": "Davis"}))
+        self.assertIn("venue, city and state", raised.exception.detail)
+
+    def test_remove_and_restore(self):
+        rid = self.record(status="Verified")
+        app.directory_remove(rid, app.DirectoryDecision(reason="Closed", confirm=True))
+        self.assertEqual(self.get("SELECT status FROM directory.record WHERE record_id=%s", rid)[0], "Rejected")
+        app.directory_restore(rid, app.DirectoryDecision(confirm=True))
+        self.assertEqual(self.get("SELECT status FROM directory.record WHERE record_id=%s", rid)[0], "Verified")
+
+    def test_delete_pending_deletion_and_restore(self):
+        rid = self.record(website="https://pwl.example")
+        out = app.directory_delete("actors", rid, app.RecordDeletion(reason="Duplicate", confirm=True))
+        listed = app.review_deleted()["deleted"]
+        self.assertEqual([(d["deletion_id"], d["entity_type"], d["name"], d["days_remaining"], d["deleted_by"])
+                          for d in listed], [(out["deletion_id"], "actor", "Prairie Water Lab", 29, "Route Tester")])
+        self.assertEqual(listed[0]["details"]["website"], "https://pwl.example")
+        back = app.review_restore_deleted(out["deletion_id"], app.RestoreRequest(confirm=True))
+        self.assertEqual((back["entity_type"], back["entity_id"]), ("actor", rid))
+        self.assertEqual(app.review_deleted()["deleted"], [])
+        with self.assertRaises(HTTPException) as raised:
+            app.review_restore_deleted(str(uuid.uuid4()), app.RestoreRequest(confirm=True))
+        self.assertEqual(raised.exception.status_code, 404)
+
+    def test_people_name_and_title(self):
+        rid = self.record("person", name=None, full_name="Jane Doe")
+        app.directory_edit("people", rid, app.DirectoryEdit(changes={"name": "Jane Q. Doe", "title": "Director"}))
+        self.assertEqual(self.get("SELECT p.full_name, p.title, r.name FROM directory.person p "
+                                  "JOIN directory.record r USING (record_id) WHERE record_id=%s", rid),
+                         ("Jane Q. Doe", "Director", "Jane Q. Doe"))
+        with self.assertRaises(HTTPException) as raised:
+            app.directory_edit("people", rid, app.DirectoryEdit(ghus_notes="x"))
+        self.assertIn("no GHUS Notes", raised.exception.detail)
+
+    def test_a_viewer_is_refused_by_the_writer_too(self):
+        self.db.execute("UPDATE directory.app_user SET role = 'viewer' WHERE user_id = %s", (self.user,))
+        with self.assertRaises(HTTPException) as raised:
+            app.directory_delete("actors", self.record(), app.RecordDeletion(confirm=True))
+        self.assertEqual(raised.exception.status_code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

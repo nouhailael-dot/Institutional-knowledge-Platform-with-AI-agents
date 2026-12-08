@@ -1,6 +1,6 @@
 """The writer's Directory buttons on a real copy of the new database's tables.
 
-Needs a throwaway PostgreSQL with migrations 000-007 applied (and stand-ins for
+Needs a throwaway PostgreSQL with migrations 000-008 applied (and stand-ins for
 Supabase's ``auth.users`` and ``extensions``), named by WRITER_TEST_DATABASE_URL;
 skipped without it. Never point it at the new Supabase project or the live one.
 """
@@ -79,6 +79,11 @@ class DirectoryWriterTest(unittest.TestCase):
     def test_park(self):
         who, rid = self.account(), self.organization()
         self.assertEqual(d.park(self.conn, who, rid)["status"], "Parked")
+
+    def test_verifying_a_verified_record_records_nothing(self):
+        who, rid = self.account(), self.organization(status="Verified")
+        self.assertTrue(d.verify(self.conn, who, rid)["unchanged"])
+        self.assertEqual(self.decisions(rid), [])
 
     def test_viewer_cannot_decide_and_nothing_is_saved(self):
         who, rid = self.account(role="viewer"), self.organization()

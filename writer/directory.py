@@ -37,6 +37,8 @@ def _decide(conn, who: Who, record_id: str, *, status: str, action: str,
         record = lock_record(cur, record_id)
         if record["record_type"] not in DECIDED_TYPES:
             raise WriterError("Only organizations, events and people are verified here.")
+        if record["status"] == status:                 # nothing to change, nothing to record
+            return _result(record, decision_id=None, previous_status=status, unchanged=True)
         _set_status(cur, record["record_id"], status)
         decision_id = add_decision(cur, record_id=record["record_id"], action=action, who=who,
                                    reason=reason, notes=notes)
