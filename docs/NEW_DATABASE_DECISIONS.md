@@ -77,6 +77,7 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 8 Dec | The sector list follows Zahra's sectors document and the meeting of 8 Dec: names Energy, Health and AI & Data; each sector keeps its definition, Examples included, Belongs elsewhere, Status (Approved or Suggested), Created from and whether it is one of the 7 UM6P Priority Sectors; Chemistry and Finance & Investment join as approved non-priority sectors; Sustainability stays, not a priority, until its records are reassessed | Meeting of 8 Dec 2026 (Ismail) | 009 | Written (not applied) |
 | 8 Dec | Sectors stay list columns (3 Dec), but a renamed sector is renamed in every list by a trigger, the lists take sectors on the list only (Other Sectors: approved ones only) and a sector in use cannot be removed | The document's "link, don't copy" (Part 2.9) without a record-sector table | 009 | Written (not applied) |
 | 8 Dec | A parent's page shows Linked Ecosystem Intelligence: its units (`unit of`, `operated by`) in one box per sector, grouped by category, each name opening the unit's own page; a unit's links name the parent as a link back | Meeting of 8 Dec 2026 (Ismail) | `src/browse.py`, `frontend/index.html` | Written (branch `new-database-sectors`) |
+| 8 Dec | Parent Organization and Operated By become `unit of` / `operated by` links by themselves, in any loading order: a name (case, spacing, dash, leading "The" or a bracketed acronym aside) that matches exactly one live organization's Name or Other Names is linked; none or several is not linked and is listed in `directory.parent_link_check`; a merge, rename, rejection or changed field rechecks the links; links a person made are never touched | Meeting of 8 Dec 2026 (Ismail): "get everything ready so that when the data is loaded it is done" | 010 | Written (not applied) |
 
 ## 2. On hold
 
@@ -108,7 +109,7 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 7 Dec | When a parent organization is added later, are its existing children linked to it? |
 | 8 Dec | Migration number 009: 007 (roles) and 008 (person name rule) are applied but not on this branch yet; confirm 009 is free |
 | 8 Dec | Chemistry's definition, and its line with Specialty Chemicals (Zahra) |
-| 8 Dec | Parent links: the 50 sample organizations have none (0 `unit of` / `operated by`), so no parent shows units yet; the real load should turn Parent Organization and Operated By into links |
+| 8 Dec | Parent links: migration 010 links units as the data is loaded. A dry run of the 528 spreadsheet organizations gives 143 links to 59 parents; 99 values name an organization not in the sheet (Northwestern, Rice, BASF...), and 14 organizations are in the sheet twice (Columbia, Duke, Texas A&M...) and should be merged at the load. The sheet's category "Company / Corporate Actor" is "Company / Corporate Organization" here (93 rows) |
 
 ## 4. Changes made
 
@@ -144,3 +145,4 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 8 Dec | (this commit) | Directory routes on the writer (`backend/app.py`, `src/directory_writes.py`), Pending Deletion from the new tables, migration 008 drafted, `tests/test_directory_writes.py` replaces the three bridge tests |
 | 8 Dec | branch `new-database-sectors` (Ismail, not pushed) | Migration 009 (sector list) and its rollback, rehearsed on a local copy built from 000-006 |
 | 8 Dec | branch `new-database-sectors` (Ismail, not pushed) | Linked Ecosystem Intelligence on a parent's page; links between organizations open the other record |
+| 8 Dec | branch `new-database-sectors` (Ismail, not pushed) | Migration 010 (parent links) and its rollback, rehearsed locally (25 scenarios, `tests/test_new_database_parent_links.py`); `check_parent_links.py` reports what was linked after a load |
