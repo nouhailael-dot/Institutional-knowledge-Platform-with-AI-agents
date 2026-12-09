@@ -206,9 +206,11 @@ class PgRunStore:
             for card in group:
                 if isinstance(card, dict):
                     cards[card_key(kind, card)] = (kind, card)
-        cur.execute("SELECT card_key, outcome FROM directory.run_item WHERE run_id = %s",
-                    (_id(run_id),))
-        have = {r["card_key"]: r["outcome"] for r in cur.fetchall()}
+        cur.execute("SELECT card_key, outcome, outcome_note, saved_record_id FROM directory.run_item "
+                    "WHERE run_id = %s", (_id(run_id),))
+        rows = cur.fetchall()
+        have = {r["card_key"]: r["outcome"] for r in rows}
+        settled = {r["card_key"]: r for r in rows if r["outcome"] in ("Saved", "Rejected")}
         for key, (kind, card) in cards.items():
             saved = card.get("_db_save") or {}
             record_id = saved.get("record_id") if saved.get("outcome") == "directory" else None
@@ -220,13 +222,17 @@ class PgRunStore:
                 outcome = "Rejected"
             else:
                 outcome = "Not saved"
+            note = saved.get("reason") or (PARKED if card.get("_review") == PARKED else None)
+            if outcome == "Waiting in Review" and key in settled:
+                # Decided in Review Results since (9 Dec 2026): the map keeps that outcome.
+                outcome, note = settled[key]["outcome"], settled[key]["outcome_note"]
+                record_id = settled[key]["saved_record_id"]
             strength = str(card.get("match_strength") or "").strip().capitalize()
             values = (CARD_TYPES[kind], _json({k: v for k, v in card.items() if k != "_db_save"}),
                       card.get("match_explanation") or card.get("_why"),
                       strength if strength in ("Strong", "Moderate") else None,
                       card.get("_selected") not in (False, "False", "false"),
-                      outcome, saved.get("reason") or (PARKED if card.get("_review") == PARKED else None),
-                      record_id)
+                      outcome, note, record_id)
             if key in have:
                 cur.execute("UPDATE directory.run_item SET record_type = %s, payload = %s, why_matched = %s, "
                             "match_strength = %s, selected = %s, outcome = %s, outcome_note = %s, "
@@ -372,10 +378,37 @@ class PgRunStore:
             self._set(cur, run_id, map_status="running", cancelled=False, attempt=r["attempt"] + 1,
                       stage="Continuing saved research", error=None, finished_at=None)
 
+    def _decided_in_review(self, cur, run_id, result):
+        """A card held for Review that a person has since decided there shows that
+        decision (9 Dec 2026): saved to the Directory, or rejected. Read only."""
+        cur.execute("SELECT card_key, outcome, outcome_note, saved_record_id FROM directory.run_item "
+                    "WHERE run_id = %s AND outcome IN ('Saved', 'Rejected')", (_id(run_id),))
+        settled = {r["card_key"]: r for r in cur.fetchall()}
+        if not settled:
+            return result
+        for kind, group in ((result or {}).get("entities") or {}).items():
+            for card in group if kind in CARD_TYPES and isinstance(group, list) else []:
+                saved = card.get("_db_save") if isinstance(card, dict) else None
+                row = settled.get(card_key(kind, card)) if saved else None
+                if not row or saved.get("outcome") == "directory" or \
+                        "Review Results" not in str(saved.get("reason") or ""):
+                    continue
+                if row["outcome"] == "Saved":
+                    card["_db_save"] = {**saved, "outcome": "directory",
+                                        "record_id": str(row["saved_record_id"]),
+                                        "reason": "Decided in Review Results: "
+                                                  + (row["outcome_note"] or "saved to the Directory.")}
+                else:
+                    card["_db_save"] = {**saved, "outcome": "not_saved",
+                                        "reason": "Rejected in Review Results"
+                                                  + (f": {row['outcome_note']}" if row["outcome_note"] else ".")}
+        return result
+
     def get(self, run_id):
         with self._db() as cur:
             r = self._run(cur, run_id)
             out = self._row(r)
+            out["result"] = self._decided_in_review(cur, run_id, out["result"])
             calls = self._calls(cur, run_id)
             workflow = self._cache(cur, run_id, "workflow")
             needed = self._cache(cur, run_id, "required_allowance")

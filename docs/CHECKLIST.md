@@ -567,17 +567,24 @@ or only part of one:
       the Dashboard card change is checked in the browser only. N
 - [ ] **8 Dec 2026** - Spending on the new database leaves out Data Feed research, Monitor and
       Update and one-off organization updates until they write `usage` (the card says so). N
-- [ ] **9 Dec 2026** - Organization matching (`src/datafeed/matching.py`, `Matcher.actor`)
+- [x] **9 Dec 2026** - Organization matching (`src/datafeed/matching.py`, `Matcher.actor`)
       reads at most 200 organizations whose name contains the card's first word, in no order.
       A common first word ("University", "Florida") can leave the record with exactly the
       same name out, so the card is held as possible or added a second time. Seen in the
       throwaway test database (107 copies of one test name): two Map Save tests now fail
       there. Fix: put the exact name first in that query, and empty the test database
-      between runs. N
+      between runs. N *Fixed 9 Dec.*
 - [ ] **9 Dec 2026** - On the new project, the Florida map's card "Everglades Research and
       Education Center, University of Florida IFAS" is marked Waiting in Review, but no Review
       card exists for it: it was sent to the live database's Review before the map was moved
       into the new store. It goes with the real data load. N
-- [ ] **9 Dec 2026** - Explore and Map's "Possible duplicate" cards on the new database are
+- [x] **9 Dec 2026** - Explore and Map's "Possible duplicate" cards on the new database are
       not linked to their run item (`hold_possible` has no run_item_id), so deciding one in
-      Review does not update the map's card. N
+      Review does not update the map's card. N *Fixed 9 Dec.*
+- [ ] **9 Dec 2026** - Review's Verify confirmation still says it "collects its full profile for
+      this topic, and lets it join a hub" (the old flow). On the new database Verify only saves
+      the record; the sentence should say so (`frontend/review.js`, shared with the live
+      platform, so a wording for both). N
+- [ ] **9 Dec 2026** - Review on the new database still offers Park on a card already parked
+      (it answers "already parked") and the Edit form on it (refused: edit it in the
+      Directory). Hiding both for a parked card is a page change (`frontend/review.js`). N

@@ -106,6 +106,7 @@ class NewDatabaseReviewTests(unittest.TestCase):
         self.assertEqual([c["candidate_id"] for c in listed["candidates"]], [cid])
         self.assertTrue(listed["admission_configured"])
         self.assertEqual(listed["candidates"][0]["run_group_key"], "map:test")
+        self.assertTrue(listed["candidates"][0]["run_label"].startswith("Explore and Map · Florida phosphate"))
 
     def test_an_unknown_card_is_not_found(self):
         with self.assertRaises(KeyError):
@@ -183,6 +184,8 @@ class NewDatabaseReviewTests(unittest.TestCase):
         cid = self.held_new()
         rid = self.decide(cid, "defer")["canonical_entity_id"]
         self.assertEqual(self.one("SELECT status FROM directory.record WHERE record_id=%s", rid)[0], "Parked")
+        self.assertEqual(self.one("SELECT region FROM directory.organization WHERE record_id=%s", rid)[0],
+                         "Southeast")                         # from its state, FL
         listed = self.store.list(status="parked", search=self.tag)
         self.assertEqual([c["candidate_id"] for c in listed["candidates"]], [cid])
         self.assertEqual(self.store.list(status="pending_review", search=self.tag)["candidates"], [])
@@ -197,6 +200,26 @@ class NewDatabaseReviewTests(unittest.TestCase):
             "SELECT action FROM directory.decision WHERE record_id=%s ORDER BY decided_at", (rid,))],
             ["Park", "Verify"])
         self.assertEqual(self.store.get(cid)["status"], "approved")
+
+    def test_a_parked_card_is_verified_with_the_page_form_unchanged_but_not_edited(self):
+        # 9 Dec 2026, found on the new project: the page sends its whole form with Verify
+        # ("USA", the region it fills in); that is not an edit.
+        cid = self.held_new()
+        rid = self.decide(cid, "defer")["canonical_entity_id"]
+        form = {**self.store.get(cid)["reviewed_payload"], "country": "USA", "region": "Southeast"}
+        form.pop("state_code", None)
+        with self.assertRaises(ReviewValidationError):
+            self.decide(cid, "new", edited_payload={**form, "location_city": "Tampa"})
+        self.decide(cid, "new", edited_payload=form)
+        self.assertEqual(self.one("SELECT status FROM directory.record WHERE record_id=%s", rid)[0], "Verified")
+
+    def test_the_form_s_country_and_region_are_saved_with_an_ordinary_card(self):
+        cid = self.held_new()
+        form = {**self.store.get(cid)["reviewed_payload"], "country": "USA", "region": "Southeast"}
+        form.pop("state_code", None)
+        rid = self.decide(cid, "new", edited_payload=form)["canonical_entity_id"]
+        self.assertEqual(self.one("SELECT country, region, primary_sector FROM directory.organization "
+                                  "WHERE record_id=%s", rid), ("United States", "Southeast", "Agriculture"))
 
     def test_park_then_reject_rejects_the_parked_record(self):
         cid = self.held_new()
@@ -215,6 +238,9 @@ class NewDatabaseReviewTests(unittest.TestCase):
         self.assertEqual(self.one("SELECT outcome FROM directory.run_item WHERE run_item_id=%s", ri)[0],
                          "Waiting in Review")
         self.assertEqual(self.store.get(cid)["run_group_key"], str(run))
+        group = next(g for g in self.store.run_groups() if g["key"] == str(run))
+        self.assertEqual((group["label"].split(" · ")[:2], group["run_type"]),
+                         (["Data Feed import", "Test import"], "data_feed"))
         rid = self.decide(cid, "new")["canonical_entity_id"]
         self.assertEqual(self.one("SELECT outcome, saved_record_id::text FROM directory.run_item "
                                   "WHERE run_item_id=%s", ri), ("Saved", rid))

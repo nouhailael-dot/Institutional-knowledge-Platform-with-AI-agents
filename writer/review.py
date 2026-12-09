@@ -117,13 +117,15 @@ def _add(cur, who: Who, item: dict, status: str, notes: str | None, *, settle: s
     card = _with_notes(card_of(item["payload"]), notes)
     done = insert_record(cur, who, card, status=status, review_item_id=str(item["review_item_id"]))
     if settle:
-        _settle(cur, item, settle, record_id=done["record_id"], run_outcome="Saved")
+        _settle(cur, item, settle, record_id=done["record_id"], run_outcome="Saved",
+                note="added to the Directory as Verified.")
     else:                                         # parked: the card waits with its record
         cur.execute("UPDATE directory.review_item SET record_id = %s WHERE review_item_id = %s",
                     (done["record_id"], item["review_item_id"]))
         if item["run_item_id"]:
-            cur.execute("UPDATE directory.run_item SET outcome = 'Saved', saved_record_id = %s "
-                        "WHERE run_item_id = %s", (done["record_id"], item["run_item_id"]))
+            cur.execute("UPDATE directory.run_item SET outcome = 'Saved', saved_record_id = %s, "
+                        "outcome_note = 'parked: in the Directory as Parked.' WHERE run_item_id = %s",
+                        (done["record_id"], item["run_item_id"]))
     return {**done, "status": status, "review_item_id": str(item["review_item_id"])}
 
 
@@ -136,7 +138,10 @@ def _decide_parked(cur, who: Who, item: dict, status: str, action: str, *,
     decision_id = add_decision(cur, record_id=record["record_id"], action=action, who=who,
                                reason=reason, notes=clean_text(notes, 2000) or None,
                                review_item_id=str(item["review_item_id"]))
-    _settle(cur, item, "Approved" if status == "Verified" else "Rejected", record_id=record["record_id"])
+    verified = status == "Verified"
+    _settle(cur, item, "Approved" if verified else "Rejected", record_id=record["record_id"],
+            run_outcome="Saved" if verified else "Rejected",
+            note="added to the Directory as Verified." if verified else reason)
     return {"record_id": str(record["record_id"]), "name": record["name"], "status": status,
             "previous_status": record["status"], "decision_id": decision_id,
             "review_item_id": str(item["review_item_id"])}
@@ -159,7 +164,7 @@ def same_as(conn, who: Who, review_item_id: str, record_id: str, *,
                                    reason=reason, notes=card.note, snapshot=item["payload"],
                                    review_item_id=str(item["review_item_id"]))
         _settle(cur, item, "Approved", record_id=record["record_id"], run_outcome="Saved",
-                note=f"Same as {record['name']}")
+                note=f"same as {record['name']}, already in the Directory.")
     return {**done, "decision_id": decision_id, "review_item_id": str(item["review_item_id"])}
 
 

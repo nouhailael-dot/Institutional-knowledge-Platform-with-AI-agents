@@ -149,6 +149,12 @@ def insert_record(cur, who: Who, card: Card, *, status: str = "Verified",
     """``add_record`` inside a change already open (Review settles its card in the same
     transaction). Its decision: Verify for a Verified record, Park for a Parked one."""
     columns = _clean_columns(cur, card)
+    if card.record_type == "organization" and columns.get("state") and not columns.get("region"):
+        # The region follows from the US state (the states list holds it), 9 Dec 2026.
+        cur.execute("SELECT region FROM directory.state WHERE state_code = %s", (columns["state"],))
+        row = cur.fetchone()
+        if row and row["region"]:
+            columns["region"] = row["region"]
     sector = _sector_known(cur, card.sector)
     if sector:
         if card.record_type == "organization":
@@ -233,8 +239,11 @@ def fill_record(conn, who: Who, record_id: str, card: Card) -> dict:
 
 
 # ------------------------------------------------------------------- possible duplicate
-def hold_possible(conn, who: Who, other_record_id: str, card: Card, *, reason: str) -> dict:
-    with change(conn, who) as cur:
+def hold_possible(conn, who: Who, other_record_id: str, card: Card, *, reason: str,
+                  run_id: str | None = None, run_item_id: str | None = None) -> dict:
+    """``run_id`` / ``run_item_id``: the map (or import) and its card, so deciding it in
+    Review gives that card its outcome too (writer.review)."""
+    with change(conn, who, run_id=run_id) as cur:
         require_permission(cur, who, "review.decide")
         lock_record(cur, other_record_id, deleted=None)
         columns = _clean_columns(cur, card)
@@ -251,9 +260,13 @@ def hold_possible(conn, who: Who, other_record_id: str, card: Card, *, reason: s
                    "columns": {k: (v.obj if isinstance(v, Jsonb) else v) for k, v in columns.items()},
                    "sources": [s.__dict__ for s in card.sources],
                    "links": [l.__dict__ for l in card.links]}
-        cur.execute("INSERT INTO directory.review_item (kind, other_record_id, payload, owner_user_id) "
-                    "VALUES ('Possible duplicate', %s, %s, %s) RETURNING review_item_id",
-                    (other_record_id, Jsonb(payload, dumps=lambda v: json.dumps(v, default=str)),
-                     who.user_id))
+        cur.execute("INSERT INTO directory.review_item (kind, other_record_id, run_id, run_item_id, "
+                    "payload, owner_user_id) VALUES ('Possible duplicate', %s, %s, %s, %s, %s) "
+                    "RETURNING review_item_id",
+                    (other_record_id, run_id, run_item_id,
+                     Jsonb(payload, dumps=lambda v: json.dumps(v, default=str)), who.user_id))
         item = cur.fetchone()["review_item_id"]
+        if run_item_id:
+            cur.execute("UPDATE directory.run_item SET outcome = 'Waiting in Review' "
+                        "WHERE run_item_id = %s AND outcome = 'Not saved'", (run_item_id,))
     return {"outcome": "held", "review_item_id": str(item), "name": card.name()}

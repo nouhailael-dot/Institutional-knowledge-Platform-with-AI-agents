@@ -31,8 +31,7 @@ from writer import review as w
 
 from .store import (EDITABLE_FIELDS, FIELD_LIMITS, LIST_STATUSES, NOT_RECORDED, REJECTION_REASONS,
                     TRIGGER_LABELS, VERIFIED_SHOWN_DAYS, ReviewConflict, ReviewValidationError,
-                    _run_label, _run_trigger, _short_day, review_redesign_cutoff,
-                    run_name, run_type_of)
+                    _run_trigger, _short_day, review_redesign_cutoff, run_type_of)
 from .taxonomy import CATEGORIES, CATEGORY_LABELS, REGIONS, TYPE_LABELS, region_for_state
 
 PAGE_TYPE = {"organization": "actor", "event": "event", "person": "person"}
@@ -81,6 +80,7 @@ TYPE_NAME = {(c, t): label for (c, t), label in TYPE_LABELS.items()}
 FORMATS = ("In person", "Online", "Hybrid")
 EVENT_TYPES = ("Conference", "Summit", "Workshop", "Forum", "Symposium", "Expo", "Webinar",
                "Hackathon", "Training")
+DATA_FEED = "Data Feed import"
 DECISION_KIND = {"Verify": "new", "Park": "defer", "Merge": "same_existing", "Reject": "reject"}
 
 
@@ -285,6 +285,18 @@ class PgReviewStore:
             return f"{row['request_kind']}: {row['request_title']}"
         return str(payload.get("note") or payload.get("origin") or row["kind"])
 
+    @staticmethod
+    def _where_from(row: dict) -> tuple[str, str]:
+        """(where the card came from, its name), in the page's words: never guessed from
+        the wording, as the old labels were. "Manual" is a card someone added by hand."""
+        payload = row["payload"] or {}
+        source = row.get("request_kind") or payload.get("origin") or "Manual"
+        source = {"Manual": "Added by hand", "Data Feed import": DATA_FEED,
+                  "Data Feed": DATA_FEED}.get(source, source)
+        name = row.get("request_title") or payload.get("note") or ""
+        name = name.removeprefix(f"{source}:").removeprefix("Explore and Map:").strip()
+        return source, name
+
     def _status(self, row: dict) -> tuple[str, str | None]:
         """(page status, decision kind). A parked card waits with its Parked record."""
         if row["status"] == "Waiting" and row["record_id"]:
@@ -347,7 +359,9 @@ class PgReviewStore:
                               else "new_person" if kind == "person" else "new_record"),
             "record_status": row["record_status"],
             "run_group_key": source_run,
-            "run_label": _run_label(description, source_run, created),
+            "run_label": " · ".join(p for p in (*self._where_from(row), _short_day(created)) if p),
+            "run_name": self._where_from(row)[1] or self._where_from(row)[0],
+            "run_source": self._where_from(row)[0],
             "run_trigger": _run_trigger(description, source_run),
             "run_cadence": None,
             "run_initiated_by": NOT_RECORDED,
@@ -447,6 +461,7 @@ class PgReviewStore:
         for i in items:
             g = groups.setdefault(i["source_run_id"], {
                 "key": i["source_run_id"], "description": i["source_description"],
+                "label": i["run_label"], "name": i["run_name"], "source": i["run_source"],
                 "earliest": i["created_at"], "latest": i["created_at"], "types": set(),
                 "candidate_count": 0, "pending_count": 0, "status_counts": {}})
             g["earliest"] = min(g["earliest"], i["created_at"])
@@ -459,13 +474,14 @@ class PgReviewStore:
         for key, g in groups.items():
             trigger = _run_trigger(g["description"], key)
             out.append({
-                "key": key, "label": _run_label(g["description"], key, g["earliest"]),
+                "key": key, "label": g["label"],
                 "trigger": trigger, "trigger_label": TRIGGER_LABELS[trigger],
                 "initiated_by": NOT_RECORDED, "candidate_count": g["candidate_count"],
                 "pending_count": g["pending_count"], "earliest": g["earliest"], "latest": g["latest"],
                 "is_backlog": False, "source_run_ids": [key],
-                "run_type": run_type_of(key, ",".join(sorted(g["types"])), g["description"]),
-                "run_name": run_name(g["description"], key), "run_date": _short_day(g["earliest"]),
+                "run_type": ("data_feed" if g["source"] == DATA_FEED
+                             else run_type_of(key, ",".join(sorted(g["types"])))),
+                "run_name": g["name"], "run_date": _short_day(g["earliest"]),
                 "status_counts": g["status_counts"],
             })
         out.sort(key=lambda g: (-g["latest"], g["key"]))
@@ -493,17 +509,38 @@ class PgReviewStore:
         except psycopg.errors.DataException as exc:
             raise ReviewValidationError("A value has the wrong form (a number, a date or a list).") from exc
 
+    def _changes(self, candidate_id: str, record_type: str, fields: dict, *,
+                 implied: bool = False) -> dict:
+        """The columns the page's fields would really change. The page sends its whole form,
+        values it only displays differently included ("USA", a region it filled in), so
+        what is already on the card is left out."""
+        with self._cursor() as cur:
+            cur.execute("SELECT payload FROM directory.review_item WHERE review_item_id::text = %s",
+                        (str(candidate_id),))
+            payload = cur.fetchone()["payload"] or {}
+            current = dict(payload.get("columns") or {})
+            _, by_code = self._sectors(cur)
+            columns = columns_from(cur, record_type, fields or {}, current, by_code)
+        # ``implied``: also count as unchanged what the page shows without it being on the
+        # card (its sector; for a US state, its country and region). An ordinary card keeps
+        # them as columns, so they are saved with the record.
+        if implied and record_type == "organization":
+            from src.map_agent.actor_profile import region_for
+            if payload.get("sector"):
+                current.setdefault("primary_sector", payload["sector"])
+            if current.get("state"):
+                current.setdefault("country", "United States")
+                current.setdefault("region", region_for(current["country"], current["state"]) or None)
+        empty = (None, "", [], {})
+        return {k: v for k, v in columns.items()
+                if not (current.get(k) == v or (v in empty and current.get(k) in empty))}
+
     def _edit(self, candidate_id: str, fields: dict, *, ghus_notes: str | None = None) -> None:
         item = self.get(candidate_id)
         if item["status"] != "pending_review" or item["decision_kind"] == "defer":
             raise ReviewConflict("Only pending candidates can be edited.")
         record_type = RECORD_TYPE[item["entity_type"]]
-        with self._cursor() as cur:
-            cur.execute("SELECT payload FROM directory.review_item WHERE review_item_id = %s",
-                        (candidate_id,))
-            current = (cur.fetchone()["payload"] or {}).get("columns") or {}
-            _, by_code = self._sectors(cur)
-            columns = columns_from(cur, record_type, fields or {}, current, by_code)
+        columns = self._changes(candidate_id, record_type, fields)
         if ghus_notes:
             if record_type != "organization":
                 raise ReviewValidationError("Analyst notes are kept for organizations only "
@@ -546,6 +583,10 @@ class PgReviewStore:
                                             "it here, or merge the two in the Directory.")
         if (edited_payload or ghus_notes) and decision_kind in ("reject", "defer"):
             edited_payload, ghus_notes = None, None
+        if parked and edited_payload:
+            # Its record is in the Directory: the form's unchanged values are not edits.
+            edited_payload = self._changes(candidate_id, RECORD_TYPE[item["entity_type"]],
+                                           edited_payload, implied=True) and edited_payload
         if (edited_payload or ghus_notes) and parked:
             raise ReviewValidationError("This record is parked in the Directory: edit it there.")
         reason = None

@@ -270,6 +270,21 @@ def sectors() -> list[dict]:
     return [{"code": code, "label": name} for code, name in rows]
 
 
+def _run_item(cur, map_id: str, kind: str, entity: dict) -> tuple[str | None, str | None]:
+    """The map's run and this card's row in it (the new store keeps one per card), so a
+    decision in Review reaches the map's card. (None, None) when the map is not there."""
+    from uuid import UUID
+    from src.map_agent.pg_run_store import card_key
+    try:
+        run_id = str(UUID(str(map_id)))
+    except ValueError:
+        return None, None
+    cur.execute("SELECT run_item_id::text AS id FROM directory.run_item WHERE run_id = %s AND card_key = %s",
+                (run_id, card_key(kind, entity)))
+    row = cur.fetchone()
+    return (run_id, row["id"]) if row else (None, None)
+
+
 def _ordered(picks):
     return sorted(range(len(picks)), key=lambda i: ORDER.index(picks[i][0]))
 
@@ -297,6 +312,8 @@ def save(picks: list[tuple[str, dict, str]], *, map_id: str, map_name: str) -> l
             try:
                 with conn.cursor(row_factory=dict_row) as cur:
                     p = _plan(cur, Matcher(conn), kind, entity)
+                    run_id, run_item_id = (_run_item(cur, map_id, kind, entity)
+                                           if p["action"] == "hold" else (None, None))
                 conn.commit()
                 if p["action"] == "refused":
                     results[i] = {"outcome": NOT_SAVED, "reason": p["reason"]}
@@ -314,7 +331,8 @@ def save(picks: list[tuple[str, dict, str]], *, map_id: str, map_name: str) -> l
                     reason = f"Already in the Directory as {done['name']}" + \
                              (f" ({'; '.join(bits)})." if bits else "; nothing new to add.")
                 else:
-                    done = w.hold_possible(conn, who, p["match"]["entity_id"], card, reason=p["reason"])
+                    done = w.hold_possible(conn, who, p["match"]["entity_id"], card, reason=p["reason"],
+                                           run_id=run_id, run_item_id=run_item_id)
                     reason = p["reason"] if done["outcome"] == "held" else \
                         f"It is already waiting in Review Results as a possible duplicate of {p['match']['name']}."
                 if p["missing"] and p["action"] != "hold":
