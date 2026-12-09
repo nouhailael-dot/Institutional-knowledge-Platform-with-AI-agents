@@ -56,6 +56,11 @@ def test_an_organizations_run_keeps_its_record_check_and_what_an_import_would_ho
     for key in ("international_connection", "um6p_ocp_connection"):
         read.evidence[key] = {"collection_state": "found", "value": text, "source_url": "https://x.org/",
                               "quotes": [text]}
+    read.evidence["ownership_and_size"] = {
+        "collection_state": "found", "value": "40 employees", "source_url": "https://x.org/",
+        "quotes": ["The lab employs 40 people."],
+        "disagreement": [{"value": "55 employees", "source_url": "https://news.example/x",
+                          "quote": "X employs 55 people."}]}
     read.record_check = {"identity": {"status": "confirmed", "writable": True},
                          "website": {"status": "ok"}}
     read.followups = [{"step": "own_site", "boxes": ["funding_signal"], "found": []}]
@@ -69,6 +74,10 @@ def test_an_organizations_run_keeps_its_record_check_and_what_an_import_would_ho
     assert repeat["value"] is None and repeat["proposed"] == text
     assert "international_connection" in repeat["note"]
     assert done["steps"] == [{"step": "own_site", "boxes": ["funding_signal"], "found": []}]
+    disputed = done["fields"]["ownership_and_size"]           # V3: to Review, not written
+    assert disputed["outcome"] == "disputed" and disputed["value"] is None
+    assert disputed["proposed"] == "40 employees" and "55 employees" in disputed["note"]
+    assert "disputed" in ts.REVIEWED
 
 
 def test_without_spend_nothing_is_read(capsys):

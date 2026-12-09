@@ -129,6 +129,14 @@ def _run_actor(record: dict, config: dict) -> dict:
                        "source_url": ev.get("source_url") if found else None,
                        "quote": (quotes[0] if quotes and isinstance(quotes[0], str) else
                                  (quotes[0] or {}).get("quote") if quotes else None) if found else None}
+        if found and ev.get("disagreement"):
+            # V3 (9 Dec 2026): pages that disagree - sent to Review with every value,
+            # never written, as an import would do (actor_updates "disputed").
+            row = fields[key]
+            row.update(value=None, outcome="disputed", proposed=ev.get("value"),
+                       disagreement=ev["disagreement"],
+                       note="the pages disagree: " + "; ".join(
+                           str(d.get("value")) for d in ev["disagreement"]))
     for key, weak in (getattr(read, "weak", None) or {}).items():
         if not fields.get(key, {}).get("value"):
             fields[key] = {"value": None, "outcome": "weak", "proposed": weak.get("value"),
@@ -415,7 +423,7 @@ def score(args) -> int:
 
 # ---------------------------------------------------------------- grade (no answer key)
 
-REVIEWED = {"conflict", "protected"}
+REVIEWED = {"conflict", "protected", "disputed"}
 
 
 def grade_record(rid: str, rec: dict) -> dict:
