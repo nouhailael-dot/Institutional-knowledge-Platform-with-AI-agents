@@ -21,7 +21,7 @@
 -- Every link the rule adds or removes is written to change_log on the unit, as
 -- 'Parent link rule'.
 -- Applied after a fresh backup, then recorded in directory.migration_ledger.
--- Rollback: rollback/010_parent_links.sql.
+-- Rollback: rollback/011_parent_links.sql.
 BEGIN;
 SET LOCAL directory.agent = 'Migration 011 (parent links)';
 

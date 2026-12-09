@@ -26,7 +26,7 @@
 --      first mapping, neither of the two origins the document names.
 -- Every list a rename changes is written to change_log as 'Migration 010 (sector list)'.
 -- Applied after a fresh backup, then recorded in directory.migration_ledger.
--- Rollback: rollback/009_sector_list.sql.
+-- Rollback: rollback/010_sector_list.sql.
 BEGIN;
 SET LOCAL directory.agent = 'Migration 010 (sector list)';
 
