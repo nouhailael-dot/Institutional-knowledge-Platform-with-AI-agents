@@ -96,8 +96,18 @@ def _local_review_demo_enabled() -> bool:
     return True
 
 
+def on_new_database() -> bool:
+    from src.db import DATABASE_SCHEMA
+    return DATABASE_SCHEMA == "directory"
+
+
 @lru_cache(maxsize=1)
 def review_store():
+    if on_new_database():
+        # Review's cards are review_item rows in the new database (9 Dec 2026): no
+        # SQLite copy, nothing to synchronize, decisions through the writer.
+        from src.review.directory_review import DirectoryReviewStore
+        return DirectoryReviewStore()
     from src.trial import trial_start
     store = ReviewStore(enable_test_canonical=_local_review_demo_enabled())
     # The hosted trial's clean start: each sync sets aside what came before it.
@@ -1517,6 +1527,8 @@ def _sync_review_candidates(*, force: bool = False):
     that a stale or forced refresh runs in the background and Review answers at
     once from its local copy (see review_sync_running()).
     """
+    if on_new_database():
+        return []
     target = review_store()
     store_key = str(target.path.resolve())
     now = time.monotonic()
@@ -1532,6 +1544,8 @@ def _sync_review_candidates(*, force: bool = False):
 
 def _sync_review_candidates_now(*, force: bool = False):
     global _review_sync_last, _review_sync_warnings, _review_sync_store_key
+    if on_new_database():
+        return []
     target = review_store()
     store_key = str(target.path.resolve())
     now = time.monotonic()
@@ -1618,6 +1632,22 @@ def _raise_review_error(exc: Exception):
     ) from exc
 
 
+def _new_review(call, *args, **kwargs):
+    """A Review button on the new database: the writer's refusals as the page reads them."""
+    from writer import WriterError as _WriterError
+    try:
+        outcome = call(review_store(), *args, **kwargs)
+        _directory_changed()                    # a decision can add or change a record
+        return outcome
+    except _WriterError as exc:
+        from src.directory_writes import http_status
+        raise HTTPException(status_code=http_status(exc), detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _raise_review_error(exc)
+
+
 class ReviewUpdateRequest(BaseModel):
     fields: dict
 
@@ -1697,7 +1727,7 @@ def review_subscriptions():
     subscription is a GHUS request, and until the scheduler contract is built
     the Review screen only reports what exists.
     """
-    source = review_postgres_source()
+    source = None if on_new_database() else review_postgres_source()
     if source is None:
         return {"subscriptions": [], "configured": False}
     try:
@@ -1727,6 +1757,11 @@ def _fallback_sectors() -> list[dict]:
 def review_sectors():
     """The sector dropdown's options: the database list, so sectors added in
     Review appear at once. Falls back to the configured list without one."""
+    if on_new_database():
+        from src.review import directory_review
+        sectors = directory_review.sectors()
+        register_sector_codes(s["code"] for s in sectors)
+        return {"sectors": sectors, "can_create": False}
     source = review_postgres_source()
     sectors = []
     if source is not None:
@@ -1743,6 +1778,9 @@ def review_sectors():
 def review_create_sector(body: SectorCreate):
     """Add a sector a real actor needs. Written by the GHUS backend (the
     approved canonical writer), never by this app."""
+    if on_new_database():
+        raise HTTPException(status_code=503, detail=(
+            "On the new database a sector is added to the sector list by an admin, not from Review."))
     bridge = review_admission_bridge()
     if not bridge.configured:
         raise HTTPException(status_code=503, detail=(
@@ -1759,6 +1797,8 @@ def review_create_sector(body: SectorCreate):
 @app.get("/api/review/hub-proposals")
 def review_hub_proposals():
     """Open Phase 7 hub proposals. Read-only: detection never creates a hub."""
+    if on_new_database():
+        return {"proposals": review_store().hub_proposals(), "configured": True}
     source = review_postgres_source()
     if source is None:
         return {"proposals": [], "configured": False}
@@ -1795,7 +1835,7 @@ def review_candidates(status: str = Query("pending_review"),
         # The database is being read in the background: the page asks again.
         result["syncing"] = review_sync_running()
         result["demo_banner"] = _demo_banner()
-        result["admission_configured"] = review_admission_bridge().configured
+        result["admission_configured"] = on_new_database() or review_admission_bridge().configured
         result["candidates"] = [_list_view(c) for c in result.get("candidates") or []]
         return result
     except Exception as exc:
@@ -1847,7 +1887,7 @@ def _flag_deleted_matches(item: dict) -> dict:
     knows before choosing; the backend refuses a merge into it until it is restored.
     Never breaks the page: without accounts, or if deletions cannot be read, nothing is added."""
     matches = (item or {}).get("top_matches") or []
-    if not matches or not _accounts_on():
+    if not matches or not _accounts_on() or on_new_database():   # the new store says it itself
         return item
     try:
         from backend.accounts_routes import accounts_store
@@ -1868,6 +1908,9 @@ def _flag_deleted_matches(item: dict) -> dict:
 
 @app.patch("/api/review/candidates/{candidate_id}")
 def review_candidate_update(candidate_id: str, payload: ReviewUpdateRequest):
+    if on_new_database():
+        from src.review import directory_review
+        return _new_review(directory_review.update, candidate_id, payload.fields)
     try:
         return review_store().update(candidate_id, payload.fields)
     except Exception as exc:
@@ -1877,6 +1920,11 @@ def review_candidate_update(candidate_id: str, payload: ReviewUpdateRequest):
 @app.post("/api/review/candidates/{candidate_id}/approve")
 def review_candidate_approve(candidate_id: str, payload: ReviewDecisionRequest):
     activity.note(decision="approve")
+    if on_new_database():
+        from src.review import directory_review
+        return _new_review(directory_review.decide, candidate_id, decision_kind="new",
+                           notes=payload.notes, edited_payload=payload.edited_payload,
+                           confirmed=payload.confirmed)
     try:
         return review_store().approve(
             candidate_id, reviewer=current_user(),
@@ -1890,6 +1938,11 @@ def review_candidate_approve(candidate_id: str, payload: ReviewDecisionRequest):
 @app.post("/api/review/candidates/{candidate_id}/reject")
 def review_candidate_reject(candidate_id: str, payload: ReviewRejectionRequest):
     activity.note(decision="reject", reason=payload.rejection_reason)
+    if on_new_database():
+        from src.review import directory_review
+        return _new_review(directory_review.decide, candidate_id, decision_kind="reject",
+                           rejection_reason=payload.rejection_reason, notes=payload.notes,
+                           confirmed=payload.confirmed)
     try:
         return review_store().reject(
             candidate_id, reviewer=current_user(),
@@ -1931,6 +1984,10 @@ def _attribute_review(store, candidate_id: str, decision_kind: str, outcome: dic
 
 @app.post("/api/review/candidates/{candidate_id}/decision")
 def review_candidate_decision(candidate_id: str, payload: ReviewAdmissionRequest):
+    if on_new_database():
+        from src.review import directory_review
+        activity.note(decision=payload.decision_kind)
+        return _new_review(directory_review.decide, candidate_id, **payload.model_dump(exclude={"reviewer"}))
     store = review_store()
     try:
         decision = store.admission_request(
@@ -1988,6 +2045,10 @@ def review_candidate_change(candidate_id: str, review_item_id: str, payload: Rev
     confirm or refuse a proposed link or hub. Applied by the backend's approved
     writer: the current-fact pointer moves, both facts stay in the history.
     """
+    if on_new_database():
+        # An organization's update profile does not exist on the new database: each
+        # change is its own card (New value), decided with the card's own buttons.
+        raise HTTPException(status_code=404, detail="Unknown change.")
     store = review_store()
     try:
         UUID(review_item_id)
@@ -2301,6 +2362,10 @@ def discovery_change(subscription_id: str, action: str):
 @app.post("/api/review/candidates/{candidate_id}/review-item-decision")
 def review_item_decision(candidate_id: str, payload: ReviewItemDecisionRequest):
     """Resolve a V2 location or relationship review item through GHUS."""
+    if on_new_database():
+        from src.review import directory_review
+        return _new_review(directory_review.decide_item, candidate_id,
+                           **payload.model_dump(exclude={"reviewer"}))
     store = review_store()
     try:
         request = store.review_item_decision_request(
@@ -2318,6 +2383,11 @@ def review_category_decisions(payload: ReviewCategoryRequest):
     # The items are named in the body: each must be this person's (personal pages).
     if not all(personal.may_open_candidate(cid) for cid in payload.candidate_ids):
         raise HTTPException(status_code=404, detail="Not found.")
+    if on_new_database():
+        from src.review import directory_review
+        return _new_review(directory_review.confirm_categories, payload.candidate_ids,
+                           categories=payload.categories, notes=payload.notes,
+                           confirmed=payload.confirmed)
     store = review_store()
     try:
         request = store.category_decision_request(

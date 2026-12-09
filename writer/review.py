@@ -115,6 +115,11 @@ def add_new(conn, who: Who, review_item_id: str, *, notes: str | None = None) ->
         if notes:
             card.note = clean_text(notes, 2000)
         added = save.add_record(conn, who, card, review_item_id=str(item["review_item_id"]))
+        if card.origin == "Data Feed" and item.get("owner_user_id"):
+            # The importer stays its owner, as on the live platform; the person who
+            # verified it is in its decision (and created_by).
+            cur.execute("UPDATE directory.record SET owner_user_id = %s WHERE record_id = %s",
+                        (item["owner_user_id"], added["record_id"]))
         _close(cur, item, "Approved", run_outcome="Saved", saved_record_id=added["record_id"])
     return {**added, "review_item_id": str(item["review_item_id"]), "status": "Approved"}
 
