@@ -144,7 +144,9 @@ def _add_links(cur, who: Who, record_id, links: list[Link]) -> list[str]:
 
 
 # --------------------------------------------------------------------------- new record
-def add_record(conn, who: Who, card: Card, *, status: str = "Verified") -> dict:
+def add_record(conn, who: Who, card: Card, *, status: str = "Verified",
+               review_item_id: str | None = None) -> dict:
+    """``review_item_id``: the Review card this record was approved from, kept with its decision."""
     with change(conn, who) as cur:
         require_permission(cur, who, "review.decide")
         columns = _clean_columns(cur, card)
@@ -172,13 +174,15 @@ def add_record(conn, who: Who, card: Card, *, status: str = "Verified") -> dict:
         decision_id = None
         if status == "Verified":
             decision_id = add_decision(cur, record_id=record_id, action="Verify", who=who,
-                                       notes=card.note)
+                                       notes=card.note, review_item_id=review_item_id)
     return {"record_id": str(record_id), "outcome": "added", "name": card.name(),
             "sector": sector, "sources": sources, "links": links, "decision_id": decision_id}
 
 
 # ---------------------------------------------------------------------- existing record
-def fill_record(conn, who: Who, record_id: str, card: Card) -> dict:
+def fill_record(conn, who: Who, record_id: str, card: Card, *,
+                review_item_id: str | None = None) -> dict:
+    """``review_item_id``: the Review card that said it is this record, kept with its decision."""
     with change(conn, who) as cur:
         require_permission(cur, who, "review.decide")
         record = lock_record(cur, record_id)
@@ -212,6 +216,7 @@ def fill_record(conn, who: Who, record_id: str, card: Card) -> dict:
         if wanted or links:
             decision_id = add_decision(
                 cur, record_id=record["record_id"], action="Edit", who=who, notes=card.note,
+                review_item_id=review_item_id,
                 reason=("Filled from " + card.origin + ": " + ", ".join(sorted(wanted)) if wanted
                         else "Linked from " + card.origin))
     return {"record_id": str(record["record_id"]), "outcome": "filled", "name": record["name"],
