@@ -49,7 +49,7 @@ def found(value, confidence="medium", **more):
 @pytest.mark.parametrize("current, current_from, evidence, action, value", [
     (None, None, found("Denver"), cu.NEW, "Denver"),
     ("Denver", cu.FROM_FILE, found("denver"), cu.CONFIRMED, "Denver"),
-    ("Boulder", cu.FROM_FILE, found("Denver"), cu.CHANGED, "Denver"),        # old file data
+    ("Boulder", cu.FROM_FILE, found("Denver"), cu.CONFLICT, "Boulder"),      # kept; Review
     ("Boulder", cu.FROM_GHUS, found("Denver"), cu.PROTECTED, "Boulder"),     # a person's value
     ("Boulder", cu.FROM_FILE, found("Denver", "low"), cu.CONFLICT, "Boulder"),
     (None, None, found("Denver", "low"), cu.CONFLICT, None),                 # never a weak fill
@@ -63,8 +63,11 @@ def test_one_rule_decides_every_field(current, current_from, evidence, action, v
     # (test_complete_update_quality: a different venue or city is a conflict).
     change = cu.decide("person", "city", current, evidence, current_from=current_from)
     assert (change.action, change.value) == (action, value)
-    if action == cu.CHANGED:
-        assert change.previous == current and change.source_url
+    if current == "Boulder" and evidence and evidence.get("confidence") == "medium" \
+            and action == cu.CONFLICT:
+        # 8 Dec 2026 (GHUS V3): the recorded value stays; the supported correction is
+        # proposed for Review with its evidence.
+        assert change.proposed == "Denver" and change.source_url and not change.writes
 
 
 def test_a_richer_value_is_never_replaced_by_a_poorer_one():
@@ -95,13 +98,16 @@ def test_identity_fields_go_to_review_and_another_edition_is_history():
         "WateReuse Symposium")
 
 
-def test_a_new_affiliation_replaces_the_recorded_one_only_with_evidence_of_a_move():
+def test_a_new_affiliation_never_replaces_the_recorded_one_here():
     both = cu.decide("person", "affiliation", "University of Arizona", found("Bayer Crop Science"),
                      current_from=cu.FROM_FILE)
     assert both.action == cu.CONFLICT and both.value == "University of Arizona"
+    assert "may hold both" in both.note
+    # Even with a page saying they moved: proposed in Review (8 Dec 2026, GHUS V3).
     moved = cu.decide("person", "affiliation", "University of Arizona",
                       found("Bayer Crop Science", move_evidence=True), current_from=cu.FROM_FILE)
-    assert moved.action == cu.CHANGED
+    assert moved.action == cu.CONFLICT and moved.value == "University of Arizona"
+    assert moved.proposed == "Bayer Crop Science" and "Review" in moved.note
 
 
 def test_conflicting_pages_are_kept_side_by_side():
@@ -178,7 +184,7 @@ def answer(status="confirmed", pages=(SITE,), **fields):
     for key, item in fields.items():
         quote = item.pop("quote", None)
         url = item.pop("source_url", SITE)
-        out[key] = {"state": "found", "applies_to": "this_edition",
+        out[key] = {"state": "found", "applies_to": "this_edition", "confidence": "medium",
                     "evidence": [{"source_url": url, "quote": quote}], **item}
     return out
 
@@ -264,7 +270,8 @@ def test_contact_details_are_asked_only_when_wanted():
 
 
 def test_a_past_position_is_history_not_the_current_value():
-    page = "<p>Ana Ruiz was formerly a researcher at Bayer Crop Science.</p>"
+    page = ("<p>Ana Ruiz, University of Arizona.</p>"
+            "<p>Ana Ruiz was formerly a researcher at Bayer Crop Science.</p>")
     client = Client(answer(pages=("https://uni.edu/ana",), affiliation={
         "value": "Bayer Crop Science", "quote": "Ana Ruiz was formerly a researcher at Bayer Crop Science",
         "source_url": "https://uni.edu/ana", "time_status": "past"}))

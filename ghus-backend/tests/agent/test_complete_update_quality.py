@@ -61,7 +61,7 @@ class Model:
 
 
 def stated(value, url, quote, **more):
-    return {"state": "found", "value": value, "confidence": "high",
+    return {"state": "found", "value": value, "confidence": "high", "applies_to": "this_edition",
             "evidence": [{"source_url": url, "quote": quote}], **more}
 
 
@@ -156,23 +156,30 @@ def _event_read(page: str, deadline_quote: str):
     client = SimpleNamespace(calls=[], cost_meter=SimpleNamespace(spent_usd=0.0))
     reply = {"identity": {"status": "confirmed", "pages": [HOME], "reason": "same name"},
              "registration_deadline": {"state": "found", "value": "2027-03-01",
-                                       "applies_to": "this_edition",
+                                       "applies_to": "this_edition", "confidence": "high",
                                        "evidence": [{"source_url": HOME, "quote": deadline_quote}]}}
     client.extract_with_tool = lambda **kw: client.calls.append(kw) or reply
     criteria = {**fd.criteria("event"), "registration_deadline": "The last day to register."}
     return cu.RecordReader(client, Web({HOME: page})).read("event", EVENT, criteria)
 
 
-def test_an_early_bird_deadline_is_not_the_registration_deadline_when_another_is_stated():
+def test_an_early_bird_deadline_is_never_the_registration_deadline():
     page = ("<html><title>2027 Example Energy Summit</title><body><p>2027 Example Energy Summit."
             "</p><p>Early-bird registration ends March 1, 2027.</p>"
             "<p>Registration closes April 20, 2027.</p></body></html>")
     read = _event_read(page, "Early-bird registration ends March 1, 2027.")
     assert "registration_deadline" not in read.evidence
     assert "early-bird" in read.rejected["registration_deadline"]
+    # 8 Dec 2026 (GHUS V3): not even when it is the only deadline the pages give.
     only = page.replace("<p>Registration closes April 20, 2027.</p>", "")
     read = _event_read(only, "Early-bird registration ends March 1, 2027.")
-    assert read.evidence["registration_deadline"]["note"].startswith("an early-bird deadline")
+    assert "registration_deadline" not in read.evidence
+    assert "early-bird" in read.rejected["registration_deadline"]
+    # The approved definition sent with the record says so too.
+    document = {d.doc_key: d.definition for d in fd.not_stored("event")}
+    assert "unless it" in document["registration_deadline"]
+    sent = cu.applied_definitions("event", document)["registration_deadline"]
+    assert "unless" not in sent and "even the only one" in sent
 
 
 # ------------------------------------------------------------ people: current, past, planned
@@ -182,11 +189,11 @@ def _person(answer: dict, page: str):
     client = SimpleNamespace(cost_meter=SimpleNamespace(spent_usd=0.0))
     reply = {"identity": {"status": "confirmed", "pages": [url], "reason": "same person"}}
     for key, item in answer.items():
-        reply[key] = {"state": "found", "evidence": [{"source_url": url, "quote": item.pop("quote")}],
-                      **item}
+        reply[key] = {"state": "found", "confidence": "high",
+                      "evidence": [{"source_url": url, "quote": item.pop("quote")}], **item}
     client.extract_with_tool = lambda **kw: reply
     payload = {"first_name": "Ana", "last_name": "Ruiz", "bio_url": url,
-               "role": "Associate Professor"}
+               "role": "Associate Professor", "affiliation": "Water Institute"}
     return cu.complete_record("person", payload, cu.RecordReader(client, Web({url: page})))
 
 
@@ -221,15 +228,15 @@ def _read(**evidence):
     return read
 
 
-def test_an_organizer_is_not_listed_again_as_sponsor_or_participant():
+def test_an_organizer_is_listed_again_only_where_a_quote_states_that_role():
     read = _read(organizer=["Example Energy Agency"],
                  sponsoring_orgs=["Example Energy Agency", "National Science Foundation"],
-                 participating_organizations=["Example Energy Agency"])
+                 participating_organizations=["Example Energy Agency (partner)"])
     cu.check_found("event", EVENT, {}, read, today=TODAY)
     assert read.evidence["sponsoring_orgs"]["value"] == ["National Science Foundation"]
     assert read.evidence["sponsoring_orgs"]["dropped"] == ["Example Energy Agency"]
     assert "participating_organizations" not in read.evidence
-    assert "organizer" in read.rejected["participating_organizations"]
+    assert "role" in read.rejected["participating_organizations"]
 
 
 def test_the_same_information_is_not_written_in_two_fields():
@@ -276,6 +283,7 @@ def test_a_month_without_a_day_is_reported_never_stored():
     client.extract_with_tool = lambda **kw: {
         "identity": {"status": "confirmed", "pages": [HOME], "reason": "same name"},
         "start_date": {"state": "found", "value": "2027-04", "applies_to": "this_edition",
+                       "confidence": "high",
                        "evidence": [{"source_url": HOME,
                                      "quote": "2027 Example Energy Summit returns in April 2027."}]}}
     completed, report = cu.complete_record("event", EVENT, cu.RecordReader(client, Web({HOME: page})))

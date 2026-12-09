@@ -55,7 +55,7 @@ class Model:
 
 
 def found(value, url, quote, **more):
-    return {"state": "found", "value": value, "confidence": "high",
+    return {"state": "found", "value": value, "confidence": "high", "applies_to": "this_edition",
             "evidence": [{"source_url": url, "quote": quote}], **more}
 
 
@@ -216,7 +216,7 @@ def test_a_persons_place_comes_from_their_organizations_own_pages():
 
     model = Model({
         "role": found("Director, Kyl Center for Water Policy", profile,
-                      "Director, Kyl Center for Water Policy"),
+                      "Director, Kyl Center for Water Policy", time_status="current"),
         "city": found("Tempe", third, "Location: Tempe, Arizona", time_status="current"),
     })
     reader = cu.PlannedRecordReader(model, web, search=search)

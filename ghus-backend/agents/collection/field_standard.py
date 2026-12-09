@@ -78,15 +78,19 @@ _PROFILE_HINTS = ("people", "staff", "faculty", "team", "directory", "profile", 
                   "bio", "experts", "leadership", "about")
 _WORK_HINTS = ("research", "publications", "projects", "bio", "cv", "grants", "work")
 
+# 8 Dec 2026 (GHUS V3): organizers, hosts, sponsors, partners and participants are told
+# apart. "In partnership with" names a partner, and a venue host ("hosted at") is not an
+# organizer: only a host that runs the event ("hosted by") is.
 _ORGANIZER_ROLES = ("organized by", "organised by", "organizer", "organiser", "organizing",
-                    "organising", "hosted by", "host", "presented by", "presents",
+                    "organising", "hosted by", "host organization", "host institution",
+                    "hosts the", "is hosting", "presented by", "presents",
                     "convened by", "convenes", "produced by", "brought to you by",
                     "an event of", "an initiative of", "a program of", "a programme of",
-                    "run by", "in partnership with", "co-hosted", "cohosted")
+                    "run by", "co-hosted", "cohosted", "co-host")
 _SPONSOR_ROLES = ("sponsor", "sponsored", "sponsors", "sponsorship", "underwrit",
                   "supported by", "support from", "thank you to", "thanks to")
 _PARTNER_ROLES = ("partner", "exhibitor", "exhibiting", "participant", "participating",
-                  "in partnership with", "collaborat", "member")
+                  "in partnership with", "collaborat", "member", "host", "venue")
 _FREQUENCY_ROLES = ("annual", "annually", "every year", "each year", "yearly", "biennial",
                     "every two years", "twice a year", "twice-yearly", "quarterly", "monthly",
                     "one-time", "inaugural", "first-ever", "edition", "held since", "since 19",
@@ -161,14 +165,16 @@ _add("event", "registration_url", essential=True, sources=(EDITION_SITE,),
      note="A registration page on a ticketing platform counts when the official site "
           "links to it.")
 _add("event", "registration_deadline", sources=(EDITION_SITE,), page_hints=_REGISTER_HINTS,
-     bring="the last day to register, not an early-bird deadline",
-     cites=("Not an early-bird price deadline unless it's the only deadline",))
+     bring="the last day to register, never an early-bird deadline, even the only one",
+     cites=("Not an early-bird price deadline unless it's the only deadline",),
+     note="8 Dec 2026 (GHUS V3): the document's exception for an only early-bird deadline "
+          "is removed - an early-bird deadline is never the registration deadline.")
 _add("event", "access_type", essential=True, sources=(EDITION_SITE, STRUCTURED),
      page_hints=_REGISTER_HINTS, bring="who can attend and on what terms",
      cites=("Use only what the registration information states",))
 _add("event", "expected_attendance", "attendance", sources=(EDITION_SITE, ORGANIZER_NEWS),
      page_hints=_ABOUT_HINTS + ("sponsor", "exhibit", "why-attend", "prospectus"),
-     bring="each figure labelled Expected or Actual, with the edition and who said it",
+     bring="each figure labelled Expected or Actual, with its edition's year and who said it",
      bar=("labelled",), cites=("Give each figure as Expected",))
 _add("event", "audience", sources=(EDITION_SITE,), page_hints=_ABOUT_HINTS + ("who-attends",),
      bring="who attends, as the sources describe them",
@@ -186,7 +192,9 @@ _add("event", "sponsoring_orgs", "sponsors", sources=(EDITION_SITE, SPONSOR_NEWS
      roles=_SPONSOR_ROLES, bar=("role_quote",),
      cites=("The organizations named as sponsors",))
 _add("event", "participating_organizations", sources=(EDITION_SITE, SPONSOR_NEWS),
-     page_hints=_PARTNER_HINTS, bring="partners, exhibitors or participants, up to 12",
+     page_hints=_PARTNER_HINTS,
+     bring="the other organizations it names, each \"Name (role)\": partner, exhibitor, host "
+           "(a venue host that does not run it) or participant, up to 12",
      roles=_PARTNER_ROLES, bar=("role_quote",),
      cites=("names as partners, exhibitors or participants",))
 _add("event", "speakers", sources=(EDITION_SITE,), page_hints=_SPEAKER_HINTS,
@@ -208,7 +216,8 @@ _add("event", "other_editions", sources=(EDITION_SITE,), page_hints=_PAST_HINTS,
 _add("person", "role", "title", essential=True, sources=(EMPLOYER_PROFILE, EMPLOYER_SITE),
      page_hints=_PROFILE_HINTS, bring="their current title, with their unit when given",
      bar=("official_page",), cites=("as their official profile states it",),
-     note="From another page it is weak unless no page of their organization could be found.")
+     note="From another page it is weak; when no page of their organization could be found, "
+          "it is proposed for Review (8 Dec 2026, GHUS V3).")
 _add("person", "affiliation", "organization", essential=True,
      sources=(EMPLOYER_PROFILE, EMPLOYER_SITE, RELIABLE_THIRD_PARTY), page_hints=_PROFILE_HINTS,
      bring="the organization they work for, by its full official name",
