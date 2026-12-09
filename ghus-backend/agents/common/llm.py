@@ -100,13 +100,22 @@ class ClaudeToolClient:
         cost_meter: CostMeter | None = None,
         input_usd_per_million: float = 0.0,
         output_usd_per_million: float = 0.0,
+        effort: str | None = None,
+        think_first: bool = False,
     ):
-        self.model = model
+        from agents.common.claude_models import current
+
+        # Per role (30 Nov 2026): e.g. triage runs on Haiku 5.5 at medium effort and
+        # thinks before it calls its tool.
+        self.effort = effort
+        self.think_first = think_first
+
+        self.model = current(model)   # an old model name runs on its successor (30 Nov 2026)
         self.cost_meter = cost_meter
         self.input_usd_per_million = float(input_usd_per_million or 0.0)
         self.output_usd_per_million = float(output_usd_per_million or 0.0)
         self.usage = LLMUsage()
-        self.usage_tracker = UsageTracker(model=model) if UsageTracker is not None else None
+        self.usage_tracker = UsageTracker(model=self.model) if UsageTracker is not None else None
         self._client = None
 
     def _get_client(self):
@@ -141,11 +150,23 @@ class ClaudeToolClient:
             cached_user=cached_user,
             cache_prefix=cache_prefix,
         )
+        from agents.common.claude_models import apply_model_rules, called_tool, declined
+
+        kwargs = apply_model_rules(kwargs, effort=self.effort, think_first=self.think_first)
         response = self._get_client().messages.create(**kwargs)
         self._record_usage(response)
-        # Why the model stopped ("end_turn", "tool_use", "max_tokens"): lets a
-        # caller tell a truncated answer from a malformed one.
+        # Sonnet 5.5 and Opus 5.5 (and a think-first role) are asked for the tool in
+        # words (they refuse a forced call); if one answers without it, ask once more.
+        if (kwargs.get("tool_choice", {}).get("type") == "auto" and not called_tool(response, tool_name)
+                and getattr(response, "stop_reason", None) not in ("max_tokens", "refusal")):
+            response = self._get_client().messages.create(**kwargs)
+            self._record_usage(response)
+        # Why the model stopped ("end_turn", "tool_use", "max_tokens", "refusal"): lets a
+        # caller tell a truncated answer from a malformed or declined one.
         self.last_stop_reason = getattr(response, "stop_reason", None)
+        refusal = declined(response)
+        if refusal:
+            raise RuntimeError(refusal)
 
         for block in response.content:
             if getattr(block, "type", None) == "tool_use" and getattr(block, "name", None) == tool_name:
@@ -191,6 +212,111 @@ class ClaudeToolClient:
         self.usage.cost_usd += cost
         if self.cost_meter is not None:
             self.cost_meter.add(cost, label=f"claude:{self.model}")
+
+
+class BatchPending(RuntimeError):
+    """A batch client's request is queued; its answer comes after ``run_pending``."""
+
+
+class BatchToolClient(ClaudeToolClient):
+    """``ClaudeToolClient`` through the Message Batches API, at half the price (30 Nov 2026).
+
+    For one-off scripts nobody waits for. ``plan_with_batch`` runs the script's loop
+    twice: the first pass queues every request (each call raises ``BatchPending``, which
+    the scripts already treat as one organization left unclassified), the whole set is
+    sent as one batch, and the second pass reads each answer. No server-side fallback:
+    the Batches API rejects it.
+    """
+
+    BATCH_DISCOUNT = 0.5
+
+    def __init__(self, model: str, *, cost_meter: CostMeter | None = None,
+                 input_usd_per_million: float = 0.0, output_usd_per_million: float = 0.0,
+                 effort: str | None = None, think_first: bool = False,
+                 max_usd: float | None = None, poll_seconds: float = 30.0, sleep=None):
+        super().__init__(model, cost_meter=cost_meter,
+                         input_usd_per_million=input_usd_per_million * self.BATCH_DISCOUNT,
+                         output_usd_per_million=output_usd_per_million * self.BATCH_DISCOUNT,
+                         effort=effort, think_first=think_first)
+        self.usage_tracker = None   # it prices at the standard rate; batches cost half
+        self.max_usd = max_usd
+        self.poll_seconds = poll_seconds
+        self._sleep = sleep
+        self.pending: dict[str, dict[str, Any]] = {}
+        self.results: dict[str, dict[str, Any] | str] = {}
+        self.tools: dict[str, str] = {}
+
+    @staticmethod
+    def _key(request: dict[str, Any]) -> str:
+        import hashlib
+
+        return "r" + hashlib.sha256(json.dumps(request, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:40]
+
+    def extract_with_tool(self, *, system: str, user: str, tool_name: str, tool_description: str,
+                          input_schema: dict[str, Any], max_tokens: int = 2048,
+                          cached_user: str | None = None, cache_prefix: bool = False) -> dict[str, Any]:
+        from agents.common.claude_models import apply_model_rules
+
+        request = apply_model_rules(build_messages_create_kwargs(
+            model=self.model, system=system, user=user, tool_name=tool_name,
+            tool_description=tool_description, input_schema=input_schema, max_tokens=max_tokens,
+            cached_user=cached_user, cache_prefix=cache_prefix),
+            effort=self.effort, think_first=self.think_first, fallback=False)
+        key = self._key(request)
+        if key in self.results:
+            answer = self.results[key]
+            if isinstance(answer, str):
+                raise RuntimeError(answer)
+            return dict(answer)
+        self.pending[key] = request
+        self.tools[key] = tool_name
+        raise BatchPending(key)
+
+    def estimated_usd(self) -> float:
+        """A worst case for the queued requests: every character a token, every output token used."""
+        chars = sum(len(json.dumps(r, default=str)) for r in self.pending.values())
+        output = sum(int(r.get("max_tokens") or 0) for r in self.pending.values())
+        return (chars * self.input_usd_per_million + output * self.output_usd_per_million) / 1_000_000
+
+    def run_pending(self) -> int:
+        """Send the queued requests as one batch, wait for it, and keep each answer."""
+        import time
+
+        from agents.common.claude_models import declined
+
+        if not self.pending:
+            return 0
+        if self.max_usd is not None and self.usage.cost_usd + self.estimated_usd() > self.max_usd:
+            raise RuntimeError(f"the batch could cost up to ${self.estimated_usd():.2f}, over the "
+                               f"${self.max_usd:.2f} cap; raise --max-usd or use --limit")
+        client = self._get_client()
+        batch = client.messages.batches.create(requests=[
+            {"custom_id": key, "params": request} for key, request in self.pending.items()])
+        sleep = self._sleep or time.sleep
+        while client.messages.batches.retrieve(batch.id).processing_status != "ended":
+            sleep(self.poll_seconds)
+        for entry in client.messages.batches.results(batch.id):
+            key = entry.custom_id
+            if entry.result.type != "succeeded":
+                self.results[key] = f"batch request {entry.result.type}"
+                continue
+            message = entry.result.message
+            self._record_usage(message)
+            refusal = declined(message)
+            tool = next((b for b in message.content if getattr(b, "type", None) == "tool_use"
+                         and getattr(b, "name", None) == self.tools.get(key)), None)
+            self.results[key] = refusal or (dict(tool.input) if tool is not None
+                                            else f"Claude did not call required tool {self.tools.get(key)!r}")
+        sent = len(self.pending)
+        self.pending.clear()
+        return sent
+
+
+def plan_with_batch(build, client: BatchToolClient):
+    """Run ``build(client)`` once to queue the requests, send them as one batch, run it again."""
+    build(client)
+    client.run_pending()
+    return build(client)
 
 
 class FixtureToolClient:

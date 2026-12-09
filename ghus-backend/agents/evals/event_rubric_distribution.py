@@ -54,7 +54,7 @@ def evaluate_stored_run(
     load_dotenv(root / ".env")
     meter = CostMeter(max_usd=float(config.get("max_usd_per_run", 5.0)))
     pricing = dict(config.get("extraction_llm_pricing", {}) or {})
-    model = str(config.get("extraction_model", "claude-sonnet-5"))
+    model = str(config.get("extraction_model", "claude-sonnet-5-5"))
     client = ClaudeToolClient(
         model,
         cost_meter=meter,

@@ -757,10 +757,12 @@ def _report_progress(cost_meter: CostMeter, run_log, run_id: str) -> None:
 def _build_llm_client(config: dict[str, object], cost_meter: CostMeter) -> ClaudeToolClient:
     pricing = dict(config.get("triage_llm_pricing") or config.get("llm_pricing", {}))
     return ClaudeToolClient(
-        str(config.get("triage_model") or config.get("claude_model", "claude-haiku-4-5")),
+        str(config.get("triage_model") or config.get("claude_model", "claude-haiku-5-5")),
         cost_meter=cost_meter,
         input_usd_per_million=float(pricing.get("input_usd_per_million", 0.0)),
         output_usd_per_million=float(pricing.get("output_usd_per_million", 0.0)),
+        effort=config.get("triage_effort"),
+        think_first=bool(config.get("triage_think_first")),
     )
 
 
@@ -1291,7 +1293,7 @@ def _lead_context(config, cost_meter, *, session, sectors, request) -> dict[str,
         return {}
     pricing = dict(config.get("actor_lead_llm_pricing") or config.get("search_llm_pricing") or {})
     client = ClaudeToolClient(
-        str(config.get("actor_lead_model", "claude-haiku-4-5")),
+        str(config.get("actor_lead_model", "claude-haiku-5-5")),
         cost_meter=cost_meter,
         input_usd_per_million=float(pricing.get("input_usd_per_million", 0.0)),
         output_usd_per_million=float(pricing.get("output_usd_per_million", 0.0)),

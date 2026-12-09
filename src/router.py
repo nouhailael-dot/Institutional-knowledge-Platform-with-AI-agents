@@ -20,6 +20,7 @@ Either guard alone blocks writes; both together make it safe.
 import re
 
 from src.db import get_readonly_connection
+from src.claude_models import HAIKU, apply_model_rules, declined
 from src.generate import _get_client, MODEL
 
 # A compact schema so Claude writes correct SQL. Only the tables useful for
@@ -123,12 +124,12 @@ def _extract_sql(text: str) -> str | None:
 
 def plan(question: str) -> tuple[str, str | None]:
     """Return ("sql", <query>) for structured questions, else ("semantic", None)."""
-    resp = _get_client().messages.create(
+    resp = _get_client().messages.create(**apply_model_rules(dict(
         model=MODEL,
         max_tokens=600,
         system=PLANNER_SYSTEM,
         messages=[{"role": "user", "content": question}],
-    )
+    )))   # the SQL plan decides the answer: Opus at its default effort
     text = "".join(b.text for b in resp.content if b.type == "text").strip()
     sql = _extract_sql(text)
     if sql and is_safe_select(sql):
@@ -164,8 +165,8 @@ def format_sql_answer(question: str, sql: str, cols: list[str],
     (it came straight from the database), so the answer can be authoritative."""
     table = " | ".join(cols) + "\n" + "\n".join(
         " | ".join(str(v) for v in r) for r in rows[:100])
-    resp = _get_client().messages.create(
-        model=MODEL,
+    resp = _get_client().messages.create(**apply_model_rules(dict(
+        model=HAIKU,   # only puts an exact result into a sentence (30 Nov 2026)
         max_tokens=800,
         system=(
             "You state the result of a database query in plain English. The "
@@ -181,8 +182,8 @@ def format_sql_answer(question: str, sql: str, cols: list[str],
         ),
         messages=[{"role": "user", "content":
                    f"Question: {question}\n\nSQL run:\n{sql}\n\nResult:\n{table}"}],
-    )
-    return "".join(b.text for b in resp.content if b.type == "text")
+    ), effort="low"))
+    return declined(resp) or "".join(b.text for b in resp.content if b.type == "text")
 
 
 def sql_answer(question: str, sql: str) -> str:

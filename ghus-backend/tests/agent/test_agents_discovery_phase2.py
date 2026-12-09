@@ -26,8 +26,8 @@ from agents.discovery.stage import InMemoryStageStore
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "agents"
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODEL_PRICING = {
-    "claude-haiku-4-5": {"input_usd_per_million": 1.0, "output_usd_per_million": 5.0},
-    "claude-sonnet-5": {"input_usd_per_million": 2.0, "output_usd_per_million": 10.0},
+    "claude-haiku-5-5": {"input_usd_per_million": 0.1, "output_usd_per_million": 0.5},
+    "claude-sonnet-5-5": {"input_usd_per_million": 2.0, "output_usd_per_million": 10.0},
 }
 
 
@@ -181,8 +181,8 @@ def test_shipped_sources_config_parses_as_yaml_and_has_required_sources():
     assert open_web["brave_api_key_env"] == "BRAVE_SEARCH_API_KEY"
     assert open_web["web_search_tool_version"] == "web_search_20250305"
     assert float(open_web["web_search_usd_per_request"]) == 0.01
-    assert open_web["search_model"] == "claude-haiku-4-5"
-    assert open_web["triage_model"] == "claude-sonnet-5"
+    assert open_web["search_model"] == "claude-haiku-5-5"
+    assert open_web["triage_model"] == "claude-haiku-5-5"
     assert int(open_web["max_searches"]) == 52
     assert int(open_web["max_candidates_triaged"]) == 200
     assert float(open_web["max_usd_per_run"]) == 5.00

@@ -120,7 +120,9 @@ class ClaudeWebSearchProvider:
         if allowed_domains:
             # Only these sites (and their subdomains) are searched.
             tool["allowed_domains"] = [str(d) for d in allowed_domains]
-        response = self._client().messages.create(
+        from agents.common.claude_models import apply_model_rules
+
+        response = self._client().messages.create(**apply_model_rules(dict(
             model=self.model,
             max_tokens=512,
             messages=[
@@ -134,7 +136,7 @@ class ClaudeWebSearchProvider:
                 }
             ],
             tools=[tool],
-        )
+        )))
         self._record_usage(response)
         return self._extract_results(response, query=clean_query, count=count)
 
@@ -205,7 +207,7 @@ def build_search_provider(
             raise RuntimeError("Claude search provider requires a cost meter")
         pricing = dict(config.get("search_llm_pricing") or config.get("llm_pricing", {}))
         return ClaudeWebSearchProvider(
-            model=str(config.get("search_model") or config.get("claude_model", "claude-haiku-4-5")),
+            model=str(config.get("search_model") or config.get("claude_model", "claude-haiku-5-5")),
             cost_meter=cost_meter,
             input_usd_per_million=float(pricing.get("input_usd_per_million", 0.0)),
             output_usd_per_million=float(pricing.get("output_usd_per_million", 0.0)),

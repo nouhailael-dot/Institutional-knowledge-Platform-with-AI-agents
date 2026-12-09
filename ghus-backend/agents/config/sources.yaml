@@ -93,7 +93,7 @@
       "max_redirects": 5,
       "user_agent_product": "GHUS-AgentDiscovery/0.1",
       "contact_email_env": "GHUS_AGENT_CONTACT_EMAIL",
-      "extraction_model": "claude-sonnet-5",
+      "extraction_model": "claude-sonnet-5-5",
       "extraction_max_tokens": 2048,
       "extraction_llm_pricing":
         { "input_usd_per_million": 2.0, "output_usd_per_million": 10.0 },
@@ -101,7 +101,7 @@
       # light_pull_candidates.py): home + About + one topic page, one Sonnet call
       # per organisation. Its own cap, separate from the discovery budget;
       # 1.00 (GHUS, 2026-10-29) covers about 20 kept organisations at ~$0.05.
-      "light_pull_model": "claude-sonnet-5",
+      "light_pull_model": "claude-sonnet-5-5",
       "light_pull_max_usd_per_run": 1.00,
       # Actor updates (agents/collection/actor_updates.py): one Light Refresh
       # of an actor already on the map. The freshness windows decide which
@@ -152,9 +152,9 @@
       # the third-party page. Still capped by actor_max_official_followups.
       "actor_followup_min_score": 0.45,
       "actor_max_leads_per_run": 20,
-      "actor_lead_model": "claude-haiku-4-5",
+      "actor_lead_model": "claude-haiku-5-5",
       "actor_lead_llm_pricing":
-        { "input_usd_per_million": 1.0, "output_usd_per_million": 5.0 },
+        { "input_usd_per_million": 0.1, "output_usd_per_million": 0.5 },
       "actor_rerank_max_tokens": 2048,
       "actor_rerank_top_n": 40,
       "actor_rerank_group_size": 10,
@@ -335,12 +335,14 @@
           "/terms",
           "/tag/",
         ],
-      "search_model": "claude-haiku-4-5",
+      "search_model": "claude-haiku-5-5",
       "search_llm_pricing":
-        { "input_usd_per_million": 1.0, "output_usd_per_million": 5.0 },
-      "triage_model": "claude-sonnet-5",
+        { "input_usd_per_million": 0.1, "output_usd_per_million": 0.5 },
+      "triage_model": "claude-haiku-5-5",
       "triage_llm_pricing":
-        { "input_usd_per_million": 2.0, "output_usd_per_million": 10.0 },
+        { "input_usd_per_million": 0.1, "output_usd_per_million": 0.5 },
+      "triage_effort": "medium",
+      "triage_think_first": true,
     },
   "sources": { "climate_week": {
           "entity_types": ["event"],
@@ -398,9 +400,9 @@
           "browser_like_user_agent": true,
           "contact_email_env": "GHUS_AGENT_CONTACT_EMAIL",
           # Inert: this source uses the deterministic unga_programme extractor.
-          "claude_model": "claude-haiku-4-5",
+          "claude_model": "claude-haiku-5-5",
           "llm_pricing":
-            { "input_usd_per_million": 1.0, "output_usd_per_million": 5.0 },
+            { "input_usd_per_million": 0.1, "output_usd_per_million": 0.5 },
         }, "unga_guide": {
           "entity_types": ["event"],
           "listing_url": "https://ungaguide.com/",
@@ -420,8 +422,8 @@
           "user_agent_product": "GHUS-AgentDiscovery/0.1",
           "contact_email_env": "GHUS_AGENT_CONTACT_EMAIL",
           # Inert: this source uses the deterministic unga_guide extractor.
-          "claude_model": "claude-haiku-4-5",
+          "claude_model": "claude-haiku-5-5",
           "llm_pricing":
-            { "input_usd_per_million": 1.0, "output_usd_per_million": 5.0 },
-        }, "sci_people": { "disabled": true, "disabled_reason": "TARGETING_POLICY.md section 6 personal-data lawful basis pending supervisor approval", "adapter": "agents.discovery.sources.configured_pages:ConfiguredPagesAdapter", "entity_types": ["person"], "seed_urls": ["https://sci.um6p.ma/research/our-people/faculty/"], "raw_storage_dir": "agents/raw_documents", "rate_limit_s": 1.0, "timeout_s": 20.0, "max_retries": 3, "user_agent_product": "GHUS-AgentDiscovery/0.1", "contact_email_env": "GHUS_AGENT_CONTACT_EMAIL", "claude_model": "claude-haiku-4-5", "llm_pricing": { "input_usd_per_million": 1.0, "output_usd_per_million": 5.0 } } },
+            { "input_usd_per_million": 0.1, "output_usd_per_million": 0.5 },
+        }, "sci_people": { "disabled": true, "disabled_reason": "TARGETING_POLICY.md section 6 personal-data lawful basis pending supervisor approval", "adapter": "agents.discovery.sources.configured_pages:ConfiguredPagesAdapter", "entity_types": ["person"], "seed_urls": ["https://sci.um6p.ma/research/our-people/faculty/"], "raw_storage_dir": "agents/raw_documents", "rate_limit_s": 1.0, "timeout_s": 20.0, "max_retries": 3, "user_agent_product": "GHUS-AgentDiscovery/0.1", "contact_email_env": "GHUS_AGENT_CONTACT_EMAIL", "claude_model": "claude-haiku-5-5", "llm_pricing": { "input_usd_per_million": 0.1, "output_usd_per_million": 0.5 } } },
 }

@@ -19,7 +19,7 @@ from src.map_agent.actor_profile import REGIONS, STATE_CODES, STATE_NAMES
 from src.map_agent.costs import paid_message
 from src.map_agent.planner import _get_client
 
-MODEL = "claude-haiku-4-5-20251001"
+MODEL = "claude-haiku-5-5"
 MAX_TOKENS = 512
 MAX_TERMS = 5
 MAX_TERM_STEMS = 4      # discovery.js MAX_TERM_STEMS: more and the agent rarely matches

@@ -1658,7 +1658,7 @@ def test_open_web_uses_split_models_for_search_and_triage():
     assert provider.model == "claude-haiku-4-5"
     assert provider.input_usd_per_million == 1.0
     assert provider.output_usd_per_million == 5.0
-    assert triage_client.model == "claude-sonnet-5"
+    assert triage_client.model == "claude-sonnet-5-5"   # an old name runs on its successor (30 Nov 2026)
     assert triage_client.input_usd_per_million == 2.0
     assert triage_client.output_usd_per_million == 10.0
 

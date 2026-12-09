@@ -39,8 +39,8 @@ from sqlalchemy import text
 
 ROOT = Path(__file__).resolve().parents[2]
 
-MODEL = "claude-haiku-4-5"
-PRICING = {"input_usd_per_million": 1.0, "output_usd_per_million": 5.0}
+MODEL = "claude-haiku-5-5"
+PRICING = {"input_usd_per_million": 0.1, "output_usd_per_million": 0.5}
 PLACEHOLDER_MARKERS = ("should be verified from primary sources",)
 MIN_DESCRIPTION_CHARS = 40
 HUB_SOURCE_URL = "urn:ghus:phase1-hub-membership"
@@ -233,6 +233,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-usd", type=float, default=0.50)
     parser.add_argument("--limit", type=int)
     parser.add_argument("--no-model", action="store_true", help="hub links only, no model calls")
+    parser.add_argument("--batch", action="store_true",
+                        help="send all requests as one Message Batch (half price; results in up to 24 h)")
     parser.add_argument("--allow-shared-database", action="store_true")
     args = parser.parse_args(argv)
     sys.path.insert(0, str(ROOT))
@@ -243,11 +245,21 @@ def main(argv: list[str] | None = None) -> int:
         client = None
         if not args.no_model:
             from agents.common.cost import CostMeter
-            from agents.common.llm import ClaudeToolClient
+            from agents.common.llm import BatchToolClient, ClaudeToolClient
 
-            client = ClaudeToolClient(MODEL, cost_meter=CostMeter(max_usd=args.max_usd), **PRICING)
+            if args.batch:
+                client = BatchToolClient(MODEL, cost_meter=CostMeter(max_usd=args.max_usd),
+                                         max_usd=args.max_usd, **PRICING)
+            else:
+                client = ClaudeToolClient(MODEL, cost_meter=CostMeter(max_usd=args.max_usd), **PRICING)
         with open_session() as session:
-            plan = build_plan(session, client, max_usd=args.max_usd, limit=args.limit)
+            if args.batch and client is not None:
+                from agents.common.llm import plan_with_batch
+
+                plan = plan_with_batch(lambda c: build_plan(session, c, max_usd=args.max_usd,
+                                                            limit=args.limit), client)
+            else:
+                plan = build_plan(session, client, max_usd=args.max_usd, limit=args.limit)
             session.rollback()
         Path(args.plan).write_text(json.dumps(plan, indent=2, ensure_ascii=False), encoding="utf-8")
         print(json.dumps(plan["summary"]))

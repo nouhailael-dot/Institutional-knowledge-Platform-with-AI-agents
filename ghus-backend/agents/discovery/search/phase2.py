@@ -3208,7 +3208,7 @@ def _extraction_client(config: dict[str, object], cost_meter):
 
     pricing = dict(config.get("extraction_llm_pricing") or config.get("triage_llm_pricing", {}))
     return ClaudeToolClient(
-        str(config.get("extraction_model") or config.get("triage_model", "claude-sonnet-5")),
+        str(config.get("extraction_model") or config.get("triage_model", "claude-sonnet-5-5")),
         cost_meter=cost_meter,
         input_usd_per_million=float(pricing.get("input_usd_per_million", 0.0)),
         output_usd_per_million=float(pricing.get("output_usd_per_million", 0.0)),

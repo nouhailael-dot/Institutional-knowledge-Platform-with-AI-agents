@@ -102,7 +102,7 @@ def plan_people_queries(run, actor, topic, criteria, gaps, client=None):
                "people_request": criteria}
     response = paid_message(client or get_client(), run, "People query planning",
         operation_key=operation_key("people-query-plan-v1", context),
-        model="claude-sonnet-5", max_tokens=700,
+        model="claude-haiku-5-5", max_tokens=700,   # a small planning step (30 Nov 2026)
         system=("Plan exactly two complementary web search queries to find named people at the supplied organization. "
                 "Interpret the full people request in the context of the map topic. Preserve specific requirements "
                 "such as geography, dates, expertise and project experience; translate generic outreach language "

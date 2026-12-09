@@ -31,12 +31,12 @@ from urllib.parse import urlsplit
 from sqlalchemy import text
 
 ROOT = Path(__file__).resolve().parents[2]
-MODEL = "claude-haiku-4-5"
-PRICING = {"input_usd_per_million": 1.0, "output_usd_per_million": 5.0}
+MODEL = "claude-haiku-5-5"
+PRICING = {"input_usd_per_million": 0.1, "output_usd_per_million": 0.5}
 # A stronger model when the records hold little text and the type turns on who
 # operates or owns the organization (4 Nov 2026 sample).
-MODELS = {"claude-haiku-4-5": PRICING,
-          "claude-sonnet-5": {"input_usd_per_million": 3.0, "output_usd_per_million": 15.0}}
+MODELS = {"claude-haiku-5-5": PRICING,
+          "claude-sonnet-5-5": {"input_usd_per_million": 2.0, "output_usd_per_million": 10.0}}
 PLACEHOLDER = "should be verified from primary sources"
 
 UNTYPED_SQL = """
@@ -139,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int)
     parser.add_argument("--allow-shared-database", action="store_true")
     parser.add_argument("--model", choices=sorted(MODELS), default=MODEL)
+    parser.add_argument("--batch", action="store_true",
+                        help="send all requests as one Message Batch (half price; results in up to 24 h)")
     args = parser.parse_args(argv)
     sys.path.insert(0, str(ROOT))
     _guard(args.allow_shared_database)
@@ -146,13 +148,21 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.plan:
         from agents.common.cost import CostMeter
-        from agents.common.llm import ClaudeToolClient
+        from agents.common.llm import BatchToolClient, ClaudeToolClient, plan_with_batch
 
-        client = ClaudeToolClient(args.model, cost_meter=CostMeter(max_usd=args.max_usd),
-                                  **MODELS[args.model])
+        if args.batch:
+            client = BatchToolClient(args.model, cost_meter=CostMeter(max_usd=args.max_usd),
+                                     max_usd=args.max_usd, **MODELS[args.model])
+        else:
+            client = ClaudeToolClient(args.model, cost_meter=CostMeter(max_usd=args.max_usd),
+                                      **MODELS[args.model])
         session = open_session()
         try:
-            plan = build_plan(session, client, max_usd=args.max_usd, limit=args.limit)
+            if args.batch:
+                plan = plan_with_batch(lambda c: build_plan(session, c, max_usd=args.max_usd,
+                                                            limit=args.limit), client)
+            else:
+                plan = build_plan(session, client, max_usd=args.max_usd, limit=args.limit)
             plan["model"] = args.model
         finally:
             try:

@@ -1,8 +1,9 @@
 """Turn retrieved entities + a question into a CITED answer.
 
 Runs on the Claude API — the decided stack (CLAUDE.md). The LLM is isolated to
-this one file: to trade quality for cost, change MODEL to "claude-sonnet-5" or
-"claude-haiku-4-5"; to fall back to the free Groq path, restore the Groq client.
+this one file: to trade quality for cost, change MODEL to SONNET or HAIKU
+(src/claude_models.py, which also sets each model's effort and request rules);
+to fall back to the free Groq path, restore the Groq client.
 
 The non-negotiable rules from CLAUDE.md are enforced in the system prompt:
   - Every fact must cite the entity it came from.
@@ -15,15 +16,17 @@ import os
 import anthropic
 from dotenv import load_dotenv
 
+from src.claude_models import HAIKU, OPUS, SONNET, apply_model_rules, declined
+
 load_dotenv()
 
-MODEL = "claude-opus-4-8"   # most capable; -> claude-sonnet-5 / -haiku-4-5 to cut cost
-MAX_TOKENS = 2048
-CONDENSE_MODEL = "claude-haiku-4-5"   # cheap: only rewrites a follow-up into a standalone Q
+MODEL = OPUS   # most capable; -> SONNET / HAIKU to cut cost
+MAX_TOKENS = 2048   # the answer; room for thinking is added (claude_models)
+CONDENSE_MODEL = HAIKU   # cheap: only rewrites a follow-up into a standalone Q
 # The Ask -> Build the Map handoff runs once per click and decides which filters a
 # paid map enforces. On Haiku a constraint set early in the thread was dropped in
 # 1 of 3 runs; on Sonnet it held 5 of 5. Reliability is worth the cents here.
-HANDOFF_MODEL = "claude-sonnet-5"
+HANDOFF_MODEL = SONNET
 
 _client = None
 
@@ -49,9 +52,11 @@ def condense_question(history: list[dict], question: str) -> str:
                         for h in history[-3:])
     user = f"{convo}\n\nFollow-up: {question}\n\nStandalone question:"
     try:
-        resp = _get_client().messages.create(
+        resp = _get_client().messages.create(**apply_model_rules(dict(
             model=CONDENSE_MODEL, max_tokens=256,
-            system=_CONDENSE_SYSTEM, messages=[{"role": "user", "content": user}])
+            system=_CONDENSE_SYSTEM, messages=[{"role": "user", "content": user}])))
+        if declined(resp):
+            return question
         out = "".join(b.text for b in resp.content if b.type == "text").strip()
         return out or question
     except Exception:
@@ -126,10 +131,10 @@ def ask_handoff(history: list[dict]) -> dict:
         + (f"\n[cited from database: {', '.join(turn.get('sources') or [])}]"
            if turn.get("sources") else "")
         for turn in (history or []))
-    resp = _get_client().messages.create(
+    resp = _get_client().messages.create(**apply_model_rules(dict(
         model=HANDOFF_MODEL, max_tokens=2048, system=_HANDOFF_SYSTEM,
         tools=[_HANDOFF_TOOL],
-        messages=[{"role": "user", "content": convo[:24000]}])
+        messages=[{"role": "user", "content": convo[:24000]}])))
     for block in resp.content:
         if block.type == "tool_use" and block.name == "submit_handoff":
             data = block.input
@@ -232,29 +237,34 @@ def _build_messages(question: str, entities: list[dict]) -> list[dict]:
 
 def answer_question(question: str, entities: list[dict]) -> str:
     """Non-streaming: return the full cited answer as a string."""
-    resp = _get_client().messages.create(
+    resp = _get_client().messages.create(**apply_model_rules(dict(
         model=MODEL,
         max_tokens=MAX_TOKENS,
         system=_system(),
         messages=_build_messages(question, entities),
-    )
-    return "".join(b.text for b in resp.content if b.type == "text")
+    )))
+    return declined(resp) or "".join(b.text for b in resp.content if b.type == "text")
 
 
 def stream_answer(question: str, entities: list[dict], on_usage=None):
     """Streaming: yield answer text chunks as they arrive (used by the UI).
     ``on_usage(model, usage)`` receives the answer's token usage once it ends."""
-    with _get_client().messages.stream(
+    with _get_client().messages.stream(**apply_model_rules(dict(
         model=MODEL,
         max_tokens=MAX_TOKENS,
         system=_system(),
         messages=_build_messages(question, entities),
-    ) as stream:
+    ), streaming=True)) as stream:
+        wrote = False
         for text in stream.text_stream:
+            wrote = wrote or bool(text)
             yield text
+        final = stream.get_final_message()
+        if not wrote and declined(final):
+            yield declined(final)   # a declined question reads as one plain sentence
         if on_usage is not None:
             try:
-                on_usage(MODEL, stream.get_final_message().usage)
+                on_usage(MODEL, final.usage)
             except Exception:  # noqa: BLE001 - recording usage never breaks an answer
                 pass
 
