@@ -255,9 +255,14 @@ class DirectoryReviewStore:
             record_type = p.get("record_type")
             if record_type not in PAGE_FIELDS:
                 return None
-            columns = p.get("columns") or {}
+            columns = dict(p.get("columns") or {})
+            original_columns = dict(p.get("original_columns") or columns)
+            if record_type == "organization" and p.get("sector"):
+                # The writer files the card's sector as the primary one when it has none.
+                columns.setdefault("primary_sector", p["sector"])
+                original_columns.setdefault("primary_sector", p["sector"])
             reviewed = lists.page(record_type, columns)
-            original = lists.page(record_type, p.get("original_columns") or columns)
+            original = lists.page(record_type, original_columns)
             name = p.get("name") or reviewed.get("name") or "Unnamed"
             evidence = [{"url": s.get("url"), "supports": s.get("supports") or "", "evidence_type": ""}
                         for s in p.get("sources") or [] if isinstance(s, dict) and s.get("url")]

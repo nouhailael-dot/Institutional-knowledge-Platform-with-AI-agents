@@ -106,7 +106,7 @@ class ThroughTheRoutesTests(unittest.TestCase):
     def card(self, kind="New record", name=None, owner="me", **cols):
         name = name or f"Route Card {uuid.uuid4().hex[:6]}"
         payload = cols.pop("payload", None) or {
-            "name": name, "record_type": "organization", "origin": "Data Feed",
+            "name": name, "record_type": "organization", "origin": "Data Feed", "sector": "Water",
             "columns": {"name": name, "category": "Research Center / Institute / Laboratory",
                         "city": "Davis", "state": "CA", "current_activities": ["Trials"]},
             "sources": [{"url": "https://route-card.org", "supports": "name"}]}
@@ -140,6 +140,7 @@ class ThroughTheRoutesTests(unittest.TestCase):
         self.assertEqual(card["entity_type"], "actor")
         self.assertEqual(card["reviewed_payload"]["actor_category"], "research_center")
         self.assertEqual(card["review_reason"], "data_feed")
+        self.assertEqual(card["reviewed_payload"]["primary_sector"], "WATER")   # as the writer will file it
         opened = app.review_candidate(cid)              # what only an opened card carries
         self.assertIn("location_city", opened["editable_fields"])
         self.assertEqual(opened["evidence"][0]["url"], "https://route-card.org")
@@ -147,6 +148,8 @@ class ThroughTheRoutesTests(unittest.TestCase):
         out = self.decide(cid, "new", ghus_notes="Met them at WEFTEC")
         self.assertEqual(out["status"], "approved")
         rid = out["canonical_entity_id"]
+        self.assertEqual(self.get("SELECT primary_sector FROM directory.organization WHERE record_id=%s", rid)[0],
+                         "Water")
         self.assertEqual(self.get("SELECT o.website, o.ghus_notes, o.current_activities, r.status, r.owner_user_id::text "
                                   "FROM directory.organization o JOIN directory.record r USING (record_id) "
                                   "WHERE record_id=%s", rid),
