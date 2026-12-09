@@ -478,7 +478,9 @@ export function deepResultLine(checked = {}, applied = null) {
   const missing = written.filter(r => r.actual === "not_found").length;
   const failed = results.length - written.length;
   const edited = written.filter(r => r.actual === "edited").length;
-  const parts = [`Deep Pull verified: ${found} ${found === 1 ? "item" : "items"} written to the Directory`];
+  // On the new database a verified Deep Pull is kept with its run (no field for it yet).
+  const where = applied?.kept ? "kept with its run" : "written to the Directory";
+  const parts = [`Deep Pull verified: ${found} ${found === 1 ? "item" : "items"} ${where}`];
   if (edited) parts.push(`${edited} as you edited ${edited === 1 ? "it" : "them"}`);
   if (missing) parts.push(`${missing} not stated (recorded as Not Found)`);
   if (applied?.review_items) parts.push(`${applied.review_items} waiting in Review Results`);
@@ -2870,11 +2872,13 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
       const found = deepCheckRows(check, deepHere.texts).filter(row => row.text.trim()).length;
       const changed = Object.keys(edits).length;
       if (!(await askConfirm([`Verify the Deep Pull for ${deepOffer.name}?`, "",
-        `${found} ${found === 1 ? "item is" : "items are"} written to the Directory with `
-          + `${found === 1 ? "its source" : "their sources"}`
+        `${found} ${found === 1 ? "item is" : "items are"} `
+          + (check.kept ? "kept" : "written to the Directory")
+          + ` with ${found === 1 ? "its source" : "their sources"}`
           + (changed ? `; the ${changed} you edited as GHUS's own values.` : "."),
-        "Items no page states are recorded as Not Found. A value GHUS set earlier is not "
-          + "written over; the difference waits in Review Results."].join("\n"),
+        // On the new database: kept with its run, as there is no field for it yet.
+        check.kept || ("Items no page states are recorded as Not Found. A value GHUS set "
+          + "earlier is not written over; the difference waits in Review Results.")].join("\n"),
       {ok: "Verify"}))) return;
       setDeep(d => ({...d, state: "writing", editing: false}));
       try {

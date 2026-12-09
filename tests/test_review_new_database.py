@@ -193,6 +193,27 @@ class ThroughTheRoutesTests(unittest.TestCase):
             app.review_candidate(cid)
         self.assertEqual(hidden.exception.status_code, 404)
 
+    def test_a_verified_deep_pull_shows_on_the_profile(self):
+        rid = self.record("Route Deep Org", description="Short.")
+        request = self.get("INSERT INTO directory.request (kind, title, scope, status) VALUES "
+                           "('Record check', 'Deep Pull Route Deep Org', %s, 'Ended') RETURNING request_id",
+                           Jsonb({"record_id": rid, "depth": "deep"}))[0]
+        run = self.get("INSERT INTO directory.run (request_id, status, trigger, finished_at) VALUES "
+                       "(%s, 'Finished', 'Manual', now()) RETURNING run_id", request)[0]
+        self.db.execute("INSERT INTO directory.run_item (run_id, record_type, payload, outcome) VALUES "
+                        "(%s, 'organization', %s, 'Not saved')", (run, Jsonb({"deep_pull": {
+                            "research_themes": {"collection_state": "found", "value": ["Water reuse"],
+                                                "source_url": "https://deep.org/research"},
+                            "funded_initiatives": {"collection_state": "not_found", "value": None}}})))
+        cid = self.card("New value", record_id=rid, field_name="description",
+                        current_value="Short.", proposed_value="Longer.", payload={})
+        facts = {f["fact_key"]: f for f in app.review_candidate(cid)["agent_metadata"]["facts"]}
+        self.assertEqual(facts["research_themes"], {
+            "fact_type": "deep_pull", "layer": 2, "fact_key": "research_themes",
+            "collection_state": "found", "value": ["Water reuse"],
+            "source_url": "https://deep.org/research"})
+        self.assertEqual(facts["funded_initiatives"]["collection_state"], "not_found")
+
     def test_a_new_value_is_used_or_kept(self):
         rid = self.record("Route Value Org", description="Short.")
         cid = self.card("New value", record_id=rid, field_name="description",

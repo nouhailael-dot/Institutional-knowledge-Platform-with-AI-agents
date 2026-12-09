@@ -1737,7 +1737,11 @@ test('a Deep Pull waits as one record, box by box, for Verify, Edit or Reject', 
   assert.equal(deepResultLine(check, {results: [{written: true, actual: 'new'},
     {written: true, actual: 'edited'}]}),
   'Deep Pull verified: 2 items written to the Directory, 1 as you edited it. Cost $0.42.');
+  // On the new database a verified Deep Pull is kept with its run (no field for it yet).
+  assert.equal(deepResultLine(check, {kept: 'No field yet.', results: [{written: true, actual: 'new'}]}),
+    'Deep Pull verified: 1 item kept with its run. Cost $0.42.');
   const component = fs.readFileSync(new URL('../frontend/review.js', import.meta.url), 'utf8');
+  assert.match(component, /check\.kept \? "kept" : "written to the Directory"/);
   assert.match(component, /actor-checks\/\$\{check\.check_id\}\/apply/);
   assert.match(component, /actor-checks\/\$\{deepHere\.check\.check_id\}\/reject/);
   assert.match(component, /\/deep-pull`\)/);

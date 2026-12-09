@@ -39,6 +39,15 @@ class BridgeTests(unittest.TestCase):
                 bridge.run_now(str(uuid.uuid4()), user="someone")
         with patch("src.db.DATABASE_SCHEMA", "public"):
             bridge.apply_update("b" * 32, owner=owner)
+        with patch("src.db.DATABASE_SCHEMA", "directory"):
+            # A Deep Pull verified with edits, rejected, or found waiting again.
+            bridge.apply_update("c" * 32, {"scale": "120 researchers"}, "Ismail", owner=owner)
+            bridge.reject_update("d" * 32, "Ismail")
+            bridge.pending_deep_pull(str(uuid.uuid4()))
+        self.assertIn("--edits-json", calls[4])
+        self.assertEqual(calls[4][-4:], ["--reviewer", "Ismail", "--owner", owner])
+        for call in calls[4:]:
+            self.assertIn("agents.collection.directory_updates", call)
         self.assertIn("agents.collection.directory_updates", calls[0])
         self.assertEqual(calls[0][-2:], ["--owner", owner])
         self.assertIn("agents.collection.directory_updates", calls[1])

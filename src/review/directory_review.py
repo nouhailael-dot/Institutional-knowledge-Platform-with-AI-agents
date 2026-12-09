@@ -367,7 +367,13 @@ class DirectoryReviewStore:
             rows = self._rows(cur, item_id=item_id)
             lists = _Lists(cur)
             records = self._record_rows(cur, rows)
-        return [c for c in (self._card(r, lists, records) for r in rows) if c]
+            cards = [c for c in (self._card(r, lists, records) for r in rows) if c]
+            deep = _deep_facts(cur, {_organization_of(c) for c in cards} - {None})
+        for card in cards:
+            facts = deep.get(_organization_of(card))
+            if facts:
+                card["agent_metadata"]["facts"] = facts
+        return cards
 
     def get(self, candidate_id: str) -> dict:
         try:
@@ -503,6 +509,36 @@ class DirectoryReviewStore:
 
 
 # ----------------------------------------------------------------------- the buttons
+def _organization_of(card: dict) -> str | None:
+    if card.get("entity_type") != "actor":
+        return None
+    return card["agent_metadata"].get("entity_id") or card.get("canonical_entity_id")
+
+
+def _deep_facts(cur, record_ids: set[str]) -> dict[str, list[dict]]:
+    """Each organization's verified Deep Pull boxes, in the form the profile shows them.
+    The new database has no column for them yet: a verified Deep Pull is kept with its
+    run (``agents.collection.directory_updates``), and the newest run holding a box wins."""
+    if not record_ids:
+        return {}
+    cur.execute(
+        "SELECT q.scope->>'record_id' AS record_id, i.payload->'deep_pull' AS boxes "
+        "FROM directory.run u JOIN directory.request q ON q.request_id = u.request_id "
+        "JOIN directory.run_item i ON i.run_id = u.run_id "
+        "WHERE q.kind = 'Record check' AND q.scope->>'depth' = 'deep' AND u.status = 'Finished' "
+        "AND i.payload ? 'deep_pull' AND q.scope->>'record_id' = ANY(%s) "
+        "ORDER BY u.finished_at DESC", (sorted(record_ids),))
+    seen: dict[str, dict[str, dict]] = {}
+    for row in cur.fetchall():
+        boxes = seen.setdefault(row["record_id"], {})
+        for box, fact in (row["boxes"] or {}).items():
+            if box not in boxes and isinstance(fact, dict):
+                boxes[box] = {"fact_type": "deep_pull", "layer": 2, "fact_key": box,
+                              "collection_state": fact.get("collection_state") or "not_found",
+                              "value": fact.get("value"), "source_url": fact.get("source_url")}
+    return {rid: list(boxes.values()) for rid, boxes in seen.items()}
+
+
 def _call(fn, *args, **kwargs):
     """The writer, as the signed-in person; the database's refusals as sentences."""
     from src.directory_writes import _run

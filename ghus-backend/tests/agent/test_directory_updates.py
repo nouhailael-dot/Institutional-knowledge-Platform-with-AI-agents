@@ -96,11 +96,11 @@ class UpdateTests(unittest.TestCase):
     def all(self, sql, *params):
         return self.db.execute(sql, params).fetchall()
 
-    def lab(self, *, website=True, funders_by_person=True):
+    def lab(self, *, website=True, funders_by_person=True, status="Verified"):
         rid = str(uuid.uuid4())
         name = f"Delta Water Lab {self.tag}"
         self.db.execute("INSERT INTO directory.record (record_id, record_type, name, origin, status) "
-                        "VALUES (%s, 'organization', %s, 'Manual', 'Verified')", (rid, name))
+                        "VALUES (%s, 'organization', %s, 'Manual', %s)", (rid, name, status))
         self.db.execute("INSERT INTO directory.organization (record_id, name, category, state, website, "
                         "primary_sector, description) VALUES (%s, %s, %s, 'CA', %s, 'Water', 'A lab.')",
                         (rid, name, LAB, self.site if website else None))
@@ -151,7 +151,9 @@ class UpdateTests(unittest.TestCase):
 
     def test_refusals_say_why(self):
         self.assertIn("no website", self.plan(self.lab(website=False))["error"])
-        self.assertIn("Deep Pull", self.plan(self.lab(), depth="deep")["error"])
+        deep = self.plan(self.lab(status="Pending review"), depth="deep")
+        self.assertFalse(deep["can_check"])
+        self.assertIn("verified", deep["refusal"])
         self.assertEqual(self.plan(str(uuid.uuid4()))["error"], "No organization with that id.")
 
     # ---------------------------------------------------------------- check and apply
@@ -237,6 +239,89 @@ class UpdateTests(unittest.TestCase):
         answer, _ = self.check(rid, self.evidence())
         later = datetime(2100, 1, 1, tzinfo=UTC)
         self.assertIn("older than", self.apply(answer["check_id"], now=later)["error"])
+
+    # ---------------------------------------------------------------- Deep Pull
+    def deep_evidence(self):
+        page = self.site + "/research"
+        return {"research_themes": found(["Water reuse", "Desalination"], page),
+                "recent_projects_outputs": found("A 2026 pilot with Yolo County farms.", page)}
+
+    def deep_check(self, rid):
+        with patch("agents.collection.description_upgrade.propose") as described:
+            answer, reader = self.check(rid, self.deep_evidence(), depth="deep")
+        described.assert_not_called()                  # a Deep Pull reads its items only
+        return answer, reader
+
+    def test_a_deep_pull_waits_in_review_then_is_kept_with_its_run(self):
+        rid = self.lab()
+        plan = self.plan(rid, depth="deep")
+        self.assertTrue(plan["can_check"], plan.get("refusal"))
+        self.assertEqual(plan["fields"], ["research_themes", "recent_projects_outputs",
+                                          "validation_facilities", "funded_initiatives"])
+        self.assertEqual(plan["schema_size"], 9)
+        self.assertIn("no field for Deep Pull", plan["kept"])
+        logged = "SELECT count(*) AS n FROM directory.change_log WHERE record_id = %s"
+        before = self.get(logged, rid)["n"]
+        answer, reader = self.deep_check(rid)
+        self.assertTrue(answer["ok"], answer.get("error"))
+        self.assertEqual(reader.asked[0]["fields"], plan["fields"])
+        waiting = answer["deep_check"]
+        self.assertEqual(waiting["actor_id"], rid)
+        self.assertIn("kept with its run", waiting["kept"])
+        self.assertEqual(self.get(logged, rid)["n"], before)          # the read writes nothing
+        self.assertIsNone(self.get("SELECT 1 FROM directory.request WHERE scope->>'record_id' = %s", rid))
+        found_again = du.au.pending_deep_check(rid, runs_dir=self.runs, config={})
+        self.assertEqual(found_again["check"]["check_id"], answer["check_id"])
+
+        result = self.apply(answer["check_id"], reviewer="Ismail",
+                            edits={"recent_projects_outputs": "A 2026 pilot with three farms.",
+                                   "validation_facilities": None})
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertEqual({r["field"]: r["actual"] for r in result["results"]}["recent_projects_outputs"],
+                         "edited")
+        item = self.get("SELECT i.payload, i.outcome, i.outcome_note, u.status, q.scope, q.title "
+                        "FROM directory.run_item i JOIN directory.run u USING (run_id) "
+                        "JOIN directory.request q USING (request_id) WHERE u.run_id = %s",
+                        result["run_id"])
+        boxes = item["payload"]["deep_pull"]
+        self.assertEqual(boxes["research_themes"]["value"], ["Water reuse", "Desalination"])
+        self.assertEqual(boxes["research_themes"]["source_url"], self.site + "/research")
+        self.assertEqual(boxes["recent_projects_outputs"],
+                         {"collection_state": "found", "value": "A 2026 pilot with three farms.",
+                          "source_url": self.site + "/research", "confidence": "high",
+                          "origin": "ghus_manual", "by": "Ismail"})
+        self.assertNotIn("validation_facilities", boxes)                 # left out by the reviewer
+        self.assertEqual(item["payload"]["verified"]["by"], "Ismail")
+        self.assertEqual((item["outcome"], item["status"], item["scope"]["depth"]),
+                         ("Not saved", "Finished", "deep"))
+        self.assertTrue(item["title"].startswith("Deep Pull"))
+        self.assertEqual(self.get(logged, rid)["n"], before)          # the record is not changed
+        self.assertIsNone(du.au.pending_deep_check(rid, runs_dir=self.runs, config={})["check"])
+        self.assertIn("already verified", self.apply(answer["check_id"], reviewer="Ismail")["note"])
+        # The next Deep Pull reads what is still unrecorded first.
+        again = self.plan(rid, depth="deep")
+        self.assertNotIn("research_themes", again["fields"])
+        self.assertNotIn("recent_projects_outputs", again["fields"])
+
+    def test_a_rejected_deep_pull_is_not_kept(self):
+        rid = self.lab()
+        answer, _ = self.deep_check(rid)
+        rejected = du.au.reject_check(answer["check_id"], reviewer="Ismail", runs_dir=self.runs)
+        self.assertTrue(rejected["ok"])
+        self.assertIn("rejected", self.apply(answer["check_id"], reviewer="Ismail")["error"])
+        self.assertIsNone(self.get("SELECT 1 FROM directory.request WHERE scope->>'record_id' = %s", rid))
+
+    def test_a_deep_pull_is_not_kept_once_the_organization_is_no_longer_verified(self):
+        rid = self.lab()
+        answer, _ = self.deep_check(rid)
+        self.db.execute("UPDATE directory.record SET status = 'Parked' WHERE record_id = %s", (rid,))
+        self.assertIn("no longer has this organization verified",
+                      self.apply(answer["check_id"], reviewer="Ismail")["error"])
+
+    def test_only_a_deep_pull_is_edited(self):
+        rid = self.lab()
+        answer, _ = self.check(rid, self.evidence())
+        self.assertIn("Only a Deep Pull", self.apply(answer["check_id"], edits={"why_matched": "x"})["error"])
 
 
 if __name__ == "__main__":

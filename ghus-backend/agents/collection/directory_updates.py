@@ -21,8 +21,15 @@ field definitions (``update_reader.DefinitionsUpdateReader``), the plan rules
 where a value is read from and written to is new: the organization's own row, its
 change log (who set a field, and when) and its sources.
 
-Not here yet, and said so in the answers: Deep Pull, related organisations, Category
-Type proposals and hub reassessment.
+Deep Pull (9 Dec 2026) reads as on the old platform (``deep_pull_reader``) and writes nothing
+when it reads: its result waits at the end of the organization's profile in Review until a
+person verifies, edits or rejects it as one record. The new database has no column for the
+Deep items, so a verified Deep Pull is kept with its run - the run_item's payload holds each
+box, its value, its page and who verified it - and Review shows the latest verified boxes.
+Only a Verified organization gets one, as before.
+
+Not here yet, and said so in the answers: related organisations, Category Type proposals and
+hub reassessment.
 """
 from __future__ import annotations
 
@@ -48,13 +55,18 @@ CARD = frozenset({"proposed", "changed", "conflict", "protected", "additional"})
 CONFIRM = "corroborated"
 LOCATION = ("city", "state", "country")
 NOT_YET = {
-    "deep": "Deep Pull is not on the new database yet; choose a Light update.",
+    "deep_unverified": ("A Deep Pull runs on organizations GHUS has verified. Verify this one "
+                        "in Review first; the Deep Pull is offered afterwards."),
     "related": "Related organisations are not listed on the new database yet.",
     "hubs": "Hub membership is checked again once hub detection is on the new database.",
     "requests": ("Update requests (several organizations, or on a schedule) are not on the new "
                  "database yet; they come with its request runner. Checking and updating one "
                  "organization works now."),
 }
+# Where a verified Deep Pull is kept on the new database, said wherever it is verified.
+DEEP_KEPT = ("The new database has no field for Deep Pull items yet, so a verified Deep Pull "
+             "is kept with its run (each item, its value and its page) and shown in Review "
+             "until a field is added.")
 COUNTRIES = {"us": "United States", "usa": "United States", "u.s.": "United States",
              "u.s.a.": "United States", "united states of america": "United States",
              "uk": "United Kingdom"}
@@ -174,6 +186,28 @@ def current_values(cur, org: dict, boxes) -> dict[str, dict]:
     return out
 
 
+def deep_current(cur, record_id: str) -> dict[str, dict]:
+    """Each Deep box as last verified for this organization (a Deep Pull reads a few boxes
+    at a time, so the newest verified run that holds the box wins)."""
+    cur.execute(
+        "SELECT i.payload->'deep_pull' AS boxes, u.finished_at "
+        + _CHECKS.replace("WHERE", "JOIN directory.run_item i ON i.run_id = u.run_id WHERE")
+        + "AND q.scope->>'record_id' = %s AND q.scope->>'depth' = 'deep' "
+          "AND i.payload ? 'deep_pull' AND u.status = 'Finished' "
+          "ORDER BY u.finished_at DESC", (KIND, record_id))
+    out: dict[str, dict] = {}
+    for row in cur.fetchall():
+        for box, fact in (row["boxes"] or {}).items():
+            if box in out or not isinstance(fact, dict):
+                continue
+            out[box] = {"collection_state": fact.get("collection_state") or "not_found",
+                        "fact_value": fact.get("value"), "confidence": fact.get("confidence"),
+                        "retrieved_at": row["finished_at"], "source_url": fact.get("source_url"),
+                        "creator_class": ("ghus_human" if fact.get("origin") == "ghus_manual"
+                                          else "agent")}
+    return out
+
+
 # ------------------------------------------------------------------ past checks
 
 _CHECKS = ("FROM directory.run u JOIN directory.request q ON q.request_id = u.request_id "
@@ -257,12 +291,15 @@ def plan_update(cur, *, actor_id: str, topic_code: str | None = None, scope: str
     if org.get("merged_into") or org.get("deleted_at"):
         return {**base, "ok": False, "error": "This organization was merged or deleted, so it is "
                                               "not updated."}
-    if depth == "deep":
-        return {**base, "ok": False, "error": NOT_YET["deep"]}
     if not str(org.get("website") or "").strip():
         return {**base, "ok": False,
                 "error": "This organization has no website on record, so there are no pages "
                          "of its own to read. Add the website in Review first."}
+    deep = ({"permitted": True, "reason": None} if org.get("status") == "Verified"
+            else {"permitted": False, "reason": NOT_YET["deep_unverified"]})
+    if depth == "deep":
+        return _deep_plan(cur, {**base, "topic": topic, "deep": deep}, org, fields=fields,
+                          limits=limits, runs_dir=runs_dir)
     from agents.collection.light_pull import CATEGORY_LIGHT_FIELDS
 
     every = au.schema_fields(org.get("category_code"))
@@ -291,7 +328,7 @@ def plan_update(cur, *, actor_id: str, topic_code: str | None = None, scope: str
     }
     plan = {
         **base, "ok": True, "topic": topic,
-        "deep": {"permitted": False, "reason": NOT_YET["deep"]},
+        "deep": deep,
         "fields": to_read, "skipped": [*skipped, *no_field], "schema": schema,
         "schema_size": len(schema), "cost": cost_estimate(cur, limits, runs_dir=runs_dir),
         "pages": ("Up to 10 pages of its own website: home, About, the topic pages, then news, "
@@ -301,6 +338,36 @@ def plan_update(cur, *, actor_id: str, topic_code: str | None = None, scope: str
         "hubs": {"proposals": [], "note": NOT_YET["hubs"]},
         "access": access,
     }
+    plan["summary"] = au.describe(plan)
+    return plan
+
+
+def _deep_plan(cur, plan: dict, org: dict, *, fields, limits: dict, runs_dir: Path) -> dict:
+    """A selected set of Deep boxes for a Verified organization, or the refusal."""
+    from agents.collection.deep_pull_reader import MAX_DEEP_FIELDS, deep_schema, select_fields
+
+    schema = deep_schema(org.get("category_code"))
+    plan.update({"ok": True, "schema": schema, "schema_size": len(schema), "fields": [],
+                 "skipped": [], "can_check": False,
+                 "cost": cost_estimate(cur, limits, runs_dir=runs_dir),
+                 "hubs": {"proposals": [], "note": NOT_YET["hubs"]}, "kept": DEEP_KEPT})
+    if not plan["deep"]["permitted"]:
+        plan["refusal"] = plan["deep"]["reason"]
+    elif not schema:
+        plan["refusal"] = ("This organization's type has no Deep Pull items, so there is nothing "
+                           "deeper to read. Run a Light update instead.")
+    else:
+        chosen = select_fields(org.get("category_code"), deep_current(cur, org["record_id"]),
+                               wanted=fields)
+        plan["fields"] = chosen
+        plan["skipped"] = [{"field": f, "reason": (
+            f"Not in this Deep Pull: it reads at most {MAX_DEEP_FIELDS} items at a time, those "
+            "with nothing recorded first. Run it again for this one.")}
+            for f in schema if f not in chosen]
+        plan["can_check"] = bool(chosen)
+        plan["pages"] = ("Its own website and the pages matching each selected Deep item, then "
+                         "up to two web searches per item still missing, reading only pages "
+                         "that name it in full.")
     plan["summary"] = au.describe(plan)
     return plan
 
@@ -326,6 +393,10 @@ def check_update(cur, *, actor_id: str, topic_code: str | None = None, scope: st
                        today=today, runs_dir=runs_dir)
     if not plan.get("ok"):
         return plan
+    deep = depth == "deep"
+    if deep and not plan["can_check"]:
+        return {**plan, "ok": False, "error": plan.get("refusal")
+                or "Nothing is selected for this Deep Pull."}
     if not plan["fields"]:
         return {**plan, "ok": True, "findings": [], "counts": {}, "cost_usd": 0.0,
                 "pages_read": [], "check_id": None,
@@ -333,10 +404,12 @@ def check_update(cur, *, actor_id: str, topic_code: str | None = None, scope: st
     cap = float(limits["max_usd_per_actor"])
     cap = min(cap, float(max_usd)) if max_usd else cap
     if reader_factory is None:
+        from agents.collection.deep_pull_reader import DeepPullReader
         from agents.collection.light_pull_candidates import _reader
         from agents.collection.update_reader import DefinitionsUpdateReader
 
-        reader, meter, model = _reader(config, cap, reader_class=DefinitionsUpdateReader)
+        reader, meter, model = _reader(
+            config, cap, reader_class=DeepPullReader if deep else DefinitionsUpdateReader)
     else:
         reader, meter, model = reader_factory(cap)
     org = load_organization(cur, actor_id)
@@ -347,7 +420,12 @@ def check_update(cur, *, actor_id: str, topic_code: str | None = None, scope: st
         terms.append(plan["focus"])
     for category in plan["categories"]:
         terms += list(au.CHANGE_CATEGORIES.get(category, {}).get("pages", ()))
-    before = current_values(cur, org, plan["fields"])
+    if deep:
+        recorded = deep_current(cur, org["record_id"])
+        before = {f: recorded[f] for f in plan["fields"]
+                  if recorded.get(f, {}).get("collection_state") == "found"}
+    else:
+        before = current_values(cur, org, plan["fields"])
     read_at = datetime.now(UTC)
     try:
         read = reader.read(name=actor["name"], website=actor["website"],
@@ -380,14 +458,16 @@ def check_update(cur, *, actor_id: str, topic_code: str | None = None, scope: st
     from agents.collection import description_upgrade
 
     try:
-        description = description_upgrade.propose(
-            client, name=actor["name"], current=org.get("description"),
-            texts=dict(getattr(read, "texts", {}) or {}), topic=topic_name)
+        if not deep:                            # a Deep Pull reads its items only
+            description = description_upgrade.propose(
+                client, name=actor["name"], current=org.get("description"),
+                texts=dict(getattr(read, "texts", {}) or {}), topic=topic_name)
     except Exception as exc:  # noqa: BLE001 - the fields stand without it; say so
         description = {"skipped": f"No description was written: {type(exc).__name__}"}
     spent = round(float(meter.spent_usd), 4)
     schema = plan["schema"]
-    others = current_values(cur, org, [f for f in schema if f not in plan["fields"]])
+    others = (deep_current(cur, org["record_id"]) if deep else
+              current_values(cur, org, [f for f in schema if f not in plan["fields"]]))
     unread = [au.classify(f, None, None, None, read_at=read_at, topic_name=topic_name)
               for f in schema if f not in plan["fields"] and f not in others]
     check_id = uuid.uuid4().hex
@@ -410,8 +490,12 @@ def check_update(cur, *, actor_id: str, topic_code: str | None = None, scope: st
                                                encoding="utf-8")
     writes = sum(1 for f in findings if f["outcome"] == FILL or f["outcome"] in CARD
                  or f["outcome"] == CONFIRM)
+    deep_check = None
+    if deep:
+        deep_check = {**au.deep_view(record, valid_hours=float(limits["check_valid_hours"])),
+                      "kept": DEEP_KEPT}
     return {**plan, "ok": True, "check_id": check_id, "pages_read": read.pages,
-            "sources": record["sources"], "attempts": attempts,
+            "deep_check": deep_check, "sources": record["sources"], "attempts": attempts,
             "findings": [au.public(f) for f in findings], "unread": [au.public(f) for f in unread],
             "tried": record["tried"], "counts": au.counts_of(findings), "cost_usd": spent,
             "model": model, "related": [], "related_error": NOT_YET["related"],
@@ -447,7 +531,8 @@ def _start(conn, record: dict, owner: str | None) -> tuple[str, str]:
         cur.execute(
             "INSERT INTO directory.request (kind, title, owner_user_id, scope, status) "
             "VALUES (%s, %s, %s, %s, 'Ended') RETURNING request_id",
-            (KIND, f"Update {record['actor_name']}"[:160], owner,
+            (KIND, f"{'Deep Pull' if record['depth'] == 'deep' else 'Update'} "
+                   f"{record['actor_name']}"[:160], owner,
              Jsonb({"record_id": record["actor_id"], "check_id": record["check_id"],
                     "scope": record["scope"], "depth": record["depth"],
                     "fields": record["fields"], "categories": record["categories"],
@@ -499,9 +584,96 @@ def _finish(conn, record: dict, run_id: str, run_item_id: str, results: list[dic
              None if filled or cards else "Nothing new to write.", run_item_id))
 
 
+def _deep_boxes(record: dict, edits: dict, reviewer: str | None) -> tuple[dict, list[dict]]:
+    """The Deep Pull as verified: each box with its value and page, the reviewer's edits as
+    GHUS's own, emptied boxes left out, and items no page states kept as not_found."""
+    boxes, results = {}, []
+    first_page = (record["pages_read"] or [None])[0]
+    for finding in record["findings"]:
+        field = finding["field"]
+        if field in edits and edits[field] is None:
+            continue                                    # the reviewer left it out
+        evidence = finding.get("_evidence") or {}
+        result = au.public(finding)
+        if edits.get(field) is not None:
+            boxes[field] = {"collection_state": "found", "value": edits[field],
+                            "source_url": evidence.get("source_url") or first_page,
+                            "confidence": "high", "origin": "ghus_manual",
+                            "by": str(reviewer or "").strip()}
+            result.update(written=True, actual="edited")
+        elif finding["outcome"] == "not_found" and not finding.get("reason"):
+            boxes[field] = {"collection_state": "not_found", "value": None, "source_url": None,
+                            "origin": "newly_found"}
+            result.update(written=True, actual="not_found")
+        elif finding["outcome"] in au.WRITTEN and finding["outcome"] != "not_found":
+            value = (finding["_write_value"] if finding.get("_write_value") is not None
+                     else evidence.get("value"))
+            boxes[field] = {"collection_state": "found", "value": value,
+                            "source_url": evidence.get("source_url") or first_page,
+                            "confidence": evidence.get("confidence") or "medium",
+                            "origin": "newly_found"}
+            result.update(written=True, actual="new")
+        else:
+            continue
+        results.append(result)
+    return boxes, results
+
+
+def _apply_deep(conn, path: Path, record: dict, *, owner: str | None, edits: dict | None,
+                reviewer: str | None, now: datetime) -> dict:
+    """A Deep Pull verified in Review: kept with its own request, run and run_item."""
+    from psycopg.types.json import Jsonb
+
+    check_id = record["check_id"]
+    if record.get("applied_run_id"):
+        return {"ok": True, "check_id": check_id, "run_id": record["applied_run_id"],
+                "results": [], "note": "This Deep Pull was already verified."}
+    try:
+        edits = au.clean_edits(edits or {}, record["fields"])
+    except au.ActorUpdateError as exc:
+        return {"ok": False, "check_id": check_id, "error": str(exc)}
+    if edits and not str(reviewer or "").strip():
+        return {"ok": False, "check_id": check_id,
+                "error": "An edited Deep Pull needs the name of the person who edited it."}
+    with conn.cursor() as cur:
+        org = load_organization(cur, record["actor_id"])
+    # Checked again at the moment of writing: a verification reversed after the read
+    # stops the Deep Pull here.
+    if not org or org.get("status") != "Verified" or org.get("deleted_at") or org.get("merged_into"):
+        return {"ok": False, "check_id": check_id, "error": (
+            "GHUS no longer has this organization verified, so the Deep Pull is not kept. "
+            "Nothing was changed.")}
+    boxes, results = _deep_boxes(record, edits, reviewer)
+    verified = {"by": str(reviewer or "").strip() or None, "at": now.isoformat(),
+                "edited": sorted(f for f, v in edits.items() if v is not None),
+                "left_out": sorted(f for f, v in edits.items() if v is None)}
+    run_id, run_item_id = _start(conn, record, owner)
+    counts: dict[str, int] = {}
+    for r in results:
+        counts[r["actual"]] = counts.get(r["actual"], 0) + 1
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            "UPDATE directory.run_item SET payload = payload || %s, outcome = 'Not saved', "
+            "outcome_note = %s WHERE run_item_id = %s",
+            (Jsonb({"deep_pull": boxes, "verified": verified}), DEEP_KEPT, run_item_id))
+        cur.execute(
+            "UPDATE directory.run SET status = 'Finished', finished_at = now(), counts = %s, "
+            "state = COALESCE(state, '{}'::jsonb) || %s WHERE run_id = %s",
+            (Jsonb({**counts, "review_items": 0, "failed": 0}),
+             Jsonb({"tried": record.get("tried") or {}, "verified": verified}), run_id))
+    record.update(applied_run_id=run_id, applied_run_item_id=run_item_id,
+                  written_fields=sorted(boxes), verified=verified)
+    path.write_text(json.dumps(record, default=str, indent=1), encoding="utf-8")
+    return {"ok": True, "check_id": check_id, "run_id": run_id, "results": results,
+            "counts": counts, "failed": 0, "error": None, "proposals": [], "location": None,
+            "review_items": 0, "kept": DEEP_KEPT}
+
+
 def apply_check(conn, check_id: str, *, owner: str | None = None, runs_dir: Path = RUNS_DIR,
-                config: dict | None = None, now: datetime | None = None) -> dict:
-    """Write what a check found, through the writer, as the Updating agent. No second read."""
+                config: dict | None = None, now: datetime | None = None,
+                edits: dict | None = None, reviewer: str | None = None) -> dict:
+    """Write what a check found, through the writer, as the Updating agent. No second read.
+    A Deep Pull is verified (with the reviewer's edits) and kept with its run instead."""
     _repo_on_path()
     from psycopg import Error as DatabaseError
     from writer.boxes import shape_value
@@ -519,6 +691,15 @@ def apply_check(conn, check_id: str, *, owner: str | None = None, runs_dir: Path
         return {"ok": False, "error": (
             f"This check is older than {limits['check_valid_hours']} hours; its pages may "
             "have changed. Run the check again.")}
+    if record.get("rejected"):
+        return {"ok": False, "check_id": check_id, "error": (
+            "This Deep Pull was rejected in Review, so nothing of it is kept.")}
+    if record.get("depth") == "deep":
+        return _apply_deep(conn, path, record, owner=owner, edits=edits, reviewer=reviewer,
+                           now=now)
+    if edits:
+        return {"ok": False, "check_id": check_id,
+                "error": "Only a Deep Pull is edited before it is written."}
     done = set(record.get("written_fields") or ())
     pending = [f for f in record["findings"]
                if (f["outcome"] in (FILL, CONFIRM) or f["outcome"] in CARD)
@@ -644,6 +825,15 @@ def main(argv: list[str] | None = None) -> int:
     apply = sub.add_parser("apply")
     apply.add_argument("--check-id", required=True)
     apply.add_argument("--owner", default=None, help="the account that asked (its cards)")
+    apply.add_argument("--edits-json", default=None,
+                       help="a Deep Pull's edited boxes, {box: text, lines, or null}")
+    apply.add_argument("--reviewer", default=None)
+    reject = sub.add_parser("reject")
+    reject.add_argument("--check-id", required=True)
+    reject.add_argument("--reviewer", required=True)
+    reject.add_argument("--reason", default="")
+    waiting = sub.add_parser("deep-pending")
+    waiting.add_argument("--actor-id", required=True)
     sub.add_parser("requests")
     # Update requests (several organizations, on a schedule) need the request runner on
     # the new database: refused in plain words until then.
@@ -659,6 +849,20 @@ def main(argv: list[str] | None = None) -> int:
     if args.command.startswith("request-"):
         print(json.dumps({"ok": False, "error": NOT_YET["requests"]}))
         return 2
+    if args.command in ("reject", "deep-pending"):
+        # The check files only: no page, no model, no database row.
+        try:
+            if args.command == "reject":
+                result = au.reject_check(args.check_id, reviewer=args.reviewer,
+                                         reason=args.reason, runs_dir=RUNS_DIR)
+            else:
+                result = au.pending_deep_check(args.actor_id, runs_dir=RUNS_DIR)
+                if result.get("check"):
+                    result["check"]["kept"] = DEEP_KEPT
+        except (au.ActorUpdateError, ValueError) as exc:
+            result = {"ok": False, "error": str(exc)}
+        print(json.dumps(result, default=str))
+        return 0
 
     sys.path.insert(0, str(ROOT))
     from dotenv import load_dotenv
@@ -676,7 +880,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with connect() as conn:
             if args.command == "apply":
-                result = apply_check(conn, args.check_id, owner=args.owner or None, config=config)
+                result = apply_check(conn, args.check_id, owner=args.owner or None, config=config,
+                                     edits=(json.loads(args.edits_json) if args.edits_json
+                                            else None),
+                                     reviewer=args.reviewer)
             elif args.command == "requests":
                 with conn.cursor() as cur:
                     result = {"ok": True, "requests": [], "ready": True,
