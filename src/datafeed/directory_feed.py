@@ -39,6 +39,7 @@ from src.datafeed.bridge import DataFeedBridgeError
 from src.datafeed.matching import Matcher, domain
 from src.datafeed.service import (DataFeedError, DataFeedService, WITHDRAWN_REASON, _UUID)
 from src.db import get_connection, get_readonly_connection
+from writer.boxes import BOX_COLUMNS, shape_value, split_items as _split, text_of as _text
 from writer import WriterError
 from writer import review as review_writer
 from writer import save as w
@@ -51,32 +52,6 @@ NOT_YET = ("Complete and Update is not on the new database yet (it comes with th
 OUTCOME = {"add": "Saved", "fill": "Updated existing", "hold": "Waiting in Review",
            "waiting": "Duplicate"}
 
-# A box of the template -> the organization column it fills: the approved field
-# definitions read backwards. Where one box serves two columns, the whole value goes to
-# the one that can hold it as written (never split by guessing).
-BOX_COLUMNS = {
-    "recent_activity": "recent_activity", "funding_signal": "funding_signal",
-    "international_connection": "international_connections",
-    "um6p_ocp_connection": "um6p_ocp_connection",
-    "topic_unit_and_work": "academic_units_programs", "institution_control": "institution_control",
-    "land_grant_designation": "institutional_designations", "rankings": "rankings",
-    "parent_and_center_type": "center_type", "main_funders": "main_funders",
-    "sponsoring_agency": "sponsoring_agency", "formal_national_designation": "national_designation",
-    "topic_program_area": "lab_program_area", "facility_type_operator": "facility_type",
-    "testing_demonstration_scope": "testing_capabilities", "hospital_type_scale": "hospital_scale",
-    "parent_academic_link": "academic_affiliation", "clinical_research_focus": "clinical_research_focus",
-    "ownership_and_size": "company_size", "topic_business_segment_product": "products_segments",
-    "mapped_geography_operations": "us_operations", "technology_and_problem": "technology_use_case",
-    "founding_year_location": "founding_location", "funding_stage": "funding_stage",
-    "pilot_customer_evidence": "commercial_validation", "platform_offerings": "platform_offerings",
-    "scale_indicator": "platform_scale", "sector_stage_focus": "investment_sector_focus",
-    "published_fund_size": "fund_size", "topic_investment_thesis": "investment_thesis",
-    "geographic_focus": "geographic_focus", "jurisdiction_parent_agency": "jurisdiction",
-    "topic_mandate_program": "mandates_programs", "visible_funding_programs": "government_funding_programs",
-    "mission_sector_focus": "foundation_mission", "programs_grant_themes": "grant_programs",
-    "network_scope_locations": "network_scope", "member_types": "member_types",
-    "current_initiative_working_group": "initiatives_working_groups", "linked_members": "named_members",
-}
 # The organization's columns that are written as they are in the sheet.
 ORG_TEXT = {"description": "description", "category_note": "classification_note",
             "primary_technical_focus": "technical_focus", "technical_approach": "technical_approach",
@@ -93,17 +68,6 @@ _YEAR = re.compile(r"^\s*(1[89]\d\d|20\d\d|2100)\s*$")
 
 
 # ---------------------------------------------------------------------- the columns
-def _text(value) -> str | None:
-    text = " ".join(str(value if value is not None else "").split())
-    return text or None
-
-
-def _split(value, sep=";") -> list[str] | None:
-    items = value if isinstance(value, list) else str(value or "").split(sep)
-    out = [t for t in (_text(v) for v in items if not isinstance(v, (dict, list))) if t]
-    return out or None
-
-
 class Lists:
     """The new database's lists, by the codes the Data Feed checks rows against."""
 
@@ -128,19 +92,8 @@ class Lists:
         return code if code in self.states else None
 
     def shaped(self, column: str, value) -> Any:
-        """A sheet's value in the column's own form: a list column takes the ';' items,
-        a number column only a whole number, the rest the text."""
-        if isinstance(value, dict):
-            if self.kinds.get(column) == "jsonb":
-                return value
-            value = value.get("description") or value.get("stage") or value.get("text")
-        kind = self.kinds.get(column)
-        if kind == "_text":
-            return _split(value)
-        if kind in ("int2", "int4"):
-            text = _text(value)
-            return int(text) if text and text.isdigit() else None
-        return _text(value)
+        """A sheet's value in the column's own form (``writer.boxes.shape_value``)."""
+        return shape_value(self.kinds.get(column), value)
 
 
 def columns(lists: Lists, record_type: str, p: dict) -> tuple[dict, list[str]]:

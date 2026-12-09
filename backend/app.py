@@ -2130,6 +2130,17 @@ def _own_requests(payload):
     dict: the cached list is shared and never changed."""
     if not isinstance(payload, dict):
         return payload
+    if on_new_database():
+        # Each request and check names its owner on the new database (request.owner_user_id).
+        from src.identity import current_user_id
+        me = current_user_id()
+
+        def mine(rows):
+            return [r for r in rows or [] if not me or r.get("owner_user_id") in (None, me)]
+        out = {**payload, "requests": mine(payload.get("requests"))}
+        if "one_time" in payload:
+            out["one_time"] = mine(payload.get("one_time"))
+        return out
     out = {**payload, "requests": personal.keep(payload.get("requests") or [], "request",
                                                 key="subscription_id")}
     if "one_time" in payload:
@@ -2215,6 +2226,10 @@ def discovery_actor_search(q: str = Query("", max_length=120),
 
     ``everyone`` includes actors with no website, which an update cannot read.
     """
+    if on_new_database():
+        from src.discovery.directory_search import search_organizations
+        return search_organizations(q, sector=sector, category=category, state=state,
+                                    updatable_only=not everyone, limit=limit)
     source = review_postgres_source()
     if source is None:
         raise HTTPException(status_code=503, detail="Organization search is not available on this instance.")
@@ -2245,7 +2260,17 @@ def discovery_actor_plan(actor_id: str, payload: ActorUpdateRequest):
 def discovery_actor_check(actor_id: str, payload: ActorUpdateRequest):
     """Read the actor's own pages once (capped) and compare. Writes nothing."""
     answer = _actor_update_call(actor_id, "check", payload)
-    if isinstance(answer, dict) and answer.get("check_id"):
+    if isinstance(answer, dict) and answer.get("check_id") and on_new_database():
+        # Decision 8: every AI call in usage; applying the check links this row to its run.
+        from src import usage_ledger
+        from src.identity import current_user_id
+        cost = answer.get("cost_usd")
+        usage_ledger.record("Record check", user_id=current_user_id(),
+                            cost_usd=float(cost) if cost is not None else None,
+                            cost_basis="check_result" if cost is not None else "unknown",
+                            reference=answer["check_id"], model=answer.get("model"),
+                            detail={"record_id": actor_id, "name": answer.get("actor", {}).get("name")})
+    elif isinstance(answer, dict) and answer.get("check_id"):
         cost = answer.get("cost_usd")
         activity.record_usage("actor_check", answer["check_id"],
                               cost_usd=float(cost) if cost is not None else None,
@@ -2259,6 +2284,10 @@ def discovery_actor_apply(check_id: str):
     """Write what a check found, through the backend's approved fact writer."""
     if not re.fullmatch(r"[0-9a-f]{32}", check_id or ""):
         raise HTTPException(status_code=404, detail="unknown check")
+    if on_new_database():
+        # The cards it raises go to the Review page of whoever writes it.
+        from src.identity import current_user_id
+        return _discovery_call(discovery_bridge().apply_update, check_id, current_user_id())
     return _discovery_call(discovery_bridge().apply_update, check_id)
 
 

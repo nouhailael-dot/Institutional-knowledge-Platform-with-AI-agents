@@ -26,7 +26,7 @@ FEATURES = {"Explore and Map": "Explore and Map", "Ask": "Ask COMPASS",
             "Data Feed": "Data Feed research", "Update request": "Monitor and Update",
             "Record check": "One-off organization updates"}
 # Features that spend money but do not write ``usage`` on the new database yet.
-NOT_COUNTED_YET = ("Data Feed research", "Monitor and Update", "One-off organization updates")
+NOT_COUNTED_YET = ("Data Feed research", "Monitor and Update")
 
 _ACTIVITY_SQL = """
 WITH acts AS (

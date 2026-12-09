@@ -34,6 +34,21 @@ from urllib.parse import urlsplit
 from typing import Any, Callable
 
 ACTIONS = ("pause", "resume", "cancel")
+# On the new database (schema ``directory``) each backend command has its counterpart that
+# reads and writes the new tables (9 Dec 2026). Commands not listed have none yet.
+NEW_DATABASE_COMMANDS = {
+    "agents.collection.actor_updates": "agents.collection.directory_updates",
+    "agents.collection.discovery_requests": "agents.collection.directory_requests",
+}
+NOT_ON_NEW_DATABASE = ("Requests do not run on the new database yet; they come with its request "
+                       "runner. Checking and updating one organization works now.")
+
+
+def on_new_database() -> bool:
+    from src.db import DATABASE_SCHEMA
+    return DATABASE_SCHEMA == "directory"
+
+
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _CHECK_ID = re.compile(r"^[0-9a-f]{32}$")
 _KEYS = re.compile(r"^[a-z0-9_]+(,[a-z0-9_]+)*$")
@@ -408,6 +423,8 @@ class DiscoveryBridge:
             raise DiscoveryBridgeError("Discovery requests are not configured.")
         if not _UUID.match(subscription_id or ""):
             raise DiscoveryBridgeError("unknown request", rejected=True)
+        if on_new_database():
+            raise DiscoveryBridgeError(NOT_ON_NEW_DATABASE, rejected=True)
         _require_contact()
         state = self._run_state(subscription_id)
         refusal = run_refusal({**state, "runner_busy": False} if state else state)
@@ -605,12 +622,17 @@ class DiscoveryBridge:
                           extra_env={"ACTOR_UPDATE_WRITES_ENABLED": "true"})
 
     @_invalidates_lists
-    def apply_update(self, check_id: str) -> dict[str, Any]:
-        """A person pressing "Write to the map": the explicit dispatch a write needs."""
+    def apply_update(self, check_id: str, owner: str | None = None) -> dict[str, Any]:
+        """A person pressing "Write to the map": the explicit dispatch a write needs.
+        ``owner``: on the new database, the account whose Review page gets the cards."""
         if not _CHECK_ID.match(check_id or ""):
             raise DiscoveryBridgeError("unknown check", rejected=True)
-        return self._call(["apply", "--check-id", check_id],
-                          module="agents.collection.actor_updates", timeout=600,
+        arguments = ["apply", "--check-id", check_id]
+        if owner and on_new_database():
+            if not _UUID.match(str(owner)):
+                raise DiscoveryBridgeError("unknown account", rejected=True)
+            arguments += ["--owner", str(owner)]
+        return self._call(arguments, module="agents.collection.actor_updates", timeout=600,
                           extra_env={"ACTOR_UPDATE_WRITES_ENABLED": "true"})
 
     # ------------------------------------------------------------- plumbing
@@ -619,7 +641,10 @@ class DiscoveryBridge:
               retries: int = 0) -> dict[str, Any]:
         """Run one backend command. ``retries`` is for read-only commands only (options,
         the request lists): on 2026-11-03 one crashed mid-start under load ("no readable
-        answer") and the whole Monitor page switched itself off; a second try answered."""
+        answer") and the whole Monitor page switched itself off; a second try answered.
+        On the new database the command's counterpart runs instead (``NEW_DATABASE_COMMANDS``)."""
+        if on_new_database():
+            module = NEW_DATABASE_COMMANDS.get(module, module)
         for attempt in range(retries + 1):
             try:
                 return self._call_once(arguments, module=module, timeout=timeout, extra_env=extra_env)

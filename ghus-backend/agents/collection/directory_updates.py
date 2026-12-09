@@ -1,0 +1,702 @@
+"""Organization updates on the new database (schema ``directory``, 9 Dec 2026).
+
+The same three steps as ``actor_updates``, with the same arguments and answers, so the
+Monitor page is unchanged:
+
+    plan   which fields would be read, and why the others are not. Free; writes nothing.
+    check  read the organization's pages once, within its cost cap, and compare each
+           field. Writes no database row: the findings wait in a file for 24 hours.
+    apply  write what the check found, through the writer (``writer.agent``), as the
+           Updating agent:
+             - an empty field is filled, with the page that states it as its source;
+             - a field that holds something else is never changed: the new value waits
+               in Review Results as a "New value" card for the person to choose;
+             - a confirmed value gets the page as one more source.
+           The check is recorded as a "Record check" request with its run and run_item;
+           every card names them, and whose check it was.
+
+What is read is the agents' research, unchanged: the update reader with the approved
+field definitions (``update_reader.DefinitionsUpdateReader``), the plan rules
+(``actor_updates.plan_fields``) and the comparison (``actor_updates.classify``). Only
+where a value is read from and written to is new: the organization's own row, its
+change log (who set a field, and when) and its sources.
+
+Not here yet, and said so in the answers: Deep Pull, related organisations, Category
+Type proposals and hub reassessment.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import statistics
+import sys
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from agents.collection import actor_updates as au
+
+ROOT = au.ROOT
+REPO = ROOT.parent
+RUNS_DIR = ROOT / "agents" / "runs" / "directory-updates"
+AGENT = "Updating agent"
+KIND = "Record check"
+# A field the check found a value for, by what apply does with it.
+FILL = "new"
+CARD = frozenset({"proposed", "changed", "conflict", "protected", "additional"})
+CONFIRM = "corroborated"
+LOCATION = ("city", "state", "country")
+NOT_YET = {
+    "deep": "Deep Pull is not on the new database yet; choose a Light update.",
+    "related": "Related organisations are not listed on the new database yet.",
+    "hubs": "Hub membership is checked again once hub detection is on the new database.",
+    "requests": ("Update requests (several organizations, or on a schedule) are not on the new "
+                 "database yet; they come with its request runner. Checking and updating one "
+                 "organization works now."),
+}
+COUNTRIES = {"us": "United States", "usa": "United States", "u.s.": "United States",
+             "u.s.a.": "United States", "united states of america": "United States",
+             "uk": "United Kingdom"}
+
+
+def _repo_on_path() -> None:
+    """The writer (and its column map, ``writer.boxes``) live at the repository root."""
+    if str(REPO) not in sys.path:
+        sys.path.append(str(REPO))          # last: the backend's own ``src`` keeps winning
+
+
+def connect(url: str | None = None):
+    import psycopg
+    from psycopg.rows import dict_row
+
+    raw = str(url or os.environ.get("DATABASE_URL") or "").replace("postgresql+psycopg://",
+                                                                    "postgresql://")
+    if not raw:
+        raise au.ActorUpdateError("DATABASE_URL is not set.")
+    return psycopg.connect(raw, row_factory=dict_row, autocommit=True)
+
+
+# ------------------------------------------------------------------ the columns
+
+def column_of(box: str) -> str | None:
+    """The organization column a reader box is kept in on the new database."""
+    _repo_on_path()
+    from agents.collection.field_definitions import STORAGE
+    from writer.boxes import BOX_COLUMNS
+
+    columns = [c for c, b in STORAGE["actor"].items() if b == box]
+    if len(columns) == 1:
+        return columns[0]
+    return BOX_COLUMNS.get(box) if columns else None
+
+
+def column_kinds(cur) -> dict[str, str]:
+    cur.execute("SELECT column_name, udt_name FROM information_schema.columns "
+                "WHERE table_schema = 'directory' AND table_name = 'organization'")
+    return {r["column_name"]: r["udt_name"] for r in cur.fetchall()}
+
+
+def load_organization(cur, record_id: str) -> dict | None:
+    try:
+        record_id = str(uuid.UUID(str(record_id)))
+    except ValueError:
+        return None
+    cur.execute(
+        "SELECT o.*, r.record_id::text AS record_id, r.status, r.deleted_at, r.merged_into, "
+        "c.code AS category_code FROM directory.record r "
+        "JOIN directory.organization o ON o.record_id = r.record_id "
+        "LEFT JOIN directory.category c ON c.name = o.category "
+        "WHERE r.record_id = %s AND r.record_type = 'organization'", (record_id,))
+    return cur.fetchone()
+
+
+def summary_of(org: dict) -> dict:
+    """The organization as the page shows it (the old ``actor`` keys)."""
+    return {"actor_id": org["record_id"], "name": org["name"], "website": org.get("website"),
+            "actor_category": org.get("category_code"), "category_type": org.get("category_type"),
+            "city": org.get("city"), "state": (org.get("state") or "").strip() or None,
+            "country": org.get("country"), "status": org.get("status")}
+
+
+def sectors_of(cur, org: dict) -> list[dict]:
+    names = [n for n in [org.get("primary_sector"), *(org.get("other_sectors") or [])] if n]
+    if not names:
+        return []
+    cur.execute("SELECT code, name FROM directory.sector WHERE name = ANY(%s)", (names,))
+    found = {r["name"]: r for r in cur.fetchall()}
+    return [{"code": found[n]["code"], "name": n,
+             "source": "primary sector" if n == org.get("primary_sector") else "other sector"}
+            for n in names if n in found]
+
+
+def sector_by_code(cur, code: str | None) -> dict | None:
+    if not code:
+        return None
+    cur.execute("SELECT code, name FROM directory.sector WHERE upper(code) = upper(%s)", (code,))
+    row = cur.fetchone()
+    return {"code": row["code"], "name": row["name"], "source": "chosen"} if row else None
+
+
+def _value(org: dict, box: str):
+    if box == "location":
+        parts = {c: (str(org.get(c) or "").strip() or None) for c in LOCATION}
+        return parts if parts["city"] or parts["state"] else None
+    column = column_of(box)
+    value = org.get(column) if column else None
+    return None if value in (None, "", [], {}) else value
+
+
+def current_values(cur, org: dict, boxes) -> dict[str, dict]:
+    """What the record holds now for each box, in the form ``classify`` compares: the
+    value, when it was last set and by whom (a person's value is GHUS's), and its page."""
+    out = {}
+    for box in boxes:
+        value = _value(org, box)
+        if value is None:
+            continue
+        fields = list(LOCATION) if box == "location" else [column_of(box)]
+        cur.execute(
+            "SELECT l.changed_at, l.changed_by_user_id, s.url FROM directory.change_log l "
+            "LEFT JOIN directory.source s ON s.source_id = l.source_id "
+            "WHERE l.record_id = %s AND l.field_name = ANY(%s) "
+            "ORDER BY l.changed_at DESC LIMIT 1", (org["record_id"], fields))
+        last = cur.fetchone() or {}
+        cur.execute(
+            "SELECT s.url FROM directory.record_source rs JOIN directory.source s USING (source_id) "
+            "WHERE rs.record_id = %s AND rs.field_name = ANY(%s) AND s.url IS NOT NULL "
+            "ORDER BY rs.created_at DESC LIMIT 1", (org["record_id"], fields))
+        page = cur.fetchone() or {}
+        out[box] = {"collection_state": "found", "fact_value": value, "confidence": None,
+                    "retrieved_at": last.get("changed_at"),
+                    "creator_class": "ghus_human" if last.get("changed_by_user_id") else "agent",
+                    "source_url": page.get("url") or last.get("url")}
+    return out
+
+
+# ------------------------------------------------------------------ past checks
+
+_CHECKS = ("FROM directory.run u JOIN directory.request q ON q.request_id = u.request_id "
+           "WHERE q.kind = %s ")
+
+
+def last_tried(cur, record_id: str) -> dict[str, list[str]]:
+    cur.execute("SELECT u.state->'tried' AS tried " + _CHECKS +
+                "AND q.scope->>'record_id' = %s AND u.state ? 'tried' "
+                "ORDER BY u.started_at DESC LIMIT 1", (KIND, record_id))
+    row = cur.fetchone()
+    return row["tried"] if row and isinstance(row["tried"], dict) else {}
+
+
+def last_update(cur, record_id: str) -> dict | None:
+    cur.execute("SELECT u.finished_at, u.status, u.cost_usd " + _CHECKS +
+                "AND q.scope->>'record_id' = %s AND u.status = 'Finished' "
+                "ORDER BY u.finished_at DESC NULLS LAST LIMIT 1", (KIND, record_id))
+    row = cur.fetchone()
+    if row is None:
+        return None
+    return {"finished_at": str(row["finished_at"] or "")[:19], "status": "succeeded",
+            "spent_usd": float(row["cost_usd"] or 0)}
+
+
+def cost_estimate(cur, limits: dict, *, runs_dir: Path = RUNS_DIR) -> dict:
+    """The cap, and what past checks really cost (never invented: no history, no figure)."""
+    cur.execute("SELECT u.cost_usd " + _CHECKS + "AND u.cost_usd > 0 "
+                "ORDER BY u.started_at DESC LIMIT 50", (KIND,))
+    spent = [float(r["cost_usd"]) for r in cur.fetchall()]
+    for path in sorted(Path(runs_dir).glob("*.json"))[-50:] if Path(runs_dir).is_dir() else ():
+        try:
+            check = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not check.get("applied_run_id") and float(check.get("cost_usd") or 0) > 0:
+            spent.append(float(check["cost_usd"]))
+    cap = float(limits["max_usd_per_actor"])
+    if not spent:
+        return {"cap_usd": cap, "runs": 0, "low_usd": None, "typical_usd": None, "high_usd": None,
+                "basis": f"No update has run yet, so there is no history; it can never "
+                         f"cost more than the ${cap:.2f} cap."}
+    return {"cap_usd": cap, "runs": len(spent), "low_usd": round(min(spent), 4),
+            "typical_usd": round(statistics.median(spent), 4), "high_usd": round(max(spent), 4),
+            "basis": f"From the last {len(spent)} organization update read(s); capped at ${cap:.2f}."}
+
+
+# ------------------------------------------------------------------ plan
+
+def plan_update(cur, *, actor_id: str, topic_code: str | None = None, scope: str = "general",
+                depth: str = "light", fields=(), categories=(), focus: str = "",
+                config: dict | None = None, today: datetime | None = None,
+                runs_dir: Path = RUNS_DIR) -> dict:
+    """What an update would do. Free: no page is read and nothing is written."""
+    if depth not in au.DEPTHS:
+        raise au.ActorUpdateError(f"Unknown depth {depth!r}.")
+    if scope not in au.SCOPES:
+        raise au.ActorUpdateError(f"Unknown update scope {scope!r}.")
+    unknown = [c for c in categories or () if c not in au.CATEGORY_CHOICES]
+    if unknown:
+        raise au.ActorUpdateError(f"Unknown change category: {', '.join(unknown)}.")
+    limits = au.settings(config)
+    today = today or datetime.now(UTC)
+    org = load_organization(cur, actor_id)
+    if org is None:
+        return {"ok": False, "error": "No organization with that id."}
+    actor = summary_of(org)
+    topics = sectors_of(cur, org)
+    chosen = sector_by_code(cur, topic_code)
+    if topic_code and chosen is None:
+        return {"ok": False, "actor": actor, "error": f"No sector with code {topic_code}."}
+    if scope == "topic" and chosen is None:
+        return {"ok": False, "actor": actor, "needs_topic": True,
+                "error": "A topic update needs the sector to update it for."}
+    # On the new database a field is not kept per sector: the sector only steers which
+    # topic page is read. An organization with no sector is still updated.
+    topic = chosen or (topics[0] if topics else None)
+    base = {"actor": actor, "topics": [{"code": t["code"], "name": t["name"]} for t in topics],
+            "scope": scope, "depth": depth, "categories": list(categories or ()),
+            "focus": focus.strip()[:200], "last_update": last_update(cur, org["record_id"])}
+    if org.get("merged_into") or org.get("deleted_at"):
+        return {**base, "ok": False, "error": "This organization was merged or deleted, so it is "
+                                              "not updated."}
+    if depth == "deep":
+        return {**base, "ok": False, "error": NOT_YET["deep"]}
+    if not str(org.get("website") or "").strip():
+        return {**base, "ok": False,
+                "error": "This organization has no website on record, so there are no pages "
+                         "of its own to read. Add the website in Review first."}
+    from agents.collection.light_pull import CATEGORY_LIGHT_FIELDS
+
+    every = au.schema_fields(org.get("category_code"))
+    schema = [b for b in every if b == "location" or column_of(b)]
+    no_field = [{"field": b, "reason": "The new database has no field for it, so it is not read."}
+                for b in every if b not in schema]
+    current = current_values(cur, org, schema)
+    to_read, skipped = au.plan_fields(
+        scope, schema, current, fields=fields, categories=categories,
+        category_fields=CATEGORY_LIGHT_FIELDS.get(org.get("category_code") or "", ()),
+        today=today, limits=limits, tried=last_tried(cur, org["record_id"]))
+    from agents.collection.site_access import BLOCKED_SITES, BlockedSites
+
+    held = BlockedSites(BLOCKED_SITES).blocked(org["website"])
+    searches = int(limits["fallback_web_searches"])
+    access = {
+        "blocked": ({"plain": held["plain"], "since": held["first_seen"][:10],
+                     "retry_after": held["retry_after"][:10]} if held else None),
+        "fallback": (
+            "If its own website refuses the agent, it reads its parent organisation's official "
+            "pages that name it (free)"
+            + (f", then at most {searches} web search (about "
+               f"${float(limits['web_search_usd_per_request']):.2f} plus reading)" if searches
+               else "")
+            + ": three pages at most, each naming this organisation, within the same cost cap."),
+    }
+    plan = {
+        **base, "ok": True, "topic": topic,
+        "deep": {"permitted": False, "reason": NOT_YET["deep"]},
+        "fields": to_read, "skipped": [*skipped, *no_field], "schema": schema,
+        "schema_size": len(schema), "cost": cost_estimate(cur, limits, runs_dir=runs_dir),
+        "pages": ("Up to 10 pages of its own website: home, About, the topic pages, then news, "
+                  "funding or projects; then public registers and the web for what is still "
+                  "missing. " + access["fallback"]),
+        "can_check": bool(to_read),
+        "hubs": {"proposals": [], "note": NOT_YET["hubs"]},
+        "access": access,
+    }
+    plan["summary"] = au.describe(plan)
+    return plan
+
+
+# ------------------------------------------------------------------ check
+
+def _check_path(runs_dir: Path, check_id: str) -> Path:
+    return au._check_path(runs_dir, check_id)
+
+
+def check_update(cur, *, actor_id: str, topic_code: str | None = None, scope: str = "general",
+                 depth: str = "light", fields=(), categories=(), focus: str = "",
+                 max_usd: float | None = None, config: dict | None = None, reader_factory=None,
+                 runs_dir: Path = RUNS_DIR, today: datetime | None = None) -> dict:
+    """Read the organization's pages once and compare every field. Writes no database row."""
+    if config is None:
+        from agents.discovery.search.run import load_open_web_config
+
+        config = load_open_web_config(ROOT)
+    limits = au.settings(config)
+    plan = plan_update(cur, actor_id=actor_id, topic_code=topic_code, scope=scope, depth=depth,
+                       fields=fields, categories=categories, focus=focus, config=config,
+                       today=today, runs_dir=runs_dir)
+    if not plan.get("ok"):
+        return plan
+    if not plan["fields"]:
+        return {**plan, "ok": True, "findings": [], "counts": {}, "cost_usd": 0.0,
+                "pages_read": [], "check_id": None,
+                "note": "Every field in scope is filled and fresh, so nothing was read."}
+    cap = float(limits["max_usd_per_actor"])
+    cap = min(cap, float(max_usd)) if max_usd else cap
+    if reader_factory is None:
+        from agents.collection.light_pull_candidates import _reader
+        from agents.collection.update_reader import DefinitionsUpdateReader
+
+        reader, meter, model = _reader(config, cap, reader_class=DefinitionsUpdateReader)
+    else:
+        reader, meter, model = reader_factory(cap)
+    org = load_organization(cur, actor_id)
+    actor = summary_of(org)
+    topic = plan["topic"]
+    terms = [topic["name"]] if topic else []
+    if plan["focus"]:
+        terms.append(plan["focus"])
+    for category in plan["categories"]:
+        terms += list(au.CHANGE_CATEGORIES.get(category, {}).get("pages", ()))
+    before = current_values(cur, org, plan["fields"])
+    read_at = datetime.now(UTC)
+    try:
+        read = reader.read(name=actor["name"], website=actor["website"],
+                           actor_category=actor["actor_category"],
+                           category_type=str(actor.get("category_type") or ""),
+                           topic_terms=terms, read_at=read_at, fields=plan["fields"],
+                           state=str(actor.get("state") or ""))
+    except Exception as exc:  # noqa: BLE001 - a stalled call or the cost cap; say what was spent
+        from agents.collection.site_access import failure_of
+
+        spent = round(float(meter.spent_usd), 4)
+        reason = ("it reached its spending limit" if "cost" in str(exc).casefold()
+                  or "budget" in str(exc).casefold()
+                  else "the AI service did not answer in time" if "timeout" in str(exc).casefold()
+                  else failure_of(exc)["plain"].rstrip(".").lower())
+        return {**plan, "ok": False, "cost_usd": spent,
+                "error": f"{actor['name']} could not be checked: {reason}. Nothing was written.",
+                "technical": type(exc).__name__}
+    spent = round(float(meter.spent_usd), 4)
+    attempts = list(getattr(read, "attempts", []) or [])
+    if not read.pages:
+        return {**plan, "ok": False, "cost_usd": spent, "attempts": attempts,
+                "error": f"Nothing could be read about {actor['name']}. "
+                         f"{read.error or ''} Nothing was compared or written.".replace("  ", " ")}
+    topic_name = topic["name"] if topic else ""
+    findings = [au.classify(f, before.get(f), read.evidence.get(f), read.rejected.get(f),
+                            read_at=read_at, topic_name=topic_name) for f in plan["fields"]]
+    description = None
+    client = getattr(reader, "client", None)
+    from agents.collection import description_upgrade
+
+    try:
+        description = description_upgrade.propose(
+            client, name=actor["name"], current=org.get("description"),
+            texts=dict(getattr(read, "texts", {}) or {}), topic=topic_name)
+    except Exception as exc:  # noqa: BLE001 - the fields stand without it; say so
+        description = {"skipped": f"No description was written: {type(exc).__name__}"}
+    spent = round(float(meter.spent_usd), 4)
+    schema = plan["schema"]
+    others = current_values(cur, org, [f for f in schema if f not in plan["fields"]])
+    unread = [au.classify(f, None, None, None, read_at=read_at, topic_name=topic_name)
+              for f in schema if f not in plan["fields"] and f not in others]
+    check_id = uuid.uuid4().hex
+    steps = list(getattr(read, "followups", []) or [])
+    record = {
+        "check_id": check_id, "database": "directory", "created_at": read_at.isoformat(),
+        "read_at": read_at.isoformat(), "actor_id": actor["actor_id"],
+        "actor_name": actor["name"], "actor_category": actor["actor_category"],
+        "topic_code": topic and topic["code"], "topic_name": topic_name, "scope": scope,
+        "depth": depth, "categories": plan["categories"], "focus": plan["focus"],
+        "fields": plan["fields"], "pages_read": read.pages, "cost_usd": spent, "cap_usd": cap,
+        "sources": dict(getattr(read, "sources", {}) or {}), "attempts": attempts,
+        "model": model, "summary": plan["summary"], "findings": findings,
+        "applied_run_id": None, "written_fields": [],
+        "description_proposal": description if description and description.get("text") else None,
+        "description_written": False, "steps": steps, "tried": au.tried_sources(steps),
+    }
+    Path(runs_dir).mkdir(parents=True, exist_ok=True)
+    _check_path(runs_dir, check_id).write_text(json.dumps(record, default=str, indent=1),
+                                               encoding="utf-8")
+    writes = sum(1 for f in findings if f["outcome"] == FILL or f["outcome"] in CARD
+                 or f["outcome"] == CONFIRM)
+    return {**plan, "ok": True, "check_id": check_id, "pages_read": read.pages,
+            "sources": record["sources"], "attempts": attempts,
+            "findings": [au.public(f) for f in findings], "unread": [au.public(f) for f in unread],
+            "tried": record["tried"], "counts": au.counts_of(findings), "cost_usd": spent,
+            "model": model, "related": [], "related_error": NOT_YET["related"],
+            "type_proposal": None, "type_error": None, "description": description,
+            "proposals": 1 if record["description_proposal"] else 0,
+            "writes": writes, "error": read.error}
+
+
+# ------------------------------------------------------------------ apply
+
+def _country(value) -> str | None:
+    text = " ".join(str(value or "").split())
+    return COUNTRIES.get(text.casefold(), text) or None
+
+
+def _location_columns(cur, value) -> dict:
+    city, state, country = au.location_parts(value)
+    out = {"city": " ".join(str(city or "").split()) or None, "country": _country(country)}
+    state = str(state or "").strip().upper()
+    if state:
+        cur.execute("SELECT state_code FROM directory.state WHERE state_code = %s "
+                    "OR upper(name) = %s LIMIT 1", (state[:2] if len(state) == 2 else "", state))
+        row = cur.fetchone()
+        out["state"] = row["state_code"] if row else None
+    return {k: v for k, v in out.items() if v}
+
+
+def _start(conn, record: dict, owner: str | None) -> tuple[str, str]:
+    """The check's request, run and run_item: written once, before any field."""
+    from psycopg.types.json import Jsonb
+
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO directory.request (kind, title, owner_user_id, scope, status) "
+            "VALUES (%s, %s, %s, %s, 'Ended') RETURNING request_id",
+            (KIND, f"Update {record['actor_name']}"[:160], owner,
+             Jsonb({"record_id": record["actor_id"], "check_id": record["check_id"],
+                    "scope": record["scope"], "depth": record["depth"],
+                    "fields": record["fields"], "categories": record["categories"],
+                    "focus": record["focus"], "sector": record.get("topic_code")})))
+        request_id = cur.fetchone()["request_id"]
+        cur.execute(
+            "INSERT INTO directory.run (request_id, status, trigger, started_by, started_at, "
+            "cost_usd, budget_usd, state) VALUES (%s, 'Running', 'Manual', %s, %s, %s, %s, %s) "
+            "RETURNING run_id",
+            (request_id, owner, record["read_at"], record["cost_usd"],
+             record["cap_usd"] or None, Jsonb({"check_id": record["check_id"],
+                                               "pages_read": record["pages_read"],
+                                               "model": record.get("model")})))
+        run_id = str(cur.fetchone()["run_id"])
+        # The check's cost, recorded in usage when it was read (decision 8), now on its run.
+        cur.execute("UPDATE directory.usage SET run_id = %s WHERE kind = %s AND reference = %s "
+                    "AND run_id IS NULL", (run_id, KIND, record["check_id"]))
+        cur.execute(
+            "INSERT INTO directory.run_item (run_id, record_type, payload, card_key) "
+            "VALUES (%s, 'organization', %s, %s) RETURNING run_item_id",
+            (run_id, Jsonb({"name": record["actor_name"], "record_id": record["actor_id"]}),
+             record["actor_id"]))
+        return run_id, str(cur.fetchone()["run_item_id"])
+
+
+def _finish(conn, record: dict, run_id: str, run_item_id: str, results: list[dict],
+            cards: int, failed: list[dict]) -> None:
+    from psycopg.types.json import Jsonb
+
+    filled = any(r.get("actual") == "new" for r in results)
+    outcome = ("Updated existing" if filled else "Waiting in Review" if cards else "Not saved")
+    counts: dict[str, int] = {}
+    for r in results:
+        if r.get("written"):
+            counts[r["actual"]] = counts.get(r["actual"], 0) + 1
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            "UPDATE directory.run SET status = 'Finished', finished_at = now(), counts = %s, "
+            "error = %s, state = COALESCE(state, '{}'::jsonb) || %s WHERE run_id = %s",
+            (Jsonb({**counts, "review_items": cards, "failed": len(failed)}),
+             (f"{len(failed)} field(s) failed; apply the same check again to retry them."
+              if failed else None),
+             Jsonb({"tried": record.get("tried") or {},
+                    "outcomes": {r["field"]: r.get("actual") for r in results}}), run_id))
+        cur.execute(
+            "UPDATE directory.run_item SET outcome = %s, saved_record_id = %s, outcome_note = %s "
+            "WHERE run_item_id = %s",
+            (outcome, record["actor_id"] if filled else None,
+             None if filled or cards else "Nothing new to write.", run_item_id))
+
+
+def apply_check(conn, check_id: str, *, owner: str | None = None, runs_dir: Path = RUNS_DIR,
+                config: dict | None = None, now: datetime | None = None) -> dict:
+    """Write what a check found, through the writer, as the Updating agent. No second read."""
+    _repo_on_path()
+    from psycopg import Error as DatabaseError
+    from writer.boxes import shape_value
+    from writer import Who, WriterError
+    from writer import agent as wa
+
+    path = _check_path(runs_dir, check_id)
+    if not path.is_file():
+        return {"ok": False, "error": "That check was not found; run the check again."}
+    record = json.loads(path.read_text(encoding="utf-8"))
+    limits = au.settings(config)
+    now = now or datetime.now(UTC)
+    if now - datetime.fromisoformat(record["created_at"]) > timedelta(
+            hours=float(limits["check_valid_hours"])):
+        return {"ok": False, "error": (
+            f"This check is older than {limits['check_valid_hours']} hours; its pages may "
+            "have changed. Run the check again.")}
+    done = set(record.get("written_fields") or ())
+    pending = [f for f in record["findings"]
+               if (f["outcome"] in (FILL, CONFIRM) or f["outcome"] in CARD)
+               and f["field"] not in done]
+    description_due = bool(record.get("description_proposal")) and not record.get(
+        "description_written")
+    if not pending and not description_due:
+        return {"ok": True, "check_id": check_id, "run_id": record.get("applied_run_id"),
+                "results": [], "note": "Everything in this check was already written."}
+    if record.get("applied_run_id"):
+        run_id, run_item_id = record["applied_run_id"], record["applied_run_item_id"]
+    else:
+        run_id, run_item_id = _start(conn, record, owner)
+        record["applied_run_id"], record["applied_run_item_id"] = run_id, run_item_id
+    who = Who.named_agent(AGENT)
+    rid = record["actor_id"]
+    with conn.cursor() as cur:
+        kinds = column_kinds(cur)
+    results, cards = [], 0
+    for finding in pending:
+        evidence = finding.get("_evidence") or {}
+        page = evidence.get("source_url") or (record["pages_read"] or [None])[0]
+        value = (finding["_write_value"] if finding.get("_write_value") is not None
+                 else evidence.get("value"))
+        result = au.public(finding)
+        try:
+            if finding["field"] == "location":
+                with conn.cursor() as cur:
+                    values = _location_columns(cur, value)
+            else:
+                column = column_of(finding["field"])
+                shaped = shape_value(kinds.get(column), value) if column else None
+                values = {column: shaped} if shaped not in (None, "", [], {}) else {}
+            if not values:
+                result.update(written=False, error="The value read does not fit the field's form, "
+                                                   "so nothing was written.")
+                results.append(result)
+                continue
+            if finding["outcome"] == CONFIRM:
+                for column in values:
+                    wa.confirm_value(conn, who, rid, column, page, run_id=run_id)
+                result.update(written=True, actual="corroborated")
+            else:
+                # Empty parts are filled (a location's city beside its recorded state); a
+                # part that holds something else waits in Review.
+                filled = wa.fill_empty(conn, who, rid, values, pages={c: page for c in values},
+                                       run_id=run_id)["filled"]
+                raised = 0
+                for column in (c for c in values if c not in filled):
+                    answer = wa.propose_value(conn, who, rid, column, values[column],
+                                              source_url=page, note=finding.get("what_changed"),
+                                              run_id=run_id, run_item_id=run_item_id,
+                                              owner_user_id=owner)
+                    raised += answer["outcome"] in ("raised", "already_waiting")
+                cards += raised
+                result.update(written=True, actual="new" if filled else
+                              "proposed" if raised else "unchanged")
+        except (WriterError, DatabaseError) as exc:
+            result.update(written=False, error=str(exc)[:300])
+        results.append(result)
+    if description_due:
+        proposal = record["description_proposal"]
+        try:
+            answer = wa.propose_value(conn, who, rid, "description", proposal["text"],
+                                      source_url=(record["pages_read"] or [None])[0],
+                                      note="A better description, written from the pages read.",
+                                      run_id=run_id, run_item_id=run_item_id, owner_user_id=owner)
+            cards += answer["outcome"] in ("raised", "already_waiting")
+            record["description_written"] = True
+        except (WriterError, DatabaseError) as exc:
+            results.append({"field": "description", "written": False, "error": str(exc)[:300]})
+    failed = [r for r in results if not r.get("written")
+              and r.get("error") and "does not fit" not in r["error"]]
+    _finish(conn, record, run_id, run_item_id, results, cards, failed)
+    record["written_fields"] = sorted(done | {r["field"] for r in results if r.get("written")})
+    path.write_text(json.dumps(record, default=str, indent=1), encoding="utf-8")
+    counts: dict[str, int] = {}
+    for r in results:
+        if r.get("written"):
+            counts[r["actual"]] = counts.get(r["actual"], 0) + 1
+    return {"ok": not failed, "check_id": check_id, "run_id": run_id, "results": results,
+            "counts": counts, "failed": len(failed),
+            "error": (f"{len(failed)} field(s) failed; apply the same check again to retry them."
+                      if failed else None),
+            "proposals": [], "location": None, "review_items": cards}
+
+
+# ------------------------------------------------------------------ the one-off list
+
+def one_time_updates(cur, *, limit: int = 30) -> list[dict]:
+    """The single-organization updates written from the page, newest first."""
+    cur.execute(
+        "SELECT u.run_id::text AS run_id, u.started_at, u.status, u.cost_usd, u.counts, "
+        "q.scope, q.owner_user_id::text AS owner_user_id, r.record_id::text AS actor_id, r.name "
+        + _CHECKS.replace("WHERE", "LEFT JOIN directory.record r "
+                          "ON r.record_id::text = q.scope->>'record_id' WHERE") +
+        "ORDER BY u.started_at DESC LIMIT %s", (KIND, limit))
+    out = []
+    for row in cur.fetchall():
+        counts = {k: v for k, v in (row["counts"] or {}).items()
+                  if k not in ("review_items", "failed")}
+        scope = row["scope"] or {}
+        out.append({"run_id": row["run_id"], "started_at": str(row["started_at"] or "")[:19],
+                    "status": "succeeded" if row["status"] == "Finished" else row["status"].lower(),
+                    "spent_usd": float(row["cost_usd"] or 0), "actor_id": row["actor_id"],
+                    "name": row["name"], "topic_name": None, "scope": scope.get("scope"),
+                    "check_id": scope.get("check_id"), "owner_user_id": row["owner_user_id"],
+                    "counts": counts})
+    return out
+
+
+# ------------------------------------------------------------------ CLI
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    au._common(sub.add_parser("plan"))
+    check = sub.add_parser("check")
+    au._common(check)
+    check.add_argument("--max-usd", type=float, default=None)
+    check.add_argument("--improve-description", action="store_true",
+                       help="accepted for the page's sake; a weak description is always improved")
+    apply = sub.add_parser("apply")
+    apply.add_argument("--check-id", required=True)
+    apply.add_argument("--owner", default=None, help="the account that asked (its cards)")
+    sub.add_parser("requests")
+    # Update requests (several organizations, on a schedule) need the request runner on
+    # the new database: refused in plain words until then.
+    for name in ("request-plan", "request-create"):
+        command = sub.add_parser(name)
+        command.add_argument("--json", dest="payload", required=True)
+        command.add_argument("--live", action="store_true")
+    status = sub.add_parser("request-status")
+    status.add_argument("--id", required=True)
+    status.add_argument("--action", required=True, choices=["pause", "resume", "cancel"])
+    status.add_argument("--live", action="store_true")
+    args = parser.parse_args(argv)
+    if args.command.startswith("request-"):
+        print(json.dumps({"ok": False, "error": NOT_YET["requests"]}))
+        return 2
+
+    sys.path.insert(0, str(ROOT))
+    from dotenv import load_dotenv
+
+    load_dotenv(ROOT / ".env", override=False)   # API key only; the caller's DATABASE_URL wins
+    if args.command == "apply" and not au._local_test_database() \
+            and os.environ.get("ACTOR_UPDATE_WRITES_ENABLED", "").lower() != "true":
+        print(json.dumps({"ok": False, "error": (
+            "Writing organization updates outside a local *_test database needs "
+            "ACTOR_UPDATE_WRITES_ENABLED=true (the platform bridge sets it).")}))
+        return 0
+    from agents.common.config import load_sources_config
+
+    config = dict(load_sources_config(ROOT).get("open_web_discovery") or {})
+    try:
+        with connect() as conn:
+            if args.command == "apply":
+                result = apply_check(conn, args.check_id, owner=args.owner or None, config=config)
+            elif args.command == "requests":
+                with conn.cursor() as cur:
+                    result = {"ok": True, "requests": [], "ready": True,
+                              "one_time": one_time_updates(cur)}
+            else:
+                fields = list(au.PRESETS.get(args.fields) or au._split(args.fields))
+                options = dict(actor_id=args.actor_id, topic_code=args.topic, scope=args.scope,
+                               depth=args.depth, fields=fields,
+                               categories=au._split(args.categories), focus=args.focus,
+                               config=config)
+                with conn.cursor() as cur:
+                    result = (plan_update(cur, **options) if args.command == "plan"
+                              else check_update(cur, max_usd=args.max_usd, **options))
+    except (au.ActorUpdateError, ValueError) as exc:
+        result = {"ok": False, "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001 - the page shows the reason, never a traceback
+        result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:400]}
+    print(json.dumps(result, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

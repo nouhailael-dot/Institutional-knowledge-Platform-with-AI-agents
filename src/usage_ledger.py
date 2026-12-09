@@ -22,16 +22,17 @@ def on_new_database() -> bool:
 
 def record(kind: str, *, user_id: str | None, cost_usd: float | None, cost_basis: str,
            input_tokens: int | None = None, output_tokens: int | None = None,
-           detail: dict | None = None, reference: str | None = None) -> bool:
+           detail: dict | None = None, reference: str | None = None, model: str | None = None) -> bool:
     try:
         from src.db import get_connection
         with get_connection() as conn:
             conn.execute(
                 "INSERT INTO directory.usage (user_id, kind, trigger, reference, input_tokens, "
-                "output_tokens, cost_usd, cost_basis, detail, status) "
-                "VALUES (%s, %s, 'Manual', %s, %s, %s, %s, %s, %s, 'complete')",
+                "output_tokens, cost_usd, cost_basis, detail, status, model) "
+                "VALUES (%s, %s, 'Manual', %s, %s, %s, %s, %s, %s, %s, %s)",
                 (user_id, kind, reference, input_tokens, output_tokens, cost_usd or 0,
-                 cost_basis, Jsonb(detail or {}, dumps=lambda v: json.dumps(v, default=str))))
+                 cost_basis, Jsonb(detail or {}, dumps=lambda v: json.dumps(v, default=str)),
+                 "complete" if cost_usd is not None else "unknown", model))
         return True
     except Exception:  # noqa: BLE001 - spending is recorded, never blocks the answer
         logger.exception("Could not record a %s call in usage", kind)
