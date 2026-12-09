@@ -1079,8 +1079,10 @@ def _raise_completion_reviews(session, record_type: str, completion: list[dict],
 def _update_organizations(session, admissions: list[dict], *, max_usd: float,
                           config: dict) -> list[dict]:
     """Complete and Update each stored organization: every box read with the approved
-    definitions; old or outside values replaced, new entries added, GHUS's own values
-    proposed (``actor_updates`` with replace_policy="overwrite")."""
+    definitions. Empty boxes are filled and new entries added; a recorded value is kept,
+    and a different value is proposed in Review beside it (``actor_updates`` with
+    replace_policy="preserve": Complete and Update V3, GHUS 8 Dec 2026, replacing the
+    2 Dec rule that replaced old or outside values)."""
     from agents.collection import actor_updates
     from agents.collection.light_pull_candidates import _reader
     from agents.collection.update_reader import DefinitionsUpdateReader
@@ -1102,7 +1104,7 @@ def _update_organizations(session, admissions: list[dict], *, max_usd: float,
             check = actor_updates.check_update(
                 session, actor_id=actor_id, scope="general", max_usd=cap, config=config,
                 reader_factory=lambda c: _reader(config, c, reader_class=DefinitionsUpdateReader),
-                replace_policy="overwrite", improve_description=True)
+                replace_policy="preserve", improve_description=True)
         except Exception as exc:  # noqa: BLE001 - one organization must not stop the others
             session.rollback()
             check = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
@@ -1131,6 +1133,15 @@ def _update_organizations(session, admissions: list[dict], *, max_usd: float,
         if record_check:
             row["identity"] = identity.get("status")
             row["website"] = (record_check.get("website") or {}).get("status")
+            # V3: what it is, apart from whether COMPASS keeps it; and the category's fit.
+            if identity.get("entity_kind"):
+                row["entity_kind"] = identity.get("entity_kind")
+                row["compass_eligibility"] = identity.get("compass_eligibility")
+            category = record_check.get("category") or {}
+            if category.get("status"):
+                row["category_status"] = category["status"]
+                if category["status"] == "uncertain" and category.get("reason"):
+                    row["category_reason"] = category["reason"]
         proposal = check.get("category_proposal")
         if proposal:
             row["category_proposal"] = {"category": proposal.get("category"),

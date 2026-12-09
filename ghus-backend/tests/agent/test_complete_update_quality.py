@@ -334,11 +334,15 @@ def _org_result(identity=None, category=None, website=None, texts=None):
     if category is not None:
         check["record_category"] = category
     return SimpleNamespace(record_check=check, website_check=website or {"status": "ok"},
-                           texts=texts if texts is not None else {"https://x.org": "Example Water Lab"})
+                           texts=texts if texts is not None else {
+                               "https://x.org": "Example Water Lab studies water reuse at "
+                                                "Example University."})
 
 
+# V3 (8 Dec 2026): a confirmed identity carries the quote that shows it.
 CONFIRMED = {"status": "confirmed", "entity_kind": "organization", "operating_status": "active",
-             "reason": "its own site"}
+             "reason": "its own site", "page": "https://lab.example.org/",
+             "quote": "Example Water Lab studies water reuse at Example University."}
 
 
 @pytest.mark.parametrize("identity, writable, why", [

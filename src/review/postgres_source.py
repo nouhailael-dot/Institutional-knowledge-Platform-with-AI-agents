@@ -218,6 +218,25 @@ def _number(value: Any) -> float | None:
 UPDATE_JOBS = "('actor_update','actor_update_request')"
 
 
+def _disagreement_note(payload: Any) -> str | None:
+    """The other values the pages gave for a disputed box (Complete and Update V3, GHUS
+    8 Dec 2026), each with its page and quote, as one line for the reviewer."""
+    items = (payload or {}).get("disagreement") if isinstance(payload, dict) else None
+    if not isinstance(items, list) or not items:
+        return None
+    parts = []
+    for item in items:
+        if not isinstance(item, dict) or not item.get("value"):
+            continue
+        quote = f' - "{item["quote"]}"' if item.get("quote") else ""
+        where = f' ({item["source_url"]})' if item.get("source_url") else ""
+        parts.append(f'{item["value"]}{where}{quote}')
+    if not parts:
+        return None
+    return ("The pages disagree, and none is clearly more authoritative. Other values "
+            "found: " + "; ".join(parts) + ".")
+
+
 def _timestamp(value: Any) -> float | None:
     if isinstance(value, datetime):
         return value.timestamp()
@@ -535,6 +554,8 @@ class PostgresReviewSource:
                             "map, so the map kept its value and the difference waits here.",
         "pending_update": "The value in the Directory was set by GHUS, so an update never replaces "
                           "it on its own.",
+        "disputed": "The pages disagree on this value, so nothing was written: choose the "
+                    "right one.",
     }
 
     def _actor_update_profiles(self, db, columns, cards, raised, hub_context):
@@ -861,10 +882,14 @@ class PostgresReviewSource:
         if kind in ("fact_conflict", "pending_update"):
             change = meta.get("fact_change") or {}
             field = change.get("field_key") or pipeline.get("field_key")
+            disputed = _disagreement_note(pipeline)
             return {**base, "kind": "fact", "field_key": field,
                     "current": change.get("current"), "proposed": change.get("proposed"),
-                    "reason": self.FACT_REASONS.get(str(pipeline.get("state") or kind),
-                                                    self.FACT_REASONS["conflict_flagged"]),
+                    "reason": " ".join(filter(None, [
+                        self.FACT_REASONS["disputed"] if disputed else
+                        self.FACT_REASONS.get(str(pipeline.get("state") or kind),
+                                              self.FACT_REASONS["conflict_flagged"]),
+                        disputed])),
                     # Only a location can hold two values (actor_location).
                     "can_keep_both": field == "location"}
         if kind == "relationship_review":
@@ -2259,7 +2284,11 @@ class PostgresReviewSource:
                 "facts": facts,
                 "fact_history": fact_history,
                 "relationships": relationships,
-                "fact_change": _json_object(row.get("fact_change")) or None,
+                "fact_change": ({**_json_object(row.get("fact_change")),
+                                 "note": _disagreement_note(payload)}
+                                if _json_object(row.get("fact_change"))
+                                and _disagreement_note(payload)
+                                else _json_object(row.get("fact_change")) or None),
                 "candidate_name": row.get("candidate_name"),
                 "proposed_hub_name": row.get("proposed_hub_name"),
             },

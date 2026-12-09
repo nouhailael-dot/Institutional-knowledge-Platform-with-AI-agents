@@ -501,6 +501,16 @@ _VALUE_SHAPES: dict[str, dict] = {
 # applicants is not its funding (FirstLight's own grant programme, a state
 # programme a nonprofit reported on, a scholarship an association runs).
 FUNDING_ROLES = ("received", "distributed", "administered", "announced", "offered")
+# 8 Dec 2026 (GHUS V3): a member of a funded consortium or multi-partner project. Its
+# participation is kept, labelled; the award stays the consortium's, never its own.
+# Asked only by the Complete and Update reader (``consortium_roles``).
+CONSORTIUM_ROLE = "consortium_member"
+CONSORTIUM_AWARD = "the consortium's total award, not its own share"
+# Words that make it one of the project's members. "Consortium" alone does not: "the NSF
+# awarded $15 million to the consortium" says nothing of who belongs to it.
+_MEMBER_WORDS = re.compile(r"\b(?:members?|membership|partners?|partnering|collaborat\w*|"
+                           r"participa\w*|co-?lead\w*|sub-?awards?|subrecipients?|part of)\b",
+                           re.I)
 _ROLE_WORDS = {
     "distributed": "funding it gives to others",
     "administered": "a programme it runs for a funder",
@@ -509,24 +519,87 @@ _ROLE_WORDS = {
 }
 
 
-def _value_shape(key: str) -> dict:
+def consortium_unconfirmed(quotes: Sequence[str], *, name: str, own_site: bool) -> str | None:
+    """Why the quotes do not show the organisation in the funded consortium, or None: a
+    quote must say it is a member or partner of it - and, on another site's page, name it
+    in full. Its own name is left out of the check ("... Partnership" is not membership)."""
+    own = re.compile(re.escape(" ".join(name.split())), re.I) if name.strip() else None
+    stating = [q for q in quotes
+               if _MEMBER_WORDS.search(own.sub(" ", str(q)) if own else str(q))]
+    if not stating:
+        return "no quote says it is a member or partner of the funded project"
+    if not own_site and not any(names_in_full(name, "", "", q) for q in stating):
+        return "the quote that names the consortium does not name this organisation"
+    return None
+
+
+def consortium_entry(item: Mapping) -> dict:
+    """Its participation, labelled: the amount is marked as the consortium's whole award."""
+    out = {k: v for k, v in item.items() if k != "role"}
+    out["funding_type"] = "consortium participation" + (
+        f" ({out['funding_type']})" if out.get("funding_type") else "")
+    if out.get("amount"):
+        out["amount"] = f"{out['amount']} ({CONSORTIUM_AWARD})"
+    return out
+
+
+def disagreement(raw, value, texts: Mapping[str, str]) -> list[dict]:
+    """The other values pages give for a box, each kept only with its quote on a page read
+    and only when it differs from the value given (8 Dec 2026, GHUS V3)."""
+    from agents.common.fact_parts import same_text
+
+    out = []
+    for item in raw or ():
+        if not isinstance(item, Mapping):
+            continue
+        other, quote = str(item.get("value") or "").strip(), str(item.get("quote") or "")
+        page = str(item.get("page") or "")
+        on = [u for u, t in texts.items() if quote and quote_on_page(quote, t)]
+        if not other or not on or same_text(value, other):
+            continue
+        out.append({"value": other, "source_url": page if page in on else on[0],
+                    "quote": quote[:300]})
+    return out[:3]
+
+
+def _value_shape(key: str, *, consortium: bool = False) -> dict:
     if key == "funding_signal":
         shape = dict(part_schema(key))
         shape["properties"] = {**shape["properties"], "role": {
-            "type": "string", "enum": list(FUNDING_ROLES),
+            "type": "string",
+            "enum": [*FUNDING_ROLES, *([CONSORTIUM_ROLE] if consortium else [])],
             "description": "How THIS organisation stands to this money, as the quotes show: "
                            "received (it is the recipient - awarded to it, raised by it, "
                            "granted to it), distributed (it gives or awards it to others), "
                            "administered (it runs the programme for a funder), announced "
                            "(it reports funding that went to others) or offered (an "
-                           "opportunity open to applicants)."}}
+                           "opportunity open to applicants)."
+                           + (" consortium_member: a funded consortium or multi-partner "
+                              "project it belongs to; the amount is the whole award."
+                              if consortium else "")}}
         shape["required"] = ["role"]
         return shape
     return _VALUE_SHAPES.get(key) or part_schema(key) or {"type": "string"}
 
 
+# 8 Dec 2026 (GHUS V3): pages that disagree, with none clearly more authoritative, are
+# reported beside the value given - never settled by date. Asked only by the Complete
+# and Update reader (``report_disagreement``); an entry box lists every entry instead.
+DISAGREEMENT_SCHEMA = {
+    "type": "array", "maxItems": 3,
+    "description": "only when pages disagree on this box and none is clearly more "
+                   "authoritative: each other value, with its page and its quote copied "
+                   "exactly; omit otherwise",
+    "items": {"type": "object", "additionalProperties": False,
+              "properties": {"value": {"type": "string"}, "page": {"type": "string"},
+                             "quote": {"type": "string"}},
+              "required": ["value", "page", "quote"]},
+}
+
+
 def _answer_schema(fields: Sequence[str], urls: Sequence[str],
-                   criteria: Mapping[str, str] = FIELD_CRITERIA) -> dict:
+                   criteria: Mapping[str, str] = FIELD_CRITERIA, *,
+                   disagreement: bool = False, consortium: bool = False) -> dict:
     props = {}
     for key in fields:
         parts = FACT_PARTS.get(key)
@@ -539,7 +612,7 @@ def _answer_schema(fields: Sequence[str], urls: Sequence[str],
                 "stated": {"type": "boolean",
                            "description": "true only if one of the pages states this"},
                 "value": ({"type": "array", "maxItems": MAX_ENTRIES_PER_READ,
-                           "items": _value_shape(key),
+                           "items": _value_shape(key, consortium=consortium),
                            "description": "each one the pages state, newest first; "
                                           "omit if not stated"}
                           if key in ENTRY_BOXES else
@@ -555,6 +628,8 @@ def _answer_schema(fields: Sequence[str], urls: Sequence[str],
                            "items": {"type": "string"},
                            "description": "the sentences that state it, each up to 30 words "
                                           "copied exactly from that page"},
+                **({"disagreement": DISAGREEMENT_SCHEMA}
+                   if disagreement and key not in ENTRY_BOXES else {}),
             },
             "required": ["stated"],
         }
@@ -903,6 +978,9 @@ class LightPullReader:
     # (update_reader, 29 Nov 2026). Discovery's Light Pull keeps its bound.
     seek_all_missing: bool = False
     use_registries: bool = False
+    # Off for discovery's Light Pull; the Complete and Update reader turns them on.
+    report_disagreement: bool = False
+    consortium_roles: bool = False
     searches_per_box: int = 1
     # How much is read: the Light Pull bound. An organization update reads more
     # (update_reader.UpdateReader).
@@ -1090,7 +1168,7 @@ class LightPullReader:
             "pages": [{"url": d.url, "source": SOURCE_TYPES[result.sources[d.url]], "text": d.text}
                       for d in documents],
         }, ensure_ascii=False)
-        schema = _answer_schema(wanted, result.pages, self.criteria)
+        schema = self._schema(wanted, result.pages)
         extras = self._record_check_schema()
         if extras:
             # Asked in the same call, so checking the record costs no new call
@@ -1138,6 +1216,12 @@ class LightPullReader:
 
     # -- hooks a reader of another layer fills (update_reader, 8 Dec 2026); here they
     #    change nothing, so discovery's Light Pull and the Deep Pull read as before.
+
+    def _schema(self, fields, urls) -> dict:
+        """The answer tool for these boxes, with this reader's options."""
+        return _answer_schema(fields, urls, self.criteria,
+                              disagreement=self.report_disagreement,
+                              consortium=self.consortium_roles)
 
     def _record_context(self) -> dict:
         """More of the record's own values for the first read's message."""
@@ -1229,7 +1313,7 @@ class LightPullReader:
         answers = self._ask(
             system=self.system, user=user, tool_name=self.tool_name,
             tool_description=self.tool_description,
-            input_schema=_answer_schema(missing, urls, self.criteria),
+            input_schema=self._schema(missing, urls),
             max_tokens=min(self.max_tokens, 400 + 250 * len(missing)),
         )
         found = []
@@ -1402,6 +1486,12 @@ class LightPullReader:
             return refuse(f"below the definition's bar: {weak}")
         if key == "location" and isinstance(value, Mapping):
             candidate["value"] = _normal_location(value)
+        if self.report_disagreement:
+            disputed = disagreement(answer.get("disagreement"), value, texts)
+            if disputed:
+                # 8 Dec 2026 (GHUS V3): not settled here - the box goes to Review with
+                # every value and its quote, whatever the recorded value.
+                candidate["disagreement"] = disputed
         result.evidence[key] = candidate
 
     def _judge_entries(self, result: LightRead, key: str, value, quotes: list[str], page: str,
@@ -1415,10 +1505,12 @@ class LightPullReader:
         items = entries_of(value)[:MAX_ENTRIES_PER_READ]
         kept, reasons, below = [], [], []
         for item in items:
+            member = False
             if key == "funding_signal":
                 role = (str(item.get("role") or "").strip().casefold()
                         if isinstance(item, Mapping) else "")
-                if role != "received":
+                member = role == CONSORTIUM_ROLE and self.consortium_roles
+                if role != "received" and not member:
                     reasons.append(
                         f"not funding it received: {_ROLE_WORDS.get(role, 'its role is not stated')}")
                     continue
@@ -1452,7 +1544,15 @@ class LightPullReader:
             if stale:
                 reasons.append(stale)
                 continue
-            if key == "funding_signal" and isinstance(item, Mapping):
+            if member and isinstance(item, Mapping):
+                unconfirmed = consortium_unconfirmed(
+                    quotes, name=str(getattr(self, "_name", "") or ""),
+                    own_site=kind == "official" and not getattr(self, "_parent_site", False))
+                if unconfirmed:
+                    reasons.append(f"not confirmed as its consortium: {unconfirmed}")
+                    continue
+                item = consortium_entry(item)
+            elif key == "funding_signal" and isinstance(item, Mapping):
                 funder = str(item.get("funder") or "")
                 own = str(getattr(self, "_name", "") or "")
                 if funder and own and (names_in_full(own, "", "", funder)
@@ -1549,7 +1649,7 @@ class LightPullReader:
         answers = self._ask(
             system=self.system + self.registers_note, user=user, tool_name=self.tool_name,
             tool_description=self.tool_description,
-            input_schema=_answer_schema(boxes, urls, self.criteria),
+            input_schema=self._schema(boxes, urls),
             max_tokens=min(self.max_tokens, 600 + 350 * len(boxes)),
         )
         for key in boxes:
@@ -1660,7 +1760,7 @@ class LightPullReader:
             answers = self._ask(
                 system=self.system + self.other_sources_note, user=user,
                 tool_name=self.tool_name, tool_description=self.tool_description,
-                input_schema=_answer_schema([key], urls, self.criteria),
+                input_schema=self._schema([key], urls),
                 max_tokens=1200,
             )
             answer = answers.get(key) if isinstance(answers.get(key), Mapping) else {}

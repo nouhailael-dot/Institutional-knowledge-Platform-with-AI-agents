@@ -177,6 +177,7 @@ def append_actor_fact(
     *,
     live: bool = False,
     ask_before_replacing: bool = False,
+    disagreement: list | None = None,
 ) -> str:
     """Resolve one immutable topic fact; dry-run is the default.
 
@@ -189,6 +190,11 @@ def append_actor_fact(
     holds a value is never changed by the writer: a different value, or more
     details, is recorded as a pending update and raised in Review, and the current
     value stays until a person accepts it.
+
+    With ``disagreement`` (Complete and Update V3, GHUS 8 Dec 2026: the pages give other
+    values, each with its page and quote, and none is clearly more authoritative) the
+    value never becomes current on its own, even in an empty box: it is a pending update
+    raised in Review with every value, and a person chooses.
     """
     fact = validate_actor_fact(write)
     if not live:
@@ -229,7 +235,10 @@ def append_actor_fact(
         return str(current["actor_fact_id"])
 
     creator_class = _fact_creator_class(fact)
-    if current is None:
+    disputed = [dict(d) for d in disagreement or () if isinstance(d, dict)]
+    if disputed and fact.collection_state == "found":
+        state, supersedes = "pending_update", None
+    elif current is None:
         state, supersedes = "accepted", None
     elif current["collection_state"] != "found" and fact.collection_state == "found":
         # The box was empty ("not found" earlier): the value goes in directly.
@@ -254,7 +263,7 @@ def append_actor_fact(
         session, fact=fact, source_id=source_id, semantic_hash=semantic_hash,
         creator_class=creator_class, lifecycle_state=state, supersedes_fact_id=supersedes,
     )
-    if current is None or supersedes:
+    if state == "accepted":
         if supersedes:
             _append_fact_resolution(session, supersedes, "superseded", fact_id,
                                     fact.created_by, "newer equal-or-higher confidence evidence")
@@ -268,10 +277,12 @@ def append_actor_fact(
         ), {"actor": fact.actor_id, "topic": fact.topic_id, "key": fact.field_key,
             "fact": fact_id})
     else:
+        current_id = str(current["actor_fact_id"]) if current else None
         resolution = "pending_human_update" if state == "pending_update" else "conflict"
-        _append_fact_resolution(session, fact_id, resolution, str(current["actor_fact_id"]),
-                                fact.created_by, state)
-        _insert_fact_review(session, fact, fact_id, str(current["actor_fact_id"]), state)
+        _append_fact_resolution(session, fact_id, resolution, current_id,
+                                fact.created_by, "pages disagree" if disputed else state)
+        _insert_fact_review(session, fact, fact_id, current_id, state,
+                            disagreement=disputed if fact.collection_state == "found" else None)
     return fact_id
 
 
@@ -319,15 +330,17 @@ def _append_fact_resolution(session, fact_id, resolution, related_id, decided_by
         "by": decided_by, "reason": reason})
 
 
-def _insert_fact_review(session, fact, fact_id, current_id, state):
+def _insert_fact_review(session, fact, fact_id, current_id, state, *, disagreement=None):
     review_kind = "pending_update" if state == "pending_update" else "fact_conflict"
+    extra = {"disagreement": disagreement} if disagreement else {}
     execute_canonical_write(session, text(
         "INSERT INTO review_item(review_item_id,review_kind,entity_type,entity_id,topic_id,"
         "priority,payload,status) VALUES(CAST(:id AS uuid),:kind,'actor',CAST(:actor AS uuid),"
         "CAST(:topic AS uuid),'high',CAST(:payload AS jsonb),'pending')"
     ), {"id": str(uuid.uuid4()), "kind": review_kind, "actor": fact.actor_id,
         "topic": fact.topic_id, "payload": json.dumps({"field_key": fact.field_key,
-        "new_fact_id": fact_id, "current_fact_id": current_id, "state": state}, sort_keys=True)})
+        "new_fact_id": fact_id, "current_fact_id": current_id, "state": state, **extra},
+        sort_keys=True, default=str)})
 
 
 def _fact_semantic_hash(fact):
@@ -1531,7 +1544,7 @@ def record_fact_review_decision(
         return _decide_description(session, item=item, payload=payload,
                                    review_item_id=review_item_id, reviewer=reviewer,
                                    accept=accept, notes=notes, outcome=outcome, live=live)
-    if not new_id or not current_id:
+    if not new_id or (not current_id and not payload.get("disagreement")):
         raise ValueError("this review item does not name the two facts it compares")
     if keep_both and accept:
         raise ValueError("choose one: use the new value, keep the current one, or keep both")
@@ -1558,9 +1571,11 @@ def record_fact_review_decision(
         "SELECT actor_fact_id::text FROM actor_fact_current_pointer WHERE "
         "actor_id=CAST(:a AS uuid) AND topic_id=CAST(:t AS uuid) AND fact_key=:k FOR UPDATE"
     ), {"a": fact["actor_id"], "t": fact["topic_id"], "k": fact["fact_key"]}).scalar()
-    if (accept or keep_both) and pointer != current_id:
+    if (accept or keep_both) and (pointer or None) != (current_id or None):
         raise ValueError("the current value changed after this review was raised; "
                          "check the actor again before replacing it")
+    if keep_both and not current_id:
+        raise ValueError("there is no current value to keep beside the new one")
     if keep_both:
         return _keep_both_locations(session, item=item, fact=fact, outcome=outcome,
                                     review_item_id=review_item_id, current_id=current_id,
@@ -1569,7 +1584,14 @@ def record_fact_review_decision(
         return {**outcome, "action": "would_decide"}
     reason = ("GHUS review: use the new value" if accept else
               "GHUS review: keep the current value") + (f"; {notes}" if notes else "")
-    if accept:
+    if accept and not current_id:
+        # A value the pages disputed, for a box that was empty: it becomes current.
+        _append_fact_resolution(session, new_id, "accepted", None, reviewer, reason)
+        execute_canonical_write(session, text(
+            "INSERT INTO actor_fact_current_pointer(actor_id,topic_id,fact_key,actor_fact_id) "
+            "VALUES(CAST(:a AS uuid),CAST(:t AS uuid),:k,CAST(:fact AS uuid))"
+        ), {"fact": new_id, "a": fact["actor_id"], "t": fact["topic_id"], "k": fact["fact_key"]})
+    elif accept:
         _append_fact_resolution(session, current_id, "superseded", new_id, reviewer, reason)
         _append_fact_resolution(session, new_id, "accepted", current_id, reviewer, reason)
         execute_canonical_write(session, text(
@@ -1578,7 +1600,7 @@ def record_fact_review_decision(
             "AND fact_key=:k"
         ), {"fact": new_id, "a": fact["actor_id"], "t": fact["topic_id"], "k": fact["fact_key"]})
     else:
-        _append_fact_resolution(session, new_id, "rejected", current_id, reviewer, reason)
+        _append_fact_resolution(session, new_id, "rejected", current_id or None, reviewer, reason)
     _close_review_item(session, review_item_id, decision="approve" if accept else "reject",
                        status="approved" if accept else "rejected", decided_by=reviewer,
                        reason=reason)

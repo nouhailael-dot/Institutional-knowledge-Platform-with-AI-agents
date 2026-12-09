@@ -165,6 +165,9 @@ GROUPS = {
     # out - not "not found"; and found, but held because the record's identity was not
     # confirmed (or it is not an organisation) - nothing written either way.
     "budget_reached": "missing", "held": "conflicts",
+    # 8 Dec 2026 (V3): pages that disagree, none clearly more authoritative - every value
+    # goes to Review and none is written, even in an empty box.
+    "disputed": "conflicts",
 }
 # What the Phase 11 writer does with each finding when it is applied.
 RESOLUTION = {
@@ -184,9 +187,11 @@ RESOLUTION = {
                        "tried, so it is looked for again next time."),
     "held": ("Nothing is written: the pages were not confirmed to be about this exact "
              "organization."),
+    "disputed": ("Proposed in Review with the other values the pages give: nothing becomes "
+                 "current until a person chooses."),
 }
 WRITTEN = frozenset({"new", "changed", "additional", "corroborated", "conflict", "protected",
-                     "proposed", "not_found"})
+                     "proposed", "not_found", "disputed"})
 
 DEFAULT_SETTINGS = {
     # 25 Nov 2026: an update reads up to ten pages (update_reader) and may write a
@@ -734,7 +739,11 @@ def _what_changed(outcome: str, before, after) -> str:
     }.get(outcome, "")
 
 
-REPLACE_POLICIES = ("ask", "overwrite")
+# ask: a recorded value is never changed without a person (organization pages).
+# overwrite: a newer, at least as confident value replaces it (GHUS, 2 Dec 2026).
+# preserve: a recorded value is kept; more entries are added, and a different value is
+#   proposed in Review beside it (Complete and Update V3, GHUS 8 Dec 2026).
+REPLACE_POLICIES = ("ask", "overwrite", "preserve")
 
 
 def classify(field: str, before: dict | None, evidence: dict | None, rejected: str | None,
@@ -756,13 +765,23 @@ def classify(field: str, before: dict | None, evidence: dict | None, rejected: s
     elif not found:
         outcome = "unchanged" if had else "not_found"
     elif not had:
-        outcome = "new"
+        outcome = "disputed" if evidence.get("disagreement") else "new"
     elif (comparison := compare_values(field, before.get("fact_value"),
                                        evidence.get("value")))["outcome"] == "corroborated":
         # Fact by fact: the same facts (or fewer of them) confirm the record.
         outcome = "corroborated"
     elif before.get("creator_class") == "ghus_human":
         outcome = "protected"
+    elif evidence.get("disagreement"):
+        # The pages disagree: the recorded value stays and the reading is proposed,
+        # with the other values, whatever the policy (V3).
+        outcome = "proposed"
+    elif replace_policy == "preserve":
+        # Complete and Update V3 (GHUS, 8 Dec 2026): "preserve existing information and
+        # send supported corrections or conflicts to Review". New entries beside the
+        # recorded ones are added; anything else is proposed, the recorded value kept.
+        outcome = ("additional" if field in ENTRY_BOXES or comparison["outcome"] == "additional"
+                   else "proposed")
     elif replace_policy == "overwrite":
         # Complete and Update (GHUS, 2 Dec 2026): old or outside data is replaced by a
         # newer, at least as confident value read from a page, and new entries are
@@ -826,11 +845,23 @@ def classify(field: str, before: dict | None, evidence: dict | None, rejected: s
         "resolution": ("Nothing is written: the answer failed a check."
                        if rejected and outcome == "not_found" else RESOLUTION[outcome]),
         "reason": rejected,
+        # 8 Dec 2026 (V3): the other values the pages give, each with its page and quote.
+        **({"disagreement": evidence["disagreement"]}
+           if found and evidence.get("disagreement") else {}),
         # Kept for apply; not shown.
         "_evidence": evidence,
         "_current_value": before.get("fact_value") if had else None,
         "_write_value": write_value,
     }
+
+
+def _asks(record: dict, finding: dict) -> bool:
+    """Whether the writer must ask before changing a recorded value. Under "preserve" an
+    entry box gaining entries is the one change made without asking (V3)."""
+    policy = record.get("replace_policy") or "ask"
+    if policy == "overwrite":
+        return False
+    return not (policy == "preserve" and finding.get("outcome") == "additional")
 
 
 def _flat_text(value) -> str:
@@ -1457,7 +1488,9 @@ def apply_check(session, check_id: str, *, runs_dir: Path = RUNS_DIR, config: di
                     source_url=evidence.get("source_url") or record["pages_read"][0],
                     date_read=read_at, source_origin="newly_found", created_by=CREATED_BY,
                     request_id=request_id,
-                ), live=True, ask_before_replacing=record.get("replace_policy") != "overwrite")
+                ), live=True, ask_before_replacing=_asks(record, finding),
+                    disagreement=(None if edited is not None else
+                                  (finding.get("_evidence") or {}).get("disagreement")))
             savepoint.commit()
         except Exception as exc:  # noqa: BLE001 - one box must not stop the others
             savepoint.rollback()
@@ -1471,6 +1504,8 @@ def apply_check(session, check_id: str, *, runs_dir: Path = RUNS_DIR, config: di
             actual = "proposed"                     # the agent's own value: asked, not kept
         if edited is not None:
             actual = "edited" if actual in ("new", "changed", "additional") else actual
+        elif finding["outcome"] == "disputed" and actual in ("protected", "proposed"):
+            actual = "disputed"                     # V3: raised in Review with every value
         elif finding["outcome"] == "not_found":
             actual = "not_found"
         elif finding["outcome"] == "additional" and actual == "changed":
