@@ -5,8 +5,9 @@ Pages, agents and jobs call it; none writes ``record``, ``organization``, ``even
 rule 1). Each change is one transaction with who made it named: a person's account
 (``Who.person``) or an agent by name (``Who.named_agent``).
 
-Today: the Ecosystem Directory's buttons (``writer.directory``). Map Save, Data Feed,
-Review decisions and the agents come next.
+Today: the Ecosystem Directory's buttons (``writer.directory``), Explore and Map's Save
+(``writer.save``) and Review Results' decisions (``writer.review``). Data Feed and the
+agents come next.
 """
 from ._core import NotAllowed, NotFound, Who, WriterError, change
 from . import directory

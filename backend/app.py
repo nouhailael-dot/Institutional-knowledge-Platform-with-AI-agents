@@ -98,6 +98,12 @@ def _local_review_demo_enabled() -> bool:
 
 @lru_cache(maxsize=1)
 def review_store():
+    from src.usage_ledger import on_new_database
+    if on_new_database():
+        # Review Results on the new database (9 Dec 2026): the cards are review_item
+        # rows and every decision goes through the writer; nothing on the server's disk.
+        from src.review.pg_store import PgReviewStore
+        return PgReviewStore()
     from src.trial import trial_start
     store = ReviewStore(enable_test_canonical=_local_review_demo_enabled())
     # The hosted trial's clean start: each sync sets aside what came before it.
@@ -114,8 +120,9 @@ def review_source_store():
 
 def review_postgres_source():
     """Optional original-platform discovery source, always opened read-only."""
-    if os.environ.get("REVIEW_DEMO_MODE", "").strip() == "1":
-        return None
+    from src.usage_ledger import on_new_database
+    if os.environ.get("REVIEW_DEMO_MODE", "").strip() == "1" or on_new_database():
+        return None                 # the new database's store reads its own cards
     return PostgresReviewSource.from_environment()
 
 
@@ -1517,6 +1524,9 @@ def _sync_review_candidates(*, force: bool = False):
     that a stale or forced refresh runs in the background and Review answers at
     once from its local copy (see review_sync_running()).
     """
+    from src.usage_ledger import on_new_database
+    if on_new_database():
+        return []                   # read directly from the database: nothing to copy
     target = review_store()
     store_key = str(target.path.resolve())
     now = time.monotonic()
@@ -1729,6 +1739,14 @@ def review_sectors():
     Review appear at once. Falls back to the configured list without one."""
     source = review_postgres_source()
     sectors = []
+    from src.usage_ledger import on_new_database
+    if on_new_database():
+        from src.db import get_connection
+        with get_connection() as conn:
+            sectors = [{"code": c, "name": n, "is_thematic": t} for c, n, t in conn.execute(
+                "SELECT code, name, is_thematic FROM directory.sector WHERE active ORDER BY name")]
+        register_sector_codes(s["code"] for s in sectors)
+        return {"sectors": sectors, "can_create": False}
     if source is not None:
         try:
             sectors = source.fetch_sectors()
@@ -1795,7 +1813,9 @@ def review_candidates(status: str = Query("pending_review"),
         # The database is being read in the background: the page asks again.
         result["syncing"] = review_sync_running()
         result["demo_banner"] = _demo_banner()
-        result["admission_configured"] = review_admission_bridge().configured
+        from src.usage_ledger import on_new_database
+        if not on_new_database():   # on the new database the writer decides: always on
+            result["admission_configured"] = review_admission_bridge().configured
         result["candidates"] = [_list_view(c) for c in result.get("candidates") or []]
         return result
     except Exception as exc:
@@ -1949,6 +1969,12 @@ def review_candidate_decision(candidate_id: str, payload: ReviewAdmissionRequest
             confirmed=payload.confirmed,
             ghus_notes=payload.ghus_notes,
         )
+        if decision.get("new_database"):
+            # Through the writer (writer.review): the card, the record and the decision
+            # in one transaction. Owner notifications come with the accounts move.
+            store.apply(decision)
+            _directory_changed()
+            return store.get(candidate_id)
         if decision.get("local_only"):
             # An actor update's card: what it wrote is already on the map.
             # The acknowledgement is kept in Review's own log; nothing is sent.
