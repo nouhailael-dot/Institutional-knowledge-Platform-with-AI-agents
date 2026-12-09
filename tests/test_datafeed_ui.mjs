@@ -355,3 +355,11 @@ test('a match to a record waiting for deletion has its own status and filter', (
   assert.ok(FILTERS.some(f => f.id === 'deleted'));
   assert.ok(summaryTiles({deleted_matches: 1}).some(t => t.key === 'deleted_matches' && t.value === 1 && t.tone === 'warn'));
 });
+
+test('new database: an import partly waiting in Review says so, and Withdraw counts it', async () => {
+  const {importResult, withdrawLine} = await import('../frontend/datafeed.js');
+  const item = {import_name: 'Labs', admission: 'directory', counts: {pending: 0, in_review: 2}};
+  assert.deepEqual(importResult(item), {label: 'Partly in Review', tone: 'partly'});
+  assert.match(withdrawLine(item), /Its 2 records waiting in Review/);
+  assert.match(withdrawLine({import_name: 'Old', counts: {pending: 1}}), /Its record waiting/);
+});

@@ -389,6 +389,11 @@ class DirectoryReviewStore:
     def persistence_warnings(self) -> list[str]:
         return []
 
+    def retire_run(self, source_run_id: str) -> int:
+        """Nothing to retire: the cards are read from the database, where a withdrawn
+        import's cards are already closed (writer.review.withdraw_run)."""
+        return 0
+
     @staticmethod
     def _groups(cards: list[dict]) -> list[dict]:
         groups: dict[str, dict] = {}

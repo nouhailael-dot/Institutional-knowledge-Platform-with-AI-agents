@@ -29,6 +29,12 @@ _last_history: list[dict[str, Any]] | None = None
 
 @lru_cache(maxsize=1)
 def datafeed_service() -> DataFeedService:
+    from src.db import DATABASE_SCHEMA
+    if DATABASE_SCHEMA == "directory":
+        # The new database (9 Dec 2026): an import is a request / run / run_items and its
+        # records go through the writer; no staging, no backend command.
+        from src.datafeed.directory_feed import DirectoryDataFeedService
+        return DirectoryDataFeedService()
     return DataFeedService()
 
 
@@ -148,8 +154,10 @@ def _sync_import_owner(run_id: str) -> None:
     owner (accounts Phase 4). Nothing without accounts, or for an import with no owner."""
     from src.identity import current_account
 
-    if current_account() is None:
-        return
+    from src.db import DATABASE_SCHEMA
+
+    if current_account() is None or DATABASE_SCHEMA == "directory":
+        return                      # on the new database the writer already made them the owner
     try:
         from backend.accounts_routes import accounts_store
         from src.accounts.notifier import sync_import_ownership

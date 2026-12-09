@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from ._core import Who, WriterError, add_decision, change, lock_record, require_permission
+from ._core import Who, WriterError, add_decision, change, clean_text, lock_record, require_permission
 
 ORIGINS = ("Explore and Map", "Data Feed", "Updating agent", "Manual", "Imported")
 LINK_TYPES = ('unit of', 'operated by', 'spinout of', 'member of', 'portfolio of', 'funded by',
@@ -35,9 +35,10 @@ SECTOR_LIST = {"organization": "other_sectors", "event": "sectors", "person": "s
 
 @dataclass(frozen=True)
 class Source:
-    url: str
+    url: str | None
     supports: str | None = None
     title: str | None = None
+    source_id: str | None = None            # a source already written (an import's own file)
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,12 @@ def _sector_known(cur, sector: str | None) -> str | None:
 def _add_sources(cur, record_id, sources: list[Source], run_id=None) -> int:
     added = 0
     for s in sources:
+        if s.source_id:
+            cur.execute("INSERT INTO directory.record_source (record_id, source_id, supports) "
+                        "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+                        (record_id, s.source_id, (s.supports or "")[:1000] or None))
+            added += cur.rowcount
+            continue
         url = (s.url or "").strip()
         if not url.startswith("http"):
             continue
@@ -143,11 +150,28 @@ def _add_links(cur, who: Who, record_id, links: list[Link]) -> list[str]:
     return made
 
 
+# ---------------------------------------------------------------------- import source
+def add_import_source(conn, who: Who, *, title: str, run_id: str, file_path: str | None = None,
+                      sha256: str | None = None) -> str:
+    """The source of a Data Feed import: the file uploaded ("Uploaded document", where it is
+    kept and its SHA-256), or, for records typed on the page, GHUS itself. Its records point
+    to it, so each one shows where it came from."""
+    title = clean_text(title, 500) or "Data Feed import"
+    with change(conn, who, run_id=run_id) as cur:
+        require_permission(cur, who, "review.decide")
+        kind = "Uploaded document" if file_path else "GHUS"
+        cur.execute("INSERT INTO directory.source (title, kind, file_path, content_sha256, run_id, read_at) "
+                    "VALUES (%s, %s, %s, %s, %s, now()) RETURNING source_id",
+                    (title, kind, file_path, sha256, run_id))
+        return str(cur.fetchone()["source_id"])
+
+
 # --------------------------------------------------------------------------- new record
 def add_record(conn, who: Who, card: Card, *, status: str = "Verified",
-               review_item_id: str | None = None) -> dict:
-    """``review_item_id``: the Review card this record was approved from, kept with its decision."""
-    with change(conn, who) as cur:
+               review_item_id: str | None = None, run_id: str | None = None) -> dict:
+    """``review_item_id``: the Review card this record was approved from, kept with its decision.
+    ``run_id``: the run that brought it (a Data Feed import), kept in the change log."""
+    with change(conn, who, run_id=run_id) as cur:
         require_permission(cur, who, "review.decide")
         columns = _clean_columns(cur, card)
         sector = _sector_known(cur, card.sector)
@@ -169,7 +193,7 @@ def add_record(conn, who: Who, card: Card, *, status: str = "Verified",
             sql.Identifier(card.record_type), sql.SQL(", ").join(map(sql.Identifier, names)),
             sql.SQL(", ").join(sql.Placeholder() * len(names))),
             [record_id, *(columns[n] for n in names)])
-        sources = _add_sources(cur, record_id, card.sources)
+        sources = _add_sources(cur, record_id, card.sources, run_id)
         links = _add_links(cur, who, record_id, card.links)
         decision_id = None
         if status == "Verified":
@@ -181,9 +205,10 @@ def add_record(conn, who: Who, card: Card, *, status: str = "Verified",
 
 # ---------------------------------------------------------------------- existing record
 def fill_record(conn, who: Who, record_id: str, card: Card, *,
-                review_item_id: str | None = None) -> dict:
-    """``review_item_id``: the Review card that said it is this record, kept with its decision."""
-    with change(conn, who) as cur:
+                review_item_id: str | None = None, run_id: str | None = None) -> dict:
+    """``review_item_id``: the Review card that said it is this record, kept with its decision.
+    ``run_id``: the run that brought the values, kept in the change log."""
+    with change(conn, who, run_id=run_id) as cur:
         require_permission(cur, who, "review.decide")
         record = lock_record(cur, record_id)
         if record["record_type"] != card.record_type:
@@ -210,7 +235,7 @@ def fill_record(conn, who: Who, record_id: str, card: Card, *,
             cur.execute(sql.SQL("UPDATE directory.{} SET {} WHERE record_id = %s").format(
                 table, sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(n)) for n in names)),
                 [*(wanted[n] for n in names), record["record_id"]])
-        sources = _add_sources(cur, record["record_id"], card.sources)
+        sources = _add_sources(cur, record["record_id"], card.sources, run_id)
         links = _add_links(cur, who, record["record_id"], card.links)
         decision_id = None
         if wanted or links:
@@ -225,8 +250,11 @@ def fill_record(conn, who: Who, record_id: str, card: Card, *,
 
 
 # ------------------------------------------------------------------- possible duplicate
-def hold_possible(conn, who: Who, other_record_id: str, card: Card, *, reason: str) -> dict:
-    with change(conn, who) as cur:
+def hold_possible(conn, who: Who, other_record_id: str, card: Card, *, reason: str,
+                  run_id: str | None = None, run_item_id: str | None = None) -> dict:
+    """``run_id`` / ``run_item_id``: the import row it came from, so Import History and
+    Withdraw find the card, and Review's decision updates the row."""
+    with change(conn, who, run_id=run_id) as cur:
         require_permission(cur, who, "review.decide")
         lock_record(cur, other_record_id, deleted=None)
         columns = _clean_columns(cur, card)
@@ -243,9 +271,10 @@ def hold_possible(conn, who: Who, other_record_id: str, card: Card, *, reason: s
                    "columns": {k: (v.obj if isinstance(v, Jsonb) else v) for k, v in columns.items()},
                    "sources": [s.__dict__ for s in card.sources],
                    "links": [l.__dict__ for l in card.links]}
-        cur.execute("INSERT INTO directory.review_item (kind, other_record_id, payload, owner_user_id) "
-                    "VALUES ('Possible duplicate', %s, %s, %s) RETURNING review_item_id",
+        cur.execute("INSERT INTO directory.review_item (kind, other_record_id, payload, owner_user_id, "
+                    "run_id, run_item_id) VALUES ('Possible duplicate', %s, %s, %s, %s, %s) "
+                    "RETURNING review_item_id",
                     (other_record_id, Jsonb(payload, dumps=lambda v: json.dumps(v, default=str)),
-                     who.user_id))
+                     who.user_id, run_id, run_item_id))
         item = cur.fetchone()["review_item_id"]
     return {"outcome": "held", "review_item_id": str(item), "name": card.name()}

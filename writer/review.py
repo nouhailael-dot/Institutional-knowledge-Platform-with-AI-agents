@@ -416,3 +416,27 @@ def decide_hub(conn, who: Who, review_item_id: str, *, approve: bool,
         _close(cur, item, "Approved")
     return {"review_item_id": str(item["review_item_id"]), "record_id": str(record["record_id"]),
             "decision_id": decision_id, "status": "Approved"}
+
+
+# ---------------------------------------------------------------------------- Withdraw
+def withdraw_run(conn, who: Who, run_id: str, *, reason: str) -> dict:
+    """Take back what a run left waiting in Review (a Data Feed import withdrawn so the
+    same file can be sent again): each open card is closed as Withdrawn, with a Reject
+    decision that keeps the reason, and its row is marked Withdrawn. Nothing already in
+    the Directory is touched, and nothing is deleted. All or nothing."""
+    try:
+        run_id = str(UUID(str(run_id)))
+    except ValueError as exc:
+        raise NotFound("Unknown run.") from exc
+    reason = clean_text(reason) or "Withdrawn"
+    with change(conn, who, run_id=run_id) as cur:
+        require_permission(cur, who, PERMISSION)
+        cur.execute("SELECT * FROM directory.review_item WHERE run_id = %s AND status = ANY(%s) "
+                    "ORDER BY created_at FOR UPDATE", (run_id, list(OPEN)))
+        items = cur.fetchall()
+        for item in items:
+            add_decision(cur, record_id=item.get("record_id"), action="Reject", who=who,
+                         review_item_id=str(item["review_item_id"]), reason=reason)
+            _close(cur, item, "Withdrawn", run_outcome="Withdrawn", note=reason)
+    return {"run_id": run_id, "withdrawn": len(items)}
+

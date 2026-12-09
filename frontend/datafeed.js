@@ -248,6 +248,8 @@ export function importResult(item = {}) {
   const c = item.counts || {};
   // A directory import is stored after COMPASS completes it: waiting means completing.
   if (item.admission === "directory" && c.pending) return {label: "Completing Information", tone: "partly"};
+  // New database: what could not be stored at once waits in Review as a possible duplicate.
+  if (c.in_review) return {label: "Partly in Review", tone: "partly"};
   const decided = (c.approved_new || 0) + (c.matched_existing || 0) + (c.rejected || 0) + (c.deferred || 0);
   if (c.pending) return decided ? {label: "Partly Reviewed", tone: "partly"} : {label: "Awaiting Review", tone: "waiting"};
   if ((c.approved_new || 0) + (c.matched_existing || 0)) return {label: "Stored in the Directory", tone: "added"};
@@ -345,7 +347,8 @@ export function missingOrganizationsLine(names = []) {
 
 /** The question asked before an import is withdrawn (13 Nov 2026). */
 export function withdrawLine(item = {}) {
-  const n = item.counts?.pending || 0;
+  // New database: what waits in Review is counted as in_review (pending is the completion).
+  const n = (item.counts?.pending || 0) + (item.counts?.in_review || 0);
   return `Withdraw “${item.import_name}”? Its ${n === 1 ? "record" : `${n} records`} waiting in Review `
     + `Results ${n === 1 ? "is" : "are"} taken off Review Results and this import leaves Import History. `
     + "Nothing was stored in the Directory from it, and the same file can then be uploaded again. "
