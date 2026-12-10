@@ -190,6 +190,25 @@ class ParkedAndRunCardTests(unittest.TestCase):
         self.assertEqual(meta["pipeline"]["deterministic_evidence"],
                          {"sector_code": "WATER", "distance_miles": 12.5, "radius_miles": 50.0})
 
+    def test_a_detected_hub_is_listed_in_hub_recommendations(self):
+        fingerprint = uuid.uuid4().hex
+        out = wa.propose_hub(self.db, Who.named_agent("Hub detection"),
+                             {"name": f"Davis Water Hub {self.tag}", "city": "Davis", "state": "CA",
+                              "country": "United States", "radius_miles": 200},
+                             {"dimension": "sector", "dimension_key": "WATER", "membership_fingerprint": fingerprint,
+                              "rationale": "Ten independent families in five categories.",
+                              "family_count": 10, "families_required": 10, "category_count": 5,
+                              "categories_required": 5, "core_radius_miles": 50, "radius_miles": 200,
+                              "members": [{"actor_id": str(uuid.uuid4()), "name": "A lab",
+                                           "actor_category": "research_center", "category_type": "independent"}]},
+                             owner_user_id=self.user)
+        listed = [h for h in self.store.hub_proposals() if h["proposed_hub_id"] == out["review_item_id"]]
+        self.assertEqual(len(listed), 1)
+        hub = listed[0]
+        self.assertEqual((hub["name"], hub["primary_city"], hub["state"], hub["created_hub"]),
+                         (f"Davis Water Hub {self.tag}", "Davis", "CA", False))
+        self.assertEqual((hub["family_count"], hub["category_count"], len(hub["members"])), (10, 5, 1))
+
 
 class RunGroupTests(unittest.TestCase):
     """Which Request Type a run's cards sit under in Review (10 Dec 2026)."""
