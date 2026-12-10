@@ -139,8 +139,12 @@ test('every excluded candidate is shown with a kind and its reason', async () =>
     {triage_verdict: 'superseded', score_band: null, triage_reason: 'Re-read on its official site.'},
     {triage_verdict: 'analysis_failed', score_band: 'analysis_failed', triage_reason: '403'},
     {triage_verdict: 'capped', score_band: null, triage_reason: 'Held back.'},
+    // The new database (10 Dec 2026): an organization a run found that is already there.
+    {triage_verdict: 'duplicate', score_band: 'review', triage_reason: 'Already in the Directory as X.'},
   ];
-  assert.deepEqual(rows.map(exclusionKind), ['rejected', 'not_read', 'superseded', 'failed', 'capped']);
+  assert.deepEqual(rows.map(exclusionKind),
+    ['rejected', 'not_read', 'superseded', 'failed', 'capped', 'duplicate']);
+  assert.match(exclusionSummary(rows), /1 already in the directory/);
   for (const row of rows) assert.ok(EXCLUSION_LABELS[exclusionKind(row)]);
   assert.match(exclusionSummary(rows), /1 rejected/);
   assert.equal(scoreLine({fit_score: 0.925, priority: 0.71}), 'Relevance 0.93 · Engagement priority 0.71');

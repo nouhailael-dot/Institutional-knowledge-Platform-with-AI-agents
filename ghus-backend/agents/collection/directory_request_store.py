@@ -238,7 +238,8 @@ def runs_for(cur, request_ids, *, limit: int = 20) -> dict[str, list[dict]]:
             "dry_run": False, "started_at": row["started_at"], "finished_at": row["finished_at"],
             "found_count": int(counts.get("found") or 0),
             "deduplicated_count": int(counts.get("duplicates") or 0),
-            "staged_count": int(counts.get("held") or 0),
+            # Every organization a run keeps waits in Review: none is staged on its own.
+            "staged_count": 0,
             "review_item_count": int(counts.get("review_items") or 0),
             "status_reason": row.get("error") or state.get("stopped"),
             "spent_usd": float(row.get("cost_usd") or 0),
@@ -310,7 +311,9 @@ def exclusions_from(items: list[dict], run_ids, *, entity: str = "actor",
     for r in rows[:limit]:
         full = _result(r)
         out.append({"url": full["url"], "name": full["name"], "score_band": full["score_band"],
-                    "fit_score": full["fit_score"], "triage_verdict": r.get("outcome"),
+                    "fit_score": full["fit_score"],
+                    "triage_verdict": "duplicate" if r.get("outcome") == "Duplicate" else "rejected",
+                    "outcome": r.get("outcome"),
                     "triage_reason": r.get("outcome_note")})
     return out
 

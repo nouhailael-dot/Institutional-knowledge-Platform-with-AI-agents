@@ -176,11 +176,12 @@ export const EXCLUSION_LABELS = {
   superseded: "Re-read on its official site",
   failed: "Could not be read",
   capped: "Held back by the per-run limit",
+  duplicate: "Already in the Directory",
 };
 
 export function exclusionKind(row) {
   if (row.score_band === "analysis_failed" || row.triage_verdict === "analysis_failed") return "failed";
-  if (["not_read", "superseded", "capped"].includes(row.triage_verdict)) return row.triage_verdict;
+  if (["not_read", "superseded", "capped", "duplicate"].includes(row.triage_verdict)) return row.triage_verdict;
   return "rejected";
 }
 

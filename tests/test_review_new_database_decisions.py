@@ -162,3 +162,23 @@ class ParkedAndRunCardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RunGroupTests(unittest.TestCase):
+    """Which Request Type a run's cards sit under in Review (10 Dec 2026)."""
+
+    def test_each_kind_of_run_is_filed_where_its_page_opens_it(self):
+        from src.review.store import run_name, run_type_of
+
+        rid = str(uuid.uuid4())
+        find = dr._run_of({"run_id": rid, "request_kind": "Update request", "request_mode": "find",
+                           "request_title": "Desalination pilots"})
+        update = dr._run_of({"run_id": rid, "request_kind": "Update request", "request_mode": "update",
+                             "request_title": "General update: Delta"})
+        feed = dr._run_of({"run_id": rid, "request_kind": "Data Feed import", "request_title": "Kansas"})
+        # Monitor's Show Results opens "discovery:<run id>" under Find New Records.
+        self.assertEqual(find[0], f"discovery:{rid}")
+        self.assertEqual(run_type_of(find[0], "actor", find[1]), "discovery_actors")
+        self.assertEqual(run_name(find[1], find[0]), "Desalination pilots")
+        self.assertEqual(run_type_of(update[0], "actor", update[1]), "actor_updates")
+        self.assertEqual(run_type_of(feed[0], "actor", feed[1]), "data_feed")

@@ -35,8 +35,6 @@ class BridgeTests(unittest.TestCase):
             bridge.apply_update("a" * 32, owner=owner)
             bridge.plan_update(str(uuid.uuid4()), {"scope": "missing"})
             bridge.options()
-            with self.assertRaises(DiscoveryBridgeError) as refused:
-                bridge.run_now(str(uuid.uuid4()), user="someone")
         with patch("src.db.DATABASE_SCHEMA", "public"):
             bridge.apply_update("b" * 32, owner=owner)
         with patch("src.db.DATABASE_SCHEMA", "directory"):
@@ -52,7 +50,6 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(calls[0][-2:], ["--owner", owner])
         self.assertIn("agents.collection.directory_updates", calls[1])
         self.assertIn("agents.collection.directory_requests", calls[2])
-        self.assertIn("do not run on the new database yet", str(refused.exception))
         self.assertIn("agents.collection.actor_updates", calls[3])
         self.assertNotIn("--owner", calls[3])
 
@@ -84,6 +81,37 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(call[-3:], ["--owner", owner, "--live"])
         self.assertIn("agents.collection.discovery_requests", calls[5])
         self.assertNotIn("--owner", calls[5])
+
+    def test_run_now_starts_the_new_database_runner_for_the_account_that_pressed_it(self):
+        started = []
+
+        def start(command, **kwargs):
+            started.append(command)
+            return SimpleNamespace(poll=lambda: None, pid=1)
+
+        bridge = DiscoveryBridge(project_root=ROOT / "ghus-backend",
+                                 database_url="postgresql://ghus_test@127.0.0.1:56432/y_test",
+                                 run_command=lambda *a, **k: None, start_process=start,
+                                 run_state=lambda sid: {"exists": True, "status": "active",
+                                                        "runner_busy": False, "request_busy": False,
+                                                        "runs_going": 0})
+        owner, sid = str(uuid.uuid4()), str(uuid.uuid4())
+        with patch("src.db.DATABASE_SCHEMA", "directory"), \
+                patch("src.discovery.bridge._require_contact", lambda: None):
+            answer = bridge.run_now(sid, user="Ismail", owner=owner)
+        self.assertTrue(answer["started"])
+        self.assertIn("agents.collection.directory_request_runner", started[0])
+        self.assertEqual(started[0][started[0].index("--request-id") + 1], sid)
+        self.assertEqual(started[0][started[0].index("--started-by") + 1], owner)
+        self.assertNotIn("--allow-shared-database", started[0])     # a local *_test database
+        paused = DiscoveryBridge(project_root=ROOT / "ghus-backend", database_url="postgresql://x/y_test",
+                                 start_process=start,
+                                 run_state=lambda sid: {"exists": True, "status": "paused"})
+        with patch("src.db.DATABASE_SCHEMA", "directory"), \
+                patch("src.discovery.bridge._require_contact", lambda: None), \
+                self.assertRaises(DiscoveryBridgeError) as refused:
+            paused.run_now(str(uuid.uuid4()), user="Ismail", owner=owner)
+        self.assertIn("paused", str(refused.exception))
 
     def test_the_one_off_spending_is_counted(self):
         from src import dashboard

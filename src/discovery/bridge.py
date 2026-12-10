@@ -40,9 +40,6 @@ NEW_DATABASE_COMMANDS = {
     "agents.collection.actor_updates": "agents.collection.directory_updates",
     "agents.collection.discovery_requests": "agents.collection.directory_requests",
 }
-NOT_ON_NEW_DATABASE = ("Requests do not run on the new database yet; they come with its request "
-                       "runner. Checking and updating one organization works now.")
-
 
 def _owner(owner: str | None) -> list[str]:
     """``--owner``: on the new database, the account a request or a check belongs to (only
@@ -332,6 +329,8 @@ class DiscoveryBridge:
         self._owner: dict[str, str] = {}
         self._memory = memory_headroom_mb
         self._launched: dict[str, tuple[float, Any]] = {}
+        # New database: the account that pressed Run now, for each request it started.
+        self._started_by: dict[str, str] = {}
         # The app caches the two lists (cache_lists=True); tests read them fresh.
         self._lists = ({"requests": _ListCache(lambda: self._call(["list"], retries=1)),
                         # Sectors, regions and kinds: they change with a deployment.
@@ -424,7 +423,8 @@ class DiscoveryBridge:
                            json.dumps({"end_date": end_date}), *_owner(owner), "--live"])
 
     @_invalidates_lists
-    def run_now(self, subscription_id: str, user: str | None = None) -> dict[str, Any]:
+    def run_now(self, subscription_id: str, user: str | None = None, *,
+                owner: str | None = None) -> dict[str, Any]:
         """Start a live run of one request, in the background.
 
         A person pressing "Run now" is the explicit dispatch a live run needs.
@@ -435,8 +435,9 @@ class DiscoveryBridge:
             raise DiscoveryBridgeError("Discovery requests are not configured.")
         if not _UUID.match(subscription_id or ""):
             raise DiscoveryBridgeError("unknown request", rejected=True)
-        if on_new_database():
-            raise DiscoveryBridgeError(NOT_ON_NEW_DATABASE, rejected=True)
+        if owner and on_new_database():
+            # The run is started by this account; the runner records it (run.started_by).
+            self._started_by[subscription_id] = _owner(owner)[1]
         _require_contact()
         state = self._run_state(subscription_id)
         refusal = run_refusal({**state, "runner_busy": False} if state else state)
@@ -541,14 +542,23 @@ class DiscoveryBridge:
         flags = 0
         if os.name == "nt":
             flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        if on_new_database():
+            # 10 Dec 2026: the new database's runner (directory_request_runner).
+            who = self._started_by.pop(subscription_id, None)
+            command = [self.python_executable, "-m", "agents.collection.directory_request_runner",
+                       "--live", "--request-id", subscription_id,
+                       *(["--started-by", who] if who else []),
+                       *([] if self.local_database else ["--allow-shared-database"])]
+        else:
+            command = [self.python_executable, "-m", "agents.collection.subscription_runner",
+                       "--live", "--request-id", subscription_id, "--light-pull",
+                       "--report-out", str(runs / f"{stem}-summary.md"),
+                       # The team database is shared (29 Oct 2026); reading kept
+                       # organizations' own pages there was authorised on 4 Nov 2026.
+                       *([] if self.local_database else ["--allow-shared-database"])]
         try:
             process = self._start_process(
-                [self.python_executable, "-m", "agents.collection.subscription_runner",
-                 "--live", "--request-id", subscription_id, "--light-pull",
-                 "--report-out", str(runs / f"{stem}-summary.md"),
-                 # The team database is shared (29 Oct 2026); reading kept
-                 # organizations' own pages there was authorised on 4 Nov 2026.
-                 *([] if self.local_database else ["--allow-shared-database"])],
+                command,
                 cwd=self.project_root, env=env, stdout=log, stderr=log,
                 stdin=subprocess.DEVNULL, creationflags=flags,
             )
@@ -565,6 +575,8 @@ class DiscoveryBridge:
 
         None when it cannot be read: the runner then decides, as before.
         """
+        if on_new_database():
+            return self._read_new_run_state(subscription_id)
         try:
             from src.db import connect_resilient, psycopg_database_url
 
@@ -587,6 +599,37 @@ class DiscoveryBridge:
         return {"exists": row is not None, "status": row[0] if row else None,
                 "end_date": row[1] if row else None, "runner_busy": bool(busy),
                 "request_busy": bool(mine), "runs_going": int(going or 0) + (1 if busy else 0)}
+
+    def _read_new_run_state(self, subscription_id: str) -> dict[str, Any] | None:
+        """The same answer from the new database: the request row and its Running runs
+        (a run still Running after three hours stopped answering and does not count)."""
+        try:
+            from src.db import connect_resilient, psycopg_database_url
+
+            with connect_resilient(psycopg_database_url(str(self.database_url)),
+                                   connect_timeout=10) as conn:
+                row = conn.execute(
+                    "SELECT q.status, q.end_date::text, q.end_date < current_date, "
+                    "q.scope->>'ended', EXISTS (SELECT 1 FROM directory.run u WHERE "
+                    "u.request_id = q.request_id AND u.status = 'Running' "
+                    "AND u.started_at > now() - interval '3 hours') FROM directory.request q "
+                    "WHERE q.request_id::text = %s AND q.kind = 'Update request'",
+                    (subscription_id,)).fetchone()
+                going = conn.execute(
+                    "SELECT count(*) FROM directory.run u JOIN directory.request q "
+                    "ON q.request_id = u.request_id WHERE q.kind = 'Update request' "
+                    "AND u.status = 'Running' AND u.started_at > now() - interval '3 hours'"
+                ).fetchone()[0]
+        except Exception:  # noqa: BLE001 - an unreadable state never blocks a run
+            return None
+        if row is None:
+            return {"exists": False}
+        status, end_date, past, ended, busy = row
+        word = ("cancelled" if status == "Ended" and ended == "cancelled" else
+                "expired" if status == "Ended" or past else
+                "paused" if status == "Paused" else "active")
+        return {"exists": True, "status": word, "end_date": end_date, "runner_busy": False,
+                "request_busy": bool(busy), "runs_going": int(going or 0)}
 
     # Actor updates: plan (free), check (one capped read, writes nothing),
     # apply (writes what the check found through the backend's fact writer).

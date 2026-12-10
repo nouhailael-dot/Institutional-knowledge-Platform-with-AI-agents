@@ -177,6 +177,7 @@ SELECT ri.*, r.name AS record_name, r.record_type AS rec_type, r.status AS rec_s
        o.name AS other_name, o.record_type AS other_type, o.deleted_at AS other_deleted_at,
        o.purge_after AS other_purge_after, s.url AS source_url,
        rq.kind AS request_kind, rq.title AS request_title, rq.cadence AS request_cadence,
+       rq.scope->>'mode' AS request_mode,
        rq.owner_user_id AS request_owner, ru.trigger AS run_trigger, ru.started_at AS run_started,
        ru_item.saved_record_id, d.by_name AS decided_by, d.reason AS decided_reason,
        d.record_id AS decided_record
@@ -205,6 +206,9 @@ def _run_of(row: dict) -> tuple[str, str]:
         rid, kind, title = str(row["run_id"]), row.get("request_kind"), row.get("request_title") or ""
         if kind == "Data Feed import":
             return f"datafeed:{rid}", f"Data Feed import: {title}"
+        if kind == "Update request" and row.get("request_mode") == "find":
+            # Monitor's Find New Records (10 Dec 2026): a new request's findings.
+            return f"discovery:{rid}", f"Discovery request: {title}"
         if kind in ("Update request", "Record check"):
             return f"actor-update:{rid}", f"Organization update: {title}"
         return f"map:{rid}", title or "Explore and Map"

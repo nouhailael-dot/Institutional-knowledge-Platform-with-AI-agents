@@ -2183,7 +2183,8 @@ def discovery_run_now(subscription_id: str):
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="unknown request") from exc
     # One run at a time per person (12 Nov 2026): who pressed it is the sign-in.
-    answer = _discovery_call(lambda sid: discovery_bridge().run_now(sid, user=current_user()),
+    answer = _discovery_call(lambda sid: discovery_bridge().run_now(sid, user=current_user(),
+                                                                      **_request_owner()),
                              subscription_id)
     # Its cost goes to whoever pressed it (accounts Phase 5; nothing without accounts).
     activity.record_usage("run_now", f"{subscription_id}:{time.time_ns()}", trigger="run_now",
@@ -2420,7 +2421,8 @@ def discovery_update_request_change(subscription_id: str, action: str):
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="unknown request") from exc
     if action == "run":
-        answer = _discovery_call(lambda sid: discovery_bridge().run_now(sid, user=current_user()),
+        answer = _discovery_call(lambda sid: discovery_bridge().run_now(sid, user=current_user(),
+                                                                      **_request_owner()),
                                  subscription_id)
         activity.record_usage("run_now", f"{subscription_id}:{time.time_ns()}", trigger="run_now",
                               detail={"subscription_id": subscription_id})
