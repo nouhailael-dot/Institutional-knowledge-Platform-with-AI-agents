@@ -266,7 +266,9 @@ class DirectoryReviewStore:
             name = p.get("name") or reviewed.get("name") or "Unnamed"
             evidence = [{"url": s.get("url"), "supports": s.get("supports") or "", "evidence_type": ""}
                         for s in p.get("sources") or [] if isinstance(s, dict) and s.get("url")]
-            meta.update({"origin": p.get("origin"), "sector": p.get("sector"), "note": p.get("note")})
+            meta.update({"origin": p.get("origin"), "sector": p.get("sector"), "note": p.get("note"),
+                         # Parked earlier: its record is already in the Directory, Parked.
+                         "parked_record": kind == "New record" and bool(row.get("record_id"))})
             if kind == "Possible duplicate":
                 match = {"entity_id": str(row["other_record_id"]), "name": row.get("other_name"),
                          "reason": p.get("reason")}
@@ -557,6 +559,25 @@ def _payload_columns(store: DirectoryReviewStore, candidate: dict, fields: dict)
     return lists.columns(record_type, fields, before)
 
 
+def _changed(candidate_id: str, candidate: dict, columns: dict) -> dict:
+    """What the page's form really changes on a card. The page sends its whole form, with
+    what it shows without it being on the card - the sector, and for a US state its
+    country and region - so those count as unchanged (Nouhaila, 9 Dec 2026)."""
+    with get_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT payload FROM directory.review_item WHERE review_item_id = %s", (candidate_id,))
+        payload = (cur.fetchone() or {}).get("payload") or {}
+    current = dict(payload.get("columns") or {})
+    if RECORD_TYPE[candidate["entity_type"]] == "organization":
+        if payload.get("sector"):
+            current.setdefault("primary_sector", payload["sector"])
+        if current.get("state"):
+            current.setdefault("country", "United States")
+            current.setdefault("region", region_for_state(current["state"]))
+    empty = (None, "", [], {})
+    return {k: v for k, v in columns.items()
+            if not (current.get(k) == v or (v in empty and current.get(k) in empty))}
+
+
 def update(store: DirectoryReviewStore, candidate_id: str, fields: dict) -> dict:
     """Save the page's edits to a waiting card (nothing is decided)."""
     candidate = store.get(candidate_id)
@@ -599,8 +620,17 @@ def decide(store: DirectoryReviewStore, candidate_id: str, *, decision_kind: str
             columns = _payload_columns(store, candidate, edited_payload or {})
             if ghus_notes:
                 columns["ghus_notes"] = " ".join(ghus_notes.split())
-            _call(w.edit_card, candidate_id, columns)
+            if not meta.get("parked_record"):
+                _call(w.edit_card, candidate_id, columns)
+            elif _changed(candidate_id, candidate, columns):
+                # Its record is already in the Directory: the page's unchanged form is fine,
+                # a change is made on the record itself (Nouhaila, 9 Dec 2026).
+                raise ReviewValidationError("This record was parked into the Directory: verify or "
+                                            "reject it here, and edit it in the Directory.")
         if decision_kind == "same_existing":
+            if meta.get("parked_record"):
+                raise ReviewValidationError("This card was parked as its own record: verify or reject "
+                                            "it here, or merge the two in the Directory.")
             if not str(target_id or "").strip():
                 raise ReviewValidationError("Select the existing record for a same-existing decision.")
             _call(w.same_as, candidate_id, str(target_id).strip(), notes=notes)

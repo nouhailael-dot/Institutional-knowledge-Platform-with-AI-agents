@@ -167,93 +167,115 @@ def add_import_source(conn, who: Who, *, title: str, run_id: str, file_path: str
 
 
 # --------------------------------------------------------------------------- new record
-def add_record(conn, who: Who, card: Card, *, status: str = "Verified",
-               review_item_id: str | None = None, run_id: str | None = None) -> dict:
-    """``review_item_id``: the Review card this record was approved from, kept with its decision.
-    ``run_id``: the run that brought it (a Data Feed import), kept in the change log."""
-    with change(conn, who, run_id=run_id) as cur:
-        require_permission(cur, who, "review.decide")
-        columns = _clean_columns(cur, card)
-        sector = _sector_known(cur, card.sector)
-        if sector:
-            if card.record_type == "organization":
-                columns.setdefault("primary_sector", sector)
-                if columns["primary_sector"] != sector:
-                    columns[SECTOR_LIST["organization"]] = sorted(
-                        {*columns.get("other_sectors", []), sector})
-            else:
-                columns[SECTOR_LIST[card.record_type]] = sorted({*columns.get(SECTOR_LIST[card.record_type], []), sector})
-        cur.execute("INSERT INTO directory.record (record_type, name, status, origin, owner_user_id, "
-                    "created_by, source_ref) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING record_id",
-                    (card.record_type, card.name(), status, card.origin, who.user_id, who.user_id,
-                     card.source_ref))
-        record_id = cur.fetchone()["record_id"]
-        names = list(columns)
-        cur.execute(sql.SQL("INSERT INTO directory.{} (record_id, {}) VALUES (%s, {})").format(
-            sql.Identifier(card.record_type), sql.SQL(", ").join(map(sql.Identifier, names)),
-            sql.SQL(", ").join(sql.Placeholder() * len(names))),
-            [record_id, *(columns[n] for n in names)])
-        sources = _add_sources(cur, record_id, card.sources, run_id)
-        links = _add_links(cur, who, record_id, card.links)
-        decision_id = None
-        if status == "Verified":
-            decision_id = add_decision(cur, record_id=record_id, action="Verify", who=who,
-                                       notes=card.note, review_item_id=review_item_id)
+def insert_record(cur, who: Who, card: Card, *, status: str = "Verified",
+                  review_item_id: str | None = None, run_id: str | None = None) -> dict:
+    """``add_record`` inside a change already open (Review settles its card in the same
+    transaction). Its decision: Verify for a Verified record, Park for a Parked one.
+    ``review_item_id``: the Review card this record was approved from, kept with its decision.
+    ``run_id``: the run that brought it (a Data Feed import), kept with its sources."""
+    columns = _clean_columns(cur, card)
+    if card.record_type == "organization" and columns.get("state") and not columns.get("region"):
+        # The region follows from the US state (the states list holds it), 9 Dec 2026.
+        cur.execute("SELECT region FROM directory.state WHERE state_code = %s", (columns["state"],))
+        row = cur.fetchone()
+        if row and row["region"]:
+            columns["region"] = row["region"]
+    sector = _sector_known(cur, card.sector)
+    if sector:
+        if card.record_type == "organization":
+            columns.setdefault("primary_sector", sector)
+            if columns["primary_sector"] != sector:
+                columns[SECTOR_LIST["organization"]] = sorted(
+                    {*columns.get("other_sectors", []), sector})
+        else:
+            columns[SECTOR_LIST[card.record_type]] = sorted({*columns.get(SECTOR_LIST[card.record_type], []), sector})
+    cur.execute("INSERT INTO directory.record (record_type, name, status, origin, owner_user_id, "
+                "created_by, source_ref) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING record_id",
+                (card.record_type, card.name(), status, card.origin, who.user_id, who.user_id,
+                 card.source_ref))
+    record_id = cur.fetchone()["record_id"]
+    names = list(columns)
+    cur.execute(sql.SQL("INSERT INTO directory.{} (record_id, {}) VALUES (%s, {})").format(
+        sql.Identifier(card.record_type), sql.SQL(", ").join(map(sql.Identifier, names)),
+        sql.SQL(", ").join(sql.Placeholder() * len(names))),
+        [record_id, *(columns[n] for n in names)])
+    sources = _add_sources(cur, record_id, card.sources, run_id)
+    links = _add_links(cur, who, record_id, card.links)
+    decision_id = None
+    action = {"Verified": "Verify", "Parked": "Park"}.get(status)
+    if action:
+        decision_id = add_decision(cur, record_id=record_id, action=action, who=who,
+                                   notes=card.note, review_item_id=review_item_id)
     return {"record_id": str(record_id), "outcome": "added", "name": card.name(),
             "sector": sector, "sources": sources, "links": links, "decision_id": decision_id}
 
 
-# ---------------------------------------------------------------------- existing record
-def fill_record(conn, who: Who, record_id: str, card: Card, *,
-                review_item_id: str | None = None, run_id: str | None = None) -> dict:
-    """``review_item_id``: the Review card that said it is this record, kept with its decision.
-    ``run_id``: the run that brought the values, kept in the change log."""
+def add_record(conn, who: Who, card: Card, *, status: str = "Verified",
+               review_item_id: str | None = None, run_id: str | None = None) -> dict:
     with change(conn, who, run_id=run_id) as cur:
         require_permission(cur, who, "review.decide")
-        record = lock_record(cur, record_id)
-        if record["record_type"] != card.record_type:
-            raise WriterError(f"That record is a {record['record_type']}, not a {card.record_type}.")
-        columns = _clean_columns(cur, card)
-        table = sql.Identifier(card.record_type)
-        cur.execute(sql.SQL("SELECT * FROM directory.{} WHERE record_id = %s").format(table),
-                    (record["record_id"],))
-        current = cur.fetchone()
-        wanted = {c: v for c, v in columns.items()
-                  if _empty(current.get(c)) and c != NAME_COLUMN[card.record_type]}
-        sector = _sector_known(cur, card.sector)
-        sector_added = False
-        if sector:
-            listed = set(current.get(SECTOR_LIST[card.record_type]) or [])
-            if card.record_type == "organization" and not current.get("primary_sector"):
-                wanted["primary_sector"] = sector
-                sector_added = True
-            elif sector != current.get("primary_sector") and sector not in listed:
-                wanted[SECTOR_LIST[card.record_type]] = sorted(listed | {sector})
-                sector_added = True
-        if wanted:
-            names = list(wanted)
-            cur.execute(sql.SQL("UPDATE directory.{} SET {} WHERE record_id = %s").format(
-                table, sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(n)) for n in names)),
-                [*(wanted[n] for n in names), record["record_id"]])
-        sources = _add_sources(cur, record["record_id"], card.sources, run_id)
-        links = _add_links(cur, who, record["record_id"], card.links)
-        decision_id = None
-        if wanted or links:
-            decision_id = add_decision(
-                cur, record_id=record["record_id"], action="Edit", who=who, notes=card.note,
-                review_item_id=review_item_id,
-                reason=("Filled from " + card.origin + ": " + ", ".join(sorted(wanted)) if wanted
-                        else "Linked from " + card.origin))
+        return insert_record(cur, who, card, status=status, review_item_id=review_item_id,
+                             run_id=run_id)
+
+
+# ---------------------------------------------------------------------- existing record
+def fill_into(cur, who: Who, record: dict, card: Card, *, decide: bool = True,
+              review_item_id: str | None = None, run_id: str | None = None) -> dict:
+    """``fill_record`` inside a change already open, on a record already locked.
+    ``decide``: add the Edit decision here (Review adds its own instead).
+    ``review_item_id``: the Review card that said it is this record, kept with its decision.
+    ``run_id``: the run that brought the values, kept with their sources."""
+    if record["record_type"] != card.record_type:
+        raise WriterError(f"That record is a {record['record_type']}, not a {card.record_type}.")
+    columns = _clean_columns(cur, card)
+    table = sql.Identifier(card.record_type)
+    cur.execute(sql.SQL("SELECT * FROM directory.{} WHERE record_id = %s").format(table),
+                (record["record_id"],))
+    current = cur.fetchone()
+    wanted = {c: v for c, v in columns.items()
+              if _empty(current.get(c)) and c != NAME_COLUMN[card.record_type]}
+    sector = _sector_known(cur, card.sector)
+    sector_added = False
+    if sector:
+        listed = set(current.get(SECTOR_LIST[card.record_type]) or [])
+        if card.record_type == "organization" and not current.get("primary_sector"):
+            wanted["primary_sector"] = sector
+            sector_added = True
+        elif sector != current.get("primary_sector") and sector not in listed:
+            wanted[SECTOR_LIST[card.record_type]] = sorted(listed | {sector})
+            sector_added = True
+    if wanted:
+        names = list(wanted)
+        cur.execute(sql.SQL("UPDATE directory.{} SET {} WHERE record_id = %s").format(
+            table, sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(n)) for n in names)),
+            [*(wanted[n] for n in names), record["record_id"]])
+    sources = _add_sources(cur, record["record_id"], card.sources, run_id)
+    links = _add_links(cur, who, record["record_id"], card.links)
+    decision_id = None
+    if decide and (wanted or links):
+        decision_id = add_decision(
+            cur, record_id=record["record_id"], action="Edit", who=who, notes=card.note,
+            review_item_id=review_item_id,
+            reason=("Filled from " + card.origin + ": " + ", ".join(sorted(wanted)) if wanted
+                    else "Linked from " + card.origin))
     return {"record_id": str(record["record_id"]), "outcome": "filled", "name": record["name"],
             "filled": sorted(wanted), "sector_added": sector if sector_added else None,
             "sources": sources, "links": links, "decision_id": decision_id}
 
 
+def fill_record(conn, who: Who, record_id: str, card: Card, *,
+                review_item_id: str | None = None, run_id: str | None = None) -> dict:
+    with change(conn, who, run_id=run_id) as cur:
+        require_permission(cur, who, "review.decide")
+        return fill_into(cur, who, lock_record(cur, record_id), card,
+                         review_item_id=review_item_id, run_id=run_id)
+
+
 # ------------------------------------------------------------------- possible duplicate
 def hold_possible(conn, who: Who, other_record_id: str, card: Card, *, reason: str,
                   run_id: str | None = None, run_item_id: str | None = None) -> dict:
-    """``run_id`` / ``run_item_id``: the import row it came from, so Import History and
-    Withdraw find the card, and Review's decision updates the row."""
+    """``run_id`` / ``run_item_id``: the map (or import) and its card, so deciding it in
+    Review gives that card its outcome too (writer.review)."""
     with change(conn, who, run_id=run_id) as cur:
         require_permission(cur, who, "review.decide")
         lock_record(cur, other_record_id, deleted=None)
@@ -277,4 +299,7 @@ def hold_possible(conn, who: Who, other_record_id: str, card: Card, *, reason: s
                     (other_record_id, Jsonb(payload, dumps=lambda v: json.dumps(v, default=str)),
                      who.user_id, run_id, run_item_id))
         item = cur.fetchone()["review_item_id"]
+        if run_item_id:
+            cur.execute("UPDATE directory.run_item SET outcome = 'Waiting in Review' "
+                        "WHERE run_item_id = %s AND outcome = 'Not saved'", (run_item_id,))
     return {"outcome": "held", "review_item_id": str(item), "name": card.name()}

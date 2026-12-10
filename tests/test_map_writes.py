@@ -167,6 +167,14 @@ class MapSaveTests(unittest.TestCase):
         rid = self.org(f"Delta Water Center {self.tag}", None, state="CA")
         self.assertEqual(self.saved(self.plain(f"Delta Water Center {self.tag}"))["record_id"], rid)
 
+    def test_rule_1_holds_when_more_than_200_names_share_the_first_word(self):
+        # 9 Dec 2026: the candidates were the first 200 in no order; the same name now comes first.
+        word = f"Zq{self.tag}"
+        for n in range(205):
+            self.org(f"{word} Institute of Something Rather Long Number {n:03d}", None, state="CA")
+        rid = self.org(f"{word} Lab", None, state="CA")
+        self.assertEqual(self.saved(self.plain(f"{word} Lab"))["record_id"], rid)
+
     def test_rule_2_same_name_other_state_waits_for_a_person(self):
         other = self.org(f"Delta Water Center {self.tag}", None, state="TX")
         out = self.saved(self.plain(f"Delta Water Center {self.tag}"))
@@ -174,6 +182,45 @@ class MapSaveTests(unittest.TestCase):
         self.assertIn("different state (TX)", out["reason"])
         self.assertEqual(self.get("SELECT other_record_id::text FROM directory.review_item WHERE other_record_id=%s",
                                   other)[0], other)
+
+    def test_a_card_held_for_review_shows_the_decision_taken_there_on_the_map(self):
+        # 9 Dec 2026: the Review card is linked to the map's card (run_item).
+        from src.map_agent.pg_run_store import PgRunStore
+        from src.map_agent.review import mark_saved
+        from src.review import directory_review as dr
+        maps = PgRunStore(URL, namespace=f"test:{uuid.uuid4()}")
+        job = maps.create("Delta map")
+        name = f"Delta Water Center {self.tag}"
+        other = self.org(name, None, state="TX")
+        card = self.plain(name)
+        maps.update(job, result={"entities": {"actor": [dict(card)]}})
+        out = mw.save([("actor", card, "Water")], map_id=job, map_name="Delta map")[0]
+        held = {"outcome": out["outcome"], "reason": out["reason"]}
+        maps.edit_result(job, lambda r, w: mark_saved(r, w, name, "", "actor", held))  # as the route does
+        run_item = self.get("SELECT run_item_id::text, outcome FROM directory.run_item WHERE run_id=%s",
+                            str(uuid.UUID(job)))
+        self.assertEqual(run_item[1], "Waiting in Review")
+        item = self.get("SELECT review_item_id::text, run_item_id::text FROM directory.review_item "
+                        "WHERE other_record_id=%s", other)
+        self.assertEqual(item[1], run_item[0])
+
+        connect = lambda: psycopg.connect(URL, options="-c search_path=directory,extensions,public")
+        with patch.object(dr, "get_connection", side_effect=connect), \
+                patch("src.directory_writes.get_connection", side_effect=connect), \
+                patch.object(dr, "current_user_id", return_value=self.user):
+            store = dr.DirectoryReviewStore()
+            self.assertTrue(store.get(item[0])["run_group_key"].endswith(str(uuid.UUID(job))))
+            dr.decide(store, item[0], decision_kind="new", confirmed=True)
+        outcome, rid = self.get("SELECT outcome, saved_record_id::text FROM directory.run_item "
+                                "WHERE run_item_id=%s", run_item[0])
+        self.assertEqual(outcome, "Saved")
+        shown = maps.get(job)["result"]["entities"]["actor"][0]["_db_save"]
+        self.assertEqual((shown["outcome"], shown["record_id"]), ("directory", rid))
+        self.assertIn("Decided in Review Results", shown["reason"])
+        # Anything the map writes later never undoes the decision.
+        maps.edit_result(job, lambda r, w: (r, w))
+        self.assertEqual(self.get("SELECT outcome FROM directory.run_item WHERE run_item_id=%s", run_item[0])[0],
+                         "Saved")
 
     def test_rule_3_the_same_address_is_the_same_record_whatever_the_name(self):
         rid = self.org(f"Coastal Lab {self.tag}", f"https://lab.coast{self.tag}.edu/")

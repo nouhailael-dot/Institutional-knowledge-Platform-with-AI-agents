@@ -143,12 +143,18 @@ class Matcher:
         parents = {core_name(p) for p in [*(payload.get("parents") or []), payload.get("parent_name")]
                    if core_name(p)}
         token = _first_token(payload.get("name"))
+        # 9 Dec 2026: the same name always comes first, then the names closest in length,
+        # so a common first word ("University") can never push it past the limit.
+        typed = [" ".join(str(n).split()).casefold() for n in names if str(n or "").strip()]
         candidates = self._rows(
             "SELECT o.record_id::text, o.name, r.status, COALESCE(o.other_names, ARRAY[]::text[]), "
             f"o.state FROM organization o JOIN record r ON r.record_id = o.record_id "
-            f"WHERE {_NOT_MERGED} AND (o.name ILIKE %s OR "
+            f"WHERE {_NOT_MERGED} AND (o.name ILIKE %s OR lower(o.name) = ANY(%s) OR "
             "EXISTS (SELECT 1 FROM unnest(COALESCE(o.other_names, ARRAY[]::text[])) a "
-            "WHERE a ILIKE %s)) LIMIT 200", (f"%{token}%", f"%{token}%")) if token else []
+            "WHERE a ILIKE %s OR lower(a) = ANY(%s))) "
+            "ORDER BY (lower(o.name) = ANY(%s)) DESC, abs(length(o.name) - %s), o.name LIMIT 200",
+            (f"%{token}%", typed, f"%{token}%", typed, typed,
+             len(str(payload.get("name") or "")))) if token else []
         same_name = [r for r in candidates
                      if wanted & {core_name(r[1]), *(core_name(a) for a in r[3])}]
         same_state = [r for r in same_name if not state or not r[4] or r[4].strip().upper() == state]
@@ -220,10 +226,13 @@ class Matcher:
         token = _first_token(payload.get("name"))
         if not token:
             return {"kind": "new"}
+        typed = " ".join(str(payload.get("name") or "").split()).casefold()
         rows = self._rows(
             "SELECT e.record_id::text, e.name, e.start_date::text FROM event e "
             f"JOIN record r ON r.record_id = e.record_id WHERE {_NOT_MERGED} "
-            "AND e.name ILIKE %s LIMIT 200", (f"%{token}%",))
+            "AND (e.name ILIKE %s OR lower(e.name) = %s) "
+            "ORDER BY (lower(e.name) = %s) DESC, abs(length(e.name) - %s), e.name LIMIT 200",
+            (f"%{token}%", typed, typed, len(typed)))
         best: tuple[float, tuple] | None = None
         for row in rows:
             same_day = bool(start and row[2] and row[2][:10] == start)

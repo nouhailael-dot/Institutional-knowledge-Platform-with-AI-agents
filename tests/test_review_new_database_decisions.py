@@ -1,0 +1,164 @@
+"""Review's decisions on the new database, as Nouhaila checked them on 9 Dec 2026, run on
+the merged store (``src/review/directory_review.py`` with ``writer/review.py``).
+
+Ported from her ``tests/test_review_new_database.py`` (written for ``pg_store``) at the
+merge of 10 Dec 2026: Park adds the record Parked and Verify or Reject later decides that
+same record; the page's unchanged form is not an edit; the region follows from the state;
+a run's card gives its run_item the outcome. Throwaway local database only
+(WRITER_TEST_DATABASE_URL), never the new Supabase project or the live one.
+"""
+import os
+import unittest
+import uuid
+from unittest.mock import patch
+
+import psycopg
+
+from src.review import directory_review as dr
+from src.review.store import ReviewConflict, ReviewValidationError
+from writer import Who
+from writer import agent as wa
+from writer import save as ws
+
+URL = os.environ.get("WRITER_TEST_DATABASE_URL", "")
+
+
+@unittest.skipUnless(URL, "WRITER_TEST_DATABASE_URL is not set")
+class ParkedAndRunCardTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if "supabase" in URL:
+            raise RuntimeError("These tests run on a local throwaway database only.")
+        cls.db = psycopg.connect(URL, autocommit=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db.close()
+
+    def setUp(self):
+        self.tag = uuid.uuid4().hex[:8]
+        self.user = self.account("editor")
+        self.acting_as = self.user
+        connect = lambda: psycopg.connect(URL)  # noqa: E731
+        for p in (patch.object(dr, "get_connection", side_effect=connect),
+                  patch("src.directory_writes.get_connection", side_effect=connect),
+                  patch.object(dr, "current_user_id", side_effect=lambda: self.acting_as),
+                  patch("src.directory_writes.current_user_id", side_effect=lambda: self.acting_as)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.store = dr.DirectoryReviewStore()
+
+    # -- fixtures ------------------------------------------------------------------------
+    def account(self, role):
+        uid = str(uuid.uuid4())
+        self.db.execute("INSERT INTO auth.users (id) VALUES (%s)", (uid,))
+        self.db.execute("INSERT INTO directory.app_user (user_id, email, full_name, role, status) "
+                        "VALUES (%s, %s, 'Review Tester', %s, 'Active')", (uid, f"{uid}@test.invalid", role))
+        return uid
+
+    def card(self):
+        return ws.Card(record_type="organization",
+                       columns={"name": f"Phosphate Lab {self.tag}", "city": "Bartow", "state": "FL",
+                                "category": "University / Academic Institution"},
+                       origin="Explore and Map", sector="Agriculture",
+                       sources=[ws.Source(url="https://example.org/lab", supports="its page")],
+                       source_ref="map:test", note="Explore and Map: Florida phosphate")
+
+    def held_new(self, **kwargs):
+        with psycopg.connect(URL) as conn:
+            return wa.hold_new(conn, Who.named_agent("Explore and Map"), self.card(),
+                               owner_user_id=self.user, **kwargs)["review_item_id"]
+
+    def decide(self, cid, kind, **extra):
+        return dr.decide(self.store, cid, decision_kind=kind, confirmed=True, **extra)
+
+    def one(self, sql, *params):
+        return self.db.execute(sql, params).fetchone()
+
+    def records_named(self):
+        return self.one("SELECT count(*) FROM directory.record WHERE name = %s", f"Phosphate Lab {self.tag}")[0]
+
+    # -- Park ----------------------------------------------------------------------------
+    def test_park_adds_a_parked_record_and_verify_later_decides_that_same_record(self):
+        cid = self.held_new()
+        rid = self.decide(cid, "defer")["canonical_entity_id"]
+        self.assertEqual(self.one("SELECT status FROM directory.record WHERE record_id=%s", rid)[0], "Parked")
+        self.assertEqual(self.one("SELECT region FROM directory.organization WHERE record_id=%s", rid)[0],
+                         "Southeast")                         # from its state, FL
+        listed = self.store.list(status="parked", search=self.tag)
+        self.assertEqual([c["candidate_id"] for c in listed["candidates"]], [cid])
+        self.assertEqual(self.store.list(status="pending_review", search=self.tag)["candidates"], [])
+        with self.assertRaises(ReviewValidationError):
+            self.decide(cid, "same_existing", target_id=rid)
+        self.decide(cid, "new")
+        self.assertEqual(self.records_named(), 1)               # never added twice
+        self.assertEqual(self.one("SELECT status FROM directory.record WHERE record_id=%s", rid)[0], "Verified")
+        self.assertEqual([r[0] for r in self.db.execute(
+            "SELECT action FROM directory.decision WHERE record_id=%s ORDER BY decided_at", (rid,))],
+            ["Park", "Verify"])
+        self.assertEqual(self.store.get(cid)["status"], "approved")
+        with self.assertRaises(ReviewConflict):
+            self.decide(cid, "new")
+
+    def test_a_parked_card_is_verified_with_the_page_form_unchanged_but_not_edited(self):
+        cid = self.held_new()
+        rid = self.decide(cid, "defer")["canonical_entity_id"]
+        form = dict(self.store.get(cid)["reviewed_payload"])
+        with self.assertRaises(ReviewValidationError):
+            self.decide(cid, "new", edited_payload={**form, "location_city": "Tampa"})
+        self.decide(cid, "new", edited_payload=form)
+        self.assertEqual(self.one("SELECT status, city FROM directory.record JOIN directory.organization "
+                                  "USING (record_id) WHERE record_id=%s", rid), ("Verified", "Bartow"))
+
+    def test_park_then_reject_rejects_the_parked_record(self):
+        cid = self.held_new()
+        rid = self.decide(cid, "defer")["canonical_entity_id"]
+        self.decide(cid, "reject", rejection_reason="Not relevant to GHUS sectors")
+        self.assertEqual(self.one("SELECT status FROM directory.record WHERE record_id=%s", rid)[0], "Rejected")
+        self.assertEqual(self.store.get(cid)["status"], "rejected_by_reviewer")
+
+    # -- the other decisions -----------------------------------------------------------------
+    def test_verify_adds_the_record_with_its_region_decision_and_source(self):
+        cid = self.held_new()
+        rid = self.decide(cid, "new")["canonical_entity_id"]
+        self.assertEqual(self.one("SELECT status, origin, source_ref FROM directory.record WHERE record_id=%s", rid),
+                         ("Verified", "Explore and Map", "map:test"))
+        self.assertEqual(self.one("SELECT region, primary_sector FROM directory.organization WHERE record_id=%s",
+                                  rid), ("Southeast", "Agriculture"))
+        self.assertEqual(self.one("SELECT action, review_item_id::text FROM directory.decision WHERE record_id=%s",
+                                  rid), ("Verify", cid))
+        self.assertEqual(self.one("SELECT count(*) FROM directory.record_source WHERE record_id=%s", rid)[0], 1)
+
+    def test_reject_without_a_reason_says_so(self):
+        cid = self.held_new()
+        self.decide(cid, "reject")
+        self.assertEqual(self.records_named(), 0)
+        self.assertEqual(self.one("SELECT reason FROM directory.decision WHERE review_item_id=%s", cid)[0],
+                         "No reason given")
+
+    def test_a_card_from_a_run_gives_its_run_item_the_outcome(self):
+        req = self.one("INSERT INTO directory.request (kind, title) VALUES ('Data Feed import', 'Test import') "
+                       "RETURNING request_id")[0]
+        run = self.one("INSERT INTO directory.run (request_id) VALUES (%s) RETURNING run_id", req)[0]
+        ri = self.one("INSERT INTO directory.run_item (run_id, record_type, payload) "
+                      "VALUES (%s, 'organization', '{}') RETURNING run_item_id", run)[0]
+        cid = self.held_new(run_id=str(run), run_item_id=str(ri))
+        self.assertEqual(self.one("SELECT outcome FROM directory.run_item WHERE run_item_id=%s", ri)[0],
+                         "Waiting in Review")
+        self.assertTrue(self.store.get(cid)["run_group_key"].endswith(str(run)))
+        rid = self.decide(cid, "new")["canonical_entity_id"]
+        self.assertEqual(self.one("SELECT outcome, saved_record_id::text FROM directory.run_item "
+                                  "WHERE run_item_id=%s", ri), ("Saved", rid))
+
+    def test_a_viewer_cannot_decide(self):
+        cid = self.held_new()
+        self.acting_as = self.account("viewer")
+        with self.assertRaises(Exception):
+            self.decide(cid, "new")
+        self.acting_as = self.user
+        self.assertEqual(self.store.get(cid)["status"], "pending_review")
+        self.assertEqual(self.records_named(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

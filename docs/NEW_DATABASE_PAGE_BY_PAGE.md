@@ -341,12 +341,12 @@ the Dashboard shows the whole cost for the first time.
 | Page | Status on the branch | Waits for |
 |---|---|---|
 | Ask COMPASS | **Done** | - |
-| Ecosystem Directory | Lists **done** | the writer (buttons), accounts |
-| Explore and Map | Reading **done** | the writer (Save), maps into `request`/`run`/`run_item` |
+| Ecosystem Directory | Lists and buttons **done** (8 Dec) | accounts |
+| Explore and Map | Reading, Save and the maps' store **done** (8 Dec) | - |
 | Monitor and Update | To do | the agents writing the new tables |
-| Review Results | To do | new reader, the writer, the missing review kinds |
+| Review Results | New records and possible duplicates **done** (9 Dec) | the four agent card kinds, with the agents |
 | Data Feed | Matching **done** | the writer, `stage_import` and Light Pull writing the new tables, two `run_item` outcomes, where the files go |
-| Dashboard | To do (small) | accounts in the new project; then a short rewrite |
+| Dashboard | **Done** (8 Dec) | - |
 | Accounts | To do | accounts in the new project (`compass` -> `app_user`, `role`, `notification`, `audit`, `usage`) |
 
 **Three places outside the database, all to end:** the maps' SQLite file, Review's SQLite

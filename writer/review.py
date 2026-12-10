@@ -12,7 +12,11 @@ choosing it.
         add_new        a new record, Verified (writer.save.add_record)
         same_as        it is a record already there: its empty fields are filled
                        (writer.save.fill_record), nothing overwritten
-        reject, park   no record; the card is closed or set aside
+        reject         no record (a card parked earlier: its record is set to Rejected)
+        park           a New record card: added to the Directory as Parked, and the card
+                       waits with it; Verify or Reject later decides that same record, so
+                       it is never added twice (Nouhaila, 9 Dec 2026). Any other card is
+                       set aside, counted apart
         edit_card      the values the card proposes, changed before deciding
     decide_value       New value: use the proposed value, or keep the current one
     confirm_category   Category doubt: the organization's category (and type)
@@ -68,6 +72,32 @@ def _close(cur, item: dict, status: str, *, run_outcome: str | None = None,
                     (run_outcome, saved_record_id, note, item["run_item_id"]))
 
 
+def _parked_record(item: dict) -> bool:
+    """A New record card parked earlier: its record is already in the Directory, Parked."""
+    return item["kind"] == "New record" and bool(item.get("record_id"))
+
+
+def _decide_parked(cur, who: Who, item: dict, status: str, action: str, *,
+                   notes: str | None = None, reason: str | None = None) -> dict:
+    """Verify or Reject the record a parked card added: that same record, never a second."""
+    record = lock_record(cur, item["record_id"])
+    if record["status"] != status:
+        cur.execute("UPDATE directory.record SET status = %s WHERE record_id = %s",
+                    (status, record["record_id"]))
+    decision_id = add_decision(cur, record_id=record["record_id"], action=action, who=who,
+                               reason=reason, notes=clean_text(notes, 2000) or None,
+                               review_item_id=str(item["review_item_id"]))
+    verified = status == "Verified"
+    _close(cur, item, "Approved" if verified else "Rejected",
+           run_outcome="Saved" if verified else "Rejected",
+           saved_record_id=record["record_id"] if verified else None,
+           note="added to the Directory as Verified." if verified else reason)
+    return {"record_id": str(record["record_id"]), "name": record["name"], "status":
+            "Approved" if verified else "Rejected", "record_status": status,
+            "previous_status": record["status"], "decision_id": decision_id,
+            "review_item_id": str(item["review_item_id"])}
+
+
 def card_of(item: dict, columns: dict | None = None) -> save.Card:
     """The record a card carries, as ``writer.save`` takes it."""
     p = item.get("payload") or {}
@@ -95,6 +125,9 @@ def edit_card(conn, who: Who, review_item_id: str, columns: dict) -> dict:
     with change(conn, who) as cur:
         require_permission(cur, who, PERMISSION)
         item = _lock_item(cur, review_item_id, RECORD_CARDS)
+        if _parked_record(item):
+            raise WriterError("This card was parked as its own record, already in the Directory: "
+                              "verify or reject it, or edit the record in the Directory.")
         payload = dict(item["payload"] or {})
         card = card_of(item, columns)
         save._clean_columns(cur, card)                  # refuses a field the record type lacks
@@ -111,10 +144,13 @@ def add_new(conn, who: Who, review_item_id: str, *, notes: str | None = None) ->
     with change(conn, who) as cur:
         require_permission(cur, who, PERMISSION)
         item = _lock_item(cur, review_item_id, RECORD_CARDS)
+        if _parked_record(item):                  # parked earlier: verify that record
+            return _decide_parked(cur, who, item, "Verified", "Verify", notes=notes)
         card = card_of(item)
         if notes:
             card.note = clean_text(notes, 2000)
-        added = save.add_record(conn, who, card, review_item_id=str(item["review_item_id"]))
+        added = save.insert_record(cur, who, card, review_item_id=str(item["review_item_id"]),
+                                   run_id=item.get("run_id"))
         if card.origin == "Data Feed" and item.get("owner_user_id"):
             # The importer stays its owner, as on the live platform; the person who
             # verified it is in its decision (and created_by).
@@ -131,14 +167,17 @@ def same_as(conn, who: Who, review_item_id: str, target_record_id: str | None = 
     with change(conn, who) as cur:
         require_permission(cur, who, PERMISSION)
         item = _lock_item(cur, review_item_id, RECORD_CARDS)
+        if _parked_record(item):
+            raise WriterError("This card was parked as its own record: verify or reject it.")
         target = target_record_id or item.get("other_record_id")
         if not target:
             raise WriterError("Choose the record it is the same as.")
         card = card_of(item)
         if notes:
             card.note = clean_text(notes, 2000)
-        filled = save.fill_record(conn, who, str(target), card,
-                                  review_item_id=str(item["review_item_id"]))
+        filled = save.fill_into(cur, who, lock_record(cur, str(target)), card,
+                                review_item_id=str(item["review_item_id"]),
+                                run_id=item.get("run_id"))
         decision_id = add_decision(cur, record_id=filled["record_id"], action="Approve change",
                                    who=who, review_item_id=str(item["review_item_id"]),
                                    reason=f"Same record as {filled['name']}",
@@ -156,6 +195,9 @@ def reject(conn, who: Who, review_item_id: str, *, reason: str | None = None,
     with change(conn, who) as cur:
         require_permission(cur, who, PERMISSION)
         item = _lock_item(cur, review_item_id)
+        if _parked_record(item):                  # parked earlier: its record is rejected
+            return {**_decide_parked(cur, who, item, "Rejected", "Reject", notes=notes,
+                                     reason=reason), "reason": reason}
         action = "Reject change" if item["kind"] in ("New value", "Category doubt", "Proposal") \
             else "Reject hub" if item["kind"] == "Hub proposal" else "Reject"
         if item["kind"] == "Hub proposal" and item.get("record_id"):
@@ -178,6 +220,23 @@ def park(conn, who: Who, review_item_id: str, *, reason: str | None = None) -> d
         if item["status"] == "Parked":
             return {"review_item_id": str(item["review_item_id"]), "status": "Parked",
                     "decision_id": None, "unchanged": True}
+        if item["kind"] == "New record":
+            # Added to the Directory as Parked (with its Park decision); the card waits with
+            # it, so Verify or Reject later decides that same record.
+            card = card_of(item)
+            if reason:
+                card.note = " - ".join(x for x in (card.note, clean_text(reason, 2000)) if x)
+            added = save.insert_record(cur, who, card, status="Parked",
+                                       review_item_id=str(item["review_item_id"]),
+                                       run_id=item.get("run_id"))
+            cur.execute("UPDATE directory.review_item SET status = 'Parked', record_id = %s "
+                        "WHERE review_item_id = %s", (added["record_id"], item["review_item_id"]))
+            if item.get("run_item_id"):
+                cur.execute("UPDATE directory.run_item SET outcome = 'Saved', saved_record_id = %s, "
+                            "outcome_note = 'parked: in the Directory as Parked.' "
+                            "WHERE run_item_id = %s", (added["record_id"], item["run_item_id"]))
+            return {**added, "review_item_id": str(item["review_item_id"]), "status": "Parked",
+                    "record_id": added["record_id"]}
         decision_id = add_decision(cur, record_id=item.get("record_id"), action="Park", who=who,
                                    review_item_id=str(item["review_item_id"]),
                                    reason=clean_text(reason) or None)

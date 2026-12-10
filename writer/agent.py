@@ -188,6 +188,10 @@ def _held(cur, kind, card: save.Card, *, reason, other_record_id=None, run_id=No
                "sources": [s.__dict__ for s in card.sources], "links": [l.__dict__ for l in card.links]}
     item = _card(cur, kind, other_record_id=other_record_id, payload=payload, run_id=run_id,
                  run_item_id=run_item_id, owner_user_id=owner_user_id)
+    if run_item_id:
+        # The run's row says where it went; Review's decision gives it its outcome later.
+        cur.execute("UPDATE directory.run_item SET outcome = 'Waiting in Review' "
+                    "WHERE run_item_id = %s AND outcome = 'Not saved'", (run_item_id,))
     return {"outcome": "held", "review_item_id": item, "name": card.name()}
 
 

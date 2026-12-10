@@ -62,6 +62,40 @@
         "ghus_v2_datafeed_test"
       ],
       "port": 8033
+    },
+    {
+      "name": "compass-copy-test",
+      "runtimeExecutable": "/usr/bin/env",
+      "runtimeArgs": [
+        "DATABASE_URL=postgresql://postgres@127.0.0.1:54317/compass_copy",
+        "DATAFEED_DATABASE_URL=postgresql://postgres@127.0.0.1:54317/compass_copy",
+        "REVIEW_ADMISSION_DATABASE_URL=postgresql://postgres@127.0.0.1:54317/compass_copy",
+        "DISCOVERY_REQUESTS_DATABASE_URL=postgresql://postgres@127.0.0.1:54317/compass_copy",
+        "MAP_RUN_DB=/private/tmp/claude-502/-Users-ghus-Desktop-um6p-rag/2aa952f3-56a2-4caa-94a1-e4d3df5edeb3/scratchpad/verifytest/runs.sqlite3",
+        "REVIEW_STORE_DB=/private/tmp/claude-502/-Users-ghus-Desktop-um6p-rag/2aa952f3-56a2-4caa-94a1-e4d3df5edeb3/scratchpad/verifytest/review.sqlite3",
+        "GHUS_DATAFEED_ORIGINALS=/private/tmp/claude-502/-Users-ghus-Desktop-um6p-rag/2aa952f3-56a2-4caa-94a1-e4d3df5edeb3/scratchpad/verifytest/originals",
+        "ANTHROPIC_API_KEY=",
+        "VOYAGE_API_KEY=",
+        "MAP_RESEARCH_ENABLED=false",
+        "/Users/ghus/Desktop/um6p-rag/.venv/bin/python",
+        "-m",
+        "uvicorn",
+        "backend.app:app",
+        "--port",
+        "8010"
+      ],
+      "port": 8010
+    },
+    {
+      "name": "compass-new-database",
+      "runtimeExecutable": "/Users/ghus/Desktop/um6p-rag/.venv/bin/python",
+      "runtimeArgs": [
+        "-m",
+        "scripts.run_new_database_local",
+        "--port",
+        "8040"
+      ],
+      "port": 8040
     }
   ]
 }

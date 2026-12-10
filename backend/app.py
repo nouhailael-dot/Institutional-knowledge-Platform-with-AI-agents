@@ -124,8 +124,8 @@ def review_source_store():
 
 def review_postgres_source():
     """Optional original-platform discovery source, always opened read-only."""
-    if os.environ.get("REVIEW_DEMO_MODE", "").strip() == "1":
-        return None
+    if os.environ.get("REVIEW_DEMO_MODE", "").strip() == "1" or on_new_database():
+        return None                 # the new database's store reads its own cards
     return PostgresReviewSource.from_environment()
 
 
@@ -2006,6 +2006,12 @@ def review_candidate_decision(candidate_id: str, payload: ReviewAdmissionRequest
             confirmed=payload.confirmed,
             ghus_notes=payload.ghus_notes,
         )
+        if decision.get("new_database"):
+            # Through the writer (writer.review): the card, the record and the decision
+            # in one transaction. Owner notifications come with the accounts move.
+            store.apply(decision)
+            _directory_changed()
+            return store.get(candidate_id)
         if decision.get("local_only"):
             # An actor update's card: what it wrote is already on the map.
             # The acknowledgement is kept in Review's own log; nothing is sent.
