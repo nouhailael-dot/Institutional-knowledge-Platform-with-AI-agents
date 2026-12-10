@@ -322,11 +322,17 @@ class DirectoryReviewStore:
                 meta["review_kind"] = PROPOSAL_KIND.get(what, "proposal")
                 pipeline = dict(p)
                 if what == "link":
-                    pipeline.update({"proposed_relationship_type": p.get("type"),
+                    # The page words a link by the old names ("funded_by"); the table's are
+                    # "funded by".
+                    pipeline.update({"proposed_relationship_type": str(p.get("type") or "").replace(" ", "_"),
                                      "subject_actor_id": p.get("from_record_id")})
                     meta["candidate_name"] = p.get("other_name")
                 if what == "hub membership":
                     pipeline["proposal"] = "membership"
+                    pipeline["deterministic_evidence"] = {"sector_code": p.get("sector"),
+                                                          "distance_miles": p.get("distance_miles"),
+                                                          "radius_miles": p.get("radius_miles")}
+                    meta["proposed_hub_name"] = p.get("hub_name")
                 meta["pipeline"] = pipeline
                 if p.get("source_url"):
                     evidence = [{"url": p["source_url"], "supports": what or "", "evidence_type": ""}]

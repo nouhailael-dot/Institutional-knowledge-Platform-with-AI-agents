@@ -32,8 +32,10 @@ Update requests (10 Dec 2026): several organizations or a group, once or on a sc
 saved as "Update request" rows (``directory_request_store``) and planned organization by
 organization with the same rules (``choose_organizations``).
 
-Not here yet, and said so in the answers: related organisations, Category Type proposals and
-hub reassessment.
+Proposals beyond the fields (10 Dec 2026, ``directory_proposals``): the organizations its
+checked values name (a link card when exactly one is in the Directory), a Category Type for an
+organization with none (a New value card), and its hubs reassessed (a hub membership card for
+a sector it has no hub in). Each waits in Review; none is written here.
 """
 from __future__ import annotations
 
@@ -47,6 +49,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from agents.collection import actor_updates as au
+from agents.collection import directory_proposals as dp
 
 ROOT = au.ROOT
 REPO = ROOT.parent
@@ -61,8 +64,7 @@ LOCATION = ("city", "state", "country")
 NOT_YET = {
     "deep_unverified": ("A Deep Pull runs on organizations GHUS has verified. Verify this one "
                         "in Review first; the Deep Pull is offered afterwards."),
-    "related": "Related organisations are not listed on the new database yet.",
-    "hubs": "Hub membership is checked again once hub detection is on the new database.",
+    "deep_hubs": "A Deep Pull reads its items only; hub membership is checked by a Light update.",
 }
 # Where a verified Deep Pull is kept on the new database, said wherever it is verified.
 DEEP_KEPT = ("The new database has no field for Deep Pull items yet, so a verified Deep Pull "
@@ -336,7 +338,7 @@ def plan_update(cur, *, actor_id: str, topic_code: str | None = None, scope: str
                   "funding or projects; then public registers and the web for what is still "
                   "missing. " + access["fallback"]),
         "can_check": bool(to_read),
-        "hubs": {"proposals": [], "note": NOT_YET["hubs"]},
+        "hubs": dp.assess_hubs(cur, org),
         "access": access,
     }
     plan["summary"] = au.describe(plan)
@@ -351,7 +353,7 @@ def _deep_plan(cur, plan: dict, org: dict, *, fields, limits: dict, runs_dir: Pa
     plan.update({"ok": True, "schema": schema, "schema_size": len(schema), "fields": [],
                  "skipped": [], "can_check": False,
                  "cost": cost_estimate(cur, limits, runs_dir=runs_dir),
-                 "hubs": {"proposals": [], "note": NOT_YET["hubs"]}, "kept": DEEP_KEPT})
+                 "hubs": {"proposals": [], "note": NOT_YET["deep_hubs"]}, "kept": DEEP_KEPT})
     if not plan["deep"]["permitted"]:
         plan["refusal"] = plan["deep"]["reason"]
     elif not schema:
@@ -465,6 +467,10 @@ def check_update(cur, *, actor_id: str, topic_code: str | None = None, scope: st
                 texts=dict(getattr(read, "texts", {}) or {}), topic=topic_name)
     except Exception as exc:  # noqa: BLE001 - the fields stand without it; say so
         description = {"skipped": f"No description was written: {type(exc).__name__}"}
+    related, related_error, proposed_type, type_error = [], None, None, None
+    if not deep:                                # within the same client and cost cap
+        related, related_error = dp.related_of(cur, client, org, findings)
+        proposed_type, type_error = dp.type_of(cur, client, org, read)
     spent = round(float(meter.spent_usd), 4)
     schema = plan["schema"]
     others = (deep_current(cur, org["record_id"]) if deep else
@@ -485,6 +491,8 @@ def check_update(cur, *, actor_id: str, topic_code: str | None = None, scope: st
         "applied_run_id": None, "written_fields": [],
         "description_proposal": description if description and description.get("text") else None,
         "description_written": False, "steps": steps, "tried": au.tried_sources(steps),
+        "related": related, "type_proposal": proposed_type, "hubs": plan.get("hubs"),
+        "proposals_written": False,
     }
     Path(runs_dir).mkdir(parents=True, exist_ok=True)
     _check_path(runs_dir, check_id).write_text(json.dumps(record, default=str, indent=1),
@@ -499,9 +507,12 @@ def check_update(cur, *, actor_id: str, topic_code: str | None = None, scope: st
             "deep_check": deep_check, "sources": record["sources"], "attempts": attempts,
             "findings": [au.public(f) for f in findings], "unread": [au.public(f) for f in unread],
             "tried": record["tried"], "counts": au.counts_of(findings), "cost_usd": spent,
-            "model": model, "related": [], "related_error": NOT_YET["related"],
-            "type_proposal": None, "type_error": None, "description": description,
-            "proposals": 1 if record["description_proposal"] else 0,
+            "model": model, "related": related, "related_error": related_error,
+            "type_proposal": proposed_type, "type_error": type_error, "description": description,
+            "proposals": (sum(1 for r in related if r.get("status") == "on_map")
+                          + len((plan.get("hubs") or {}).get("proposals") or ())
+                          + (1 if proposed_type else 0)
+                          + (1 if record["description_proposal"] else 0)),
             "writes": writes, "error": read.error}
 
 
@@ -707,7 +718,10 @@ def apply_check(conn, check_id: str, *, owner: str | None = None, runs_dir: Path
                and f["field"] not in done]
     description_due = bool(record.get("description_proposal")) and not record.get(
         "description_written")
-    if not pending and not description_due:
+    proposals_due = not record.get("proposals_written") and bool(
+        any(r.get("status") == "on_map" for r in record.get("related") or ())
+        or (record.get("hubs") or {}).get("proposals") or record.get("type_proposal"))
+    if not pending and not description_due and not proposals_due:
         return {"ok": True, "check_id": check_id, "run_id": record.get("applied_run_id"),
                 "results": [], "note": "Everything in this check was already written."}
     if record.get("applied_run_id"):
@@ -772,6 +786,12 @@ def apply_check(conn, check_id: str, *, owner: str | None = None, runs_dir: Path
             record["description_written"] = True
         except (WriterError, DatabaseError) as exc:
             results.append({"field": "description", "written": False, "error": str(exc)[:300]})
+    proposals = []
+    if proposals_due:
+        proposals = dp.raise_proposals(conn, who, record, run_id=run_id, run_item_id=run_item_id,
+                                       owner=owner)
+        cards += sum(1 for p in proposals if p["action"] in ("raised", "already_waiting"))
+        record["proposals_written"] = not any(p["action"] == "failed" for p in proposals)
     failed = [r for r in results if not r.get("written")
               and r.get("error") and "does not fit" not in r["error"]]
     _finish(conn, record, run_id, run_item_id, results, cards, failed)
@@ -785,7 +805,7 @@ def apply_check(conn, check_id: str, *, owner: str | None = None, runs_dir: Path
             "counts": counts, "failed": len(failed),
             "error": (f"{len(failed)} field(s) failed; apply the same check again to retry them."
                       if failed else None),
-            "proposals": [], "location": None, "review_items": cards}
+            "proposals": proposals, "location": None, "review_items": cards}
 
 
 # ------------------------------------------------------------------ update requests

@@ -160,8 +160,35 @@ class ParkedAndRunCardTests(unittest.TestCase):
         self.assertEqual(self.records_named(), 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_link_and_hub_cards_read_as_the_page_words_them(self):
+        def record(kind, name, status):
+            rid = str(uuid.uuid4())
+            self.db.execute("INSERT INTO directory.record (record_id, record_type, name, origin, status) "
+                            "VALUES (%s, %s, %s, 'Manual', %s)", (rid, kind, name, status))
+            self.db.execute(f"INSERT INTO directory.{kind} (record_id, name) VALUES (%s, %s)", (rid, name))
+            return rid
+
+        lab = record("organization", f"Link Lab {self.tag}", "Verified")
+        fund = record("organization", f"Link Fund {self.tag}", "Verified")
+        hub = record("hub", f"Link Hub {self.tag}", "Approved")
+        who = Who.named_agent("Updating agent")
+        link = wa.propose(self.db, who, lab, "link", {
+            "type": "funded by", "from_record_id": lab, "to_record_id": fund, "other_record_id": fund,
+            "other_name": f"Link Fund {self.tag}", "source_url": "https://example.org/funders"},
+            owner_user_id=self.user)["review_item_id"]
+        member = wa.propose(self.db, who, lab, "hub membership", {
+            "hub_record_id": hub, "hub_name": f"Link Hub {self.tag}", "sector": "WATER",
+            "distance_miles": 12.5, "radius_miles": 50.0}, owner_user_id=self.user)["review_item_id"]
+        meta = self.store.get(link)["agent_metadata"]
+        self.assertEqual((meta["review_kind"], meta["pipeline"]["proposed_relationship_type"]),
+                         ("relationship_review", "funded_by"))       # review.js LINK_WORDS
+        self.assertEqual((meta["candidate_name"], meta["pipeline"]["subject_actor_id"], meta["entity_id"]),
+                         (f"Link Fund {self.tag}", lab, lab))
+        meta = self.store.get(member)["agent_metadata"]
+        self.assertEqual((meta["review_kind"], meta["pipeline"]["proposal"], meta["proposed_hub_name"]),
+                         ("hub_assignment", "membership", f"Link Hub {self.tag}"))
+        self.assertEqual(meta["pipeline"]["deterministic_evidence"],
+                         {"sector_code": "WATER", "distance_miles": 12.5, "radius_miles": 50.0})
 
 
 class RunGroupTests(unittest.TestCase):
@@ -182,3 +209,7 @@ class RunGroupTests(unittest.TestCase):
         self.assertEqual(run_name(find[1], find[0]), "Desalination pilots")
         self.assertEqual(run_type_of(update[0], "actor", update[1]), "actor_updates")
         self.assertEqual(run_type_of(feed[0], "actor", feed[1]), "data_feed")
+
+
+if __name__ == "__main__":
+    unittest.main()

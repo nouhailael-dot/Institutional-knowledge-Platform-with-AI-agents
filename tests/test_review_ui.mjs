@@ -1746,3 +1746,11 @@ test('a Deep Pull waits as one record, box by box, for Verify, Edit or Reject', 
   assert.match(component, /actor-checks\/\$\{deepHere\.check\.check_id\}\/reject/);
   assert.match(component, /\/deep-pull`\)/);
 });
+
+test('a card that edits nothing is never blocked by an empty name (new database, 10 Dec 2026)', () => {
+  // A link, hub or new-value card on the new database: no field is editable.
+  assert.deepEqual(validateReviewDraft({entity_type: 'actor', editable_fields: []}, {}), {});
+  // A card whose name can be edited still needs one.
+  assert.deepEqual(validateReviewDraft({entity_type: 'actor', editable_fields: ['name']}, {name: ' '}),
+    {name: 'Required.'});
+});

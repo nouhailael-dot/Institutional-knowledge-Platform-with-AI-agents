@@ -1135,7 +1135,10 @@ export function decisionOptions(entityType, candidate = null) {
 export function validateReviewDraft(candidate, draft) {
   const errors = {};
   const payload = editableReviewPayload(candidate, draft);
+  // Only what the card lets a person edit can be missing: a link, hub or new-value card
+  // on the new database edits nothing, so its record's name is never "required" (10 Dec 2026).
   ["name", ...(candidate?.entity_type === "person" ? ["affiliation", "role"] : [])]
+    .filter(field => (candidate?.editable_fields || []).includes(field))
     .forEach(field => {
       if (!String(payload[field] ?? "").trim()) errors[field] = "Required.";
     });
