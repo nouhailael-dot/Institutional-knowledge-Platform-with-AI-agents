@@ -44,6 +44,16 @@ NOT_ON_NEW_DATABASE = ("Requests do not run on the new database yet; they come w
                        "runner. Checking and updating one organization works now.")
 
 
+def _owner(owner: str | None) -> list[str]:
+    """``--owner``: on the new database, the account a request or a check belongs to (only
+    that person sees and changes it). Nothing on the old tables, which keep their own."""
+    if not owner or not on_new_database():
+        return []
+    if not _UUID.match(str(owner)):
+        raise DiscoveryBridgeError("unknown account", rejected=True)
+    return ["--owner", str(owner)]
+
+
 def on_new_database() -> bool:
     from src.db import DATABASE_SCHEMA
     return DATABASE_SCHEMA == "directory"
@@ -394,22 +404,24 @@ class DiscoveryBridge:
 
     # --------------------------------------------------------------- writes
     @_invalidates_lists
-    def create(self, draft: dict[str, Any]) -> dict[str, Any]:
-        return self._call(["create", "--json", json.dumps(draft), "--live"])
+    def create(self, draft: dict[str, Any], *, owner: str | None = None) -> dict[str, Any]:
+        return self._call(["create", "--json", json.dumps(draft), *_owner(owner), "--live"])
 
     @_invalidates_lists
-    def change(self, subscription_id: str, action: str) -> dict[str, Any]:
+    def change(self, subscription_id: str, action: str, *,
+               owner: str | None = None) -> dict[str, Any]:
         if action not in ACTIONS:
             raise DiscoveryBridgeError(f"unknown action {action!r}", rejected=True)
-        return self._call([action, subscription_id, "--live"])
+        return self._call([action, subscription_id, *_owner(owner), "--live"])
 
     @_invalidates_lists
-    def set_end_date(self, subscription_id: str, end_date: str) -> dict[str, Any]:
+    def set_end_date(self, subscription_id: str, end_date: str, *,
+                     owner: str | None = None) -> dict[str, Any]:
         """Extend or shorten a recurring request; the saved schedule stands until this succeeds."""
         if not _UUID.match(subscription_id or ""):
             raise DiscoveryBridgeError("unknown request", rejected=True)
         return self._call(["end-date", subscription_id, "--json",
-                           json.dumps({"end_date": end_date}), "--live"])
+                           json.dumps({"end_date": end_date}), *_owner(owner), "--live"])
 
     @_invalidates_lists
     def run_now(self, subscription_id: str, user: str | None = None) -> dict[str, Any]:
@@ -606,19 +618,22 @@ class DiscoveryBridge:
                           module="agents.collection.actor_updates")
 
     @_invalidates_lists
-    def create_update_request(self, draft: dict[str, Any]) -> dict[str, Any]:
-        return self._call(["request-create", "--json", json.dumps(draft), "--live"],
+    def create_update_request(self, draft: dict[str, Any], *,
+                              owner: str | None = None) -> dict[str, Any]:
+        return self._call(["request-create", "--json", json.dumps(draft), *_owner(owner),
+                           "--live"],
                           module="agents.collection.actor_updates",
                           extra_env={"ACTOR_UPDATE_WRITES_ENABLED": "true"})
 
     @_invalidates_lists
-    def change_update_request(self, subscription_id: str, action: str) -> dict[str, Any]:
+    def change_update_request(self, subscription_id: str, action: str, *,
+                              owner: str | None = None) -> dict[str, Any]:
         if action not in ACTIONS:
             raise DiscoveryBridgeError(f"unknown action {action!r}", rejected=True)
         if not _UUID.match(subscription_id or ""):
             raise DiscoveryBridgeError("unknown request", rejected=True)
         return self._call(["request-status", "--id", subscription_id, "--action", action,
-                           "--live"], module="agents.collection.actor_updates",
+                           *_owner(owner), "--live"], module="agents.collection.actor_updates",
                           extra_env={"ACTOR_UPDATE_WRITES_ENABLED": "true"})
 
     @_invalidates_lists
@@ -634,10 +649,7 @@ class DiscoveryBridge:
             arguments += ["--edits-json", json.dumps(edits)]
         if reviewer:
             arguments += ["--reviewer", reviewer]
-        if owner and on_new_database():
-            if not _UUID.match(str(owner)):
-                raise DiscoveryBridgeError("unknown account", rejected=True)
-            arguments += ["--owner", str(owner)]
+        arguments += _owner(owner)
         return self._call(arguments, module="agents.collection.actor_updates", timeout=600,
                           extra_env={"ACTOR_UPDATE_WRITES_ENABLED": "true"})
 

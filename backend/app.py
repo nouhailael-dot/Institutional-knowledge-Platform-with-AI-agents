@@ -2166,7 +2166,8 @@ def discovery_preview(draft: DiscoveryDraft):
 
 @app.post("/api/discovery/requests")
 def discovery_create(draft: DiscoveryDraft):
-    answer = _discovery_call(discovery_bridge().create, _as_requester(draft))
+    answer = _discovery_call(lambda body: discovery_bridge().create(body, **_request_owner()),
+                             _as_requester(draft))
     created = activity.subscription_id(answer)
     activity.claim("request", created, "requested")
     activity.note(entity_type="request", entity_id=created, request_kind="discovery")
@@ -2201,7 +2202,8 @@ def discovery_end_date(subscription_id: str, change: EndDateChange):
         UUID(subscription_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="unknown request") from exc
-    return _discovery_call(discovery_bridge().set_end_date, subscription_id, change.end_date)
+    return _discovery_call(lambda sid, end: discovery_bridge().set_end_date(
+        sid, end, **_request_owner()), subscription_id, change.end_date)
 
 
 # ------------------------------------------------------- specific actor updates
@@ -2383,11 +2385,21 @@ def discovery_update_request_plan(draft: UpdateRequestDraft):
 
 @app.post("/api/discovery/update-requests")
 def discovery_update_request_create(draft: UpdateRequestDraft):
-    answer = _discovery_call(discovery_bridge().create_update_request, _as_requester(draft))
+    answer = _discovery_call(lambda body: discovery_bridge().create_update_request(
+        body, **_request_owner()), _as_requester(draft))
     created = activity.subscription_id(answer)
     activity.claim("request", created, "requested")
     activity.note(entity_type="request", entity_id=created, request_kind="actor_update")
     return answer
+
+
+def _request_owner() -> dict:
+    """On the new database a request names the account that asked (request.owner_user_id):
+    only that person sees and changes it. Nothing on the old tables."""
+    if not on_new_database():
+        return {}
+    from src.identity import current_user_id
+    return {"owner": current_user_id()}
 
 
 def _as_requester(draft) -> dict:
@@ -2415,7 +2427,8 @@ def discovery_update_request_change(subscription_id: str, action: str):
         return answer
     if action not in ("pause", "resume", "cancel"):
         raise HTTPException(status_code=404, detail="unknown action")
-    return _discovery_call(discovery_bridge().change_update_request, subscription_id, action)
+    return _discovery_call(lambda sid, act: discovery_bridge().change_update_request(
+        sid, act, **_request_owner()), subscription_id, action)
 
 
 @app.post("/api/discovery/requests/{subscription_id}/{action}")
@@ -2426,7 +2439,8 @@ def discovery_change(subscription_id: str, action: str):
         UUID(subscription_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="unknown request") from exc
-    return _discovery_call(discovery_bridge().change, subscription_id, action)
+    return _discovery_call(lambda sid, act: discovery_bridge().change(
+        sid, act, **_request_owner()), subscription_id, action)
 
 
 @app.post("/api/review/candidates/{candidate_id}/review-item-decision")

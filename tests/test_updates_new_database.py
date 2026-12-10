@@ -56,6 +56,35 @@ class BridgeTests(unittest.TestCase):
         self.assertIn("agents.collection.actor_updates", calls[3])
         self.assertNotIn("--owner", calls[3])
 
+    def test_requests_name_their_owner_on_the_new_database_only(self):
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append(command)
+            return SimpleNamespace(stdout='{"ok": true}', returncode=0)
+
+        bridge = DiscoveryBridge(project_root=ROOT / "ghus-backend", database_url="postgresql://x/y_test",
+                                 run_command=run)
+        owner, sid = str(uuid.uuid4()), str(uuid.uuid4())
+        with patch("src.db.DATABASE_SCHEMA", "directory"):
+            bridge.create({"title": "x"}, owner=owner)
+            bridge.change(sid, "pause", owner=owner)
+            bridge.set_end_date(sid, "2027-03-01", owner=owner)
+            bridge.create_update_request({"actor_ids": []}, owner=owner)
+            bridge.change_update_request(sid, "cancel", owner=owner)
+            with self.assertRaises(DiscoveryBridgeError):
+                bridge.create({"title": "x"}, owner="not-an-account")
+        with patch("src.db.DATABASE_SCHEMA", "public"):
+            bridge.create({"title": "x"}, owner=owner)
+        for call in calls[:3]:
+            self.assertIn("agents.collection.directory_requests", call)
+        for call in calls[3:5]:
+            self.assertIn("agents.collection.directory_updates", call)
+        for call in calls[:5]:
+            self.assertEqual(call[-3:], ["--owner", owner, "--live"])
+        self.assertIn("agents.collection.discovery_requests", calls[5])
+        self.assertNotIn("--owner", calls[5])
+
     def test_the_one_off_spending_is_counted(self):
         from src import dashboard
         self.assertNotIn("One-off organization updates", dashboard.NOT_COUNTED_YET)

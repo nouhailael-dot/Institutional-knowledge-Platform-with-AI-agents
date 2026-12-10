@@ -28,6 +28,10 @@ Deep items, so a verified Deep Pull is kept with its run - the run_item's payloa
 box, its value, its page and who verified it - and Review shows the latest verified boxes.
 Only a Verified organization gets one, as before.
 
+Update requests (10 Dec 2026): several organizations or a group, once or on a schedule, are
+saved as "Update request" rows (``directory_request_store``) and planned organization by
+organization with the same rules (``choose_organizations``).
+
 Not here yet, and said so in the answers: related organisations, Category Type proposals and
 hub reassessment.
 """
@@ -59,9 +63,6 @@ NOT_YET = {
                         "in Review first; the Deep Pull is offered afterwards."),
     "related": "Related organisations are not listed on the new database yet.",
     "hubs": "Hub membership is checked again once hub detection is on the new database.",
-    "requests": ("Update requests (several organizations, or on a schedule) are not on the new "
-                 "database yet; they come with its request runner. Checking and updating one "
-                 "organization works now."),
 }
 # Where a verified Deep Pull is kept on the new database, said wherever it is verified.
 DEEP_KEPT = ("The new database has no field for Deep Pull items yet, so a verified Deep Pull "
@@ -787,6 +788,186 @@ def apply_check(conn, check_id: str, *, owner: str | None = None, runs_dir: Path
             "proposals": [], "location": None, "review_items": cards}
 
 
+# ------------------------------------------------------------------ update requests
+# "Update Existing Records" requests (10 Dec 2026): several organizations, or a group, once
+# or on a schedule. Saved as "Update request" rows with scope.mode "update"
+# (directory_request_store); the draft is checked by the old rules (au.request_options)
+# and each organization is planned exactly as a one-organization update (plan_update).
+
+_GROUP_SQL = """
+SELECT r.record_id::text AS record_id
+  FROM directory.record r JOIN directory.organization o ON o.record_id = r.record_id
+  LEFT JOIN directory.category c ON c.name = o.category
+ WHERE r.record_type = 'organization' AND r.deleted_at IS NULL AND r.merged_into IS NULL
+   AND r.status <> 'Rejected' AND COALESCE(o.website, '') <> ''
+   AND EXISTS (SELECT 1 FROM directory.sector s WHERE upper(s.code) = upper(%(sector)s)
+               AND (s.name = o.primary_sector OR s.name = ANY(COALESCE(o.other_sectors, '{}'))))
+   AND (%(category)s::text IS NULL OR c.code = %(category)s::text)
+   AND (%(state)s::text IS NULL OR upper(trim(o.state)) = upper(%(state)s::text))
+ ORDER BY o.name
+"""
+
+
+def group_organizations(cur, *, sector: str, category: str | None, state: str | None) -> list[str]:
+    """The organizations of a sector (primary or other), with a website, never merged,
+    deleted or rejected."""
+    if sector_by_code(cur, sector) is None:
+        raise au.ActorUpdateError(f"No sector with code {sector}.")
+    cur.execute(_GROUP_SQL, {"sector": sector, "category": category, "state": state})
+    return [r["record_id"] for r in cur.fetchall()]
+
+
+def choose_organizations(cur, prepared: dict, *, config: dict | None = None,
+                         today: datetime | None = None, runs_dir: Path = RUNS_DIR) -> dict:
+    """Which organizations a run updates, most gaps first, and why the others wait.
+
+    An organization with nothing missing or out of date in the request's scope is not read,
+    so it costs nothing; one whose website refuses the agent comes after every readable one;
+    the cap is applied last, so a run is spent on those that need it most."""
+    limits = au.settings(config)
+    today = today or datetime.now(UTC)
+    options = prepared["options"]
+    ids = prepared["actor_ids"] or group_organizations(
+        cur, sector=prepared["sector"], category=options.get("category"), state=prepared["state"])
+    ready, waiting, matched = [], [], 0
+    for record_id in ids:
+        org = load_organization(cur, record_id)
+        if org is None:
+            continue
+        matched += 1
+        name = org["name"]
+        if org.get("category_code") == "aggregate":
+            waiting.append({"actor_id": record_id, "name": name,
+                            "reason": "An aggregate placeholder, not an organisation; never updated."})
+            continue
+        sectors = sectors_of(cur, org)
+        topic = options.get("topic") or (sectors[0]["code"] if sectors else None)
+        plan = plan_update(cur, actor_id=record_id, topic_code=topic, scope=options["scope"],
+                           fields=options["fields"], categories=options["categories"],
+                           focus=options["focus"], config=config, today=today,
+                           runs_dir=runs_dir)
+        if not plan.get("ok"):
+            waiting.append({"actor_id": record_id, "name": name, "reason": plan.get("error")})
+            continue
+        if not plan["fields"]:
+            waiting.append({"actor_id": record_id, "name": name,
+                            "reason": "Nothing to read: every box in scope is filled and fresh."})
+            continue
+        current = current_values(cur, org, plan["schema"])
+        gaps = {f for gap in ("missing", "outdated")
+                for f in au.plan_fields(gap, plan["schema"], current, today=today,
+                                        limits=limits)[0]}
+        held = (plan.get("access") or {}).get("blocked")
+        ready.append({"actor_id": record_id, "name": name,
+                      "actor_category": org.get("category_code"),
+                      "topic": (plan.get("topic") or {}).get("code"), "boxes": len(plan["fields"]),
+                      "fields": plan["fields"], "gaps": len(gaps & set(plan["fields"])),
+                      **({"blocked_until": held["retry_after"]} if held else {})})
+    ready.sort(key=lambda a: ("blocked_until" in a, -a["gaps"], -a["boxes"], a["name"]))
+    cap = int(options["max_actors_per_run"])
+    for org in ready[cap:]:
+        waiting.append({"actor_id": org["actor_id"], "name": org["name"], "reason": (
+            f"Its website refuses automated access; it waits behind readable organizations "
+            f"until {org['blocked_until']}." if "blocked_until" in org else
+            f"Over this run's cap of {cap} organizations; it comes first next run if it still "
+            "has the most gaps.")})
+    return {"matched": matched, "chosen": ready[:cap], "waiting": waiting}
+
+
+def plan_request(cur, payload: dict, *, config: dict | None = None, runs_dir: Path = RUNS_DIR,
+                 today: datetime | None = None) -> dict:
+    """What a request would do on its first run. Free: nothing read or written."""
+    prepared = au.request_options(payload, config=config, today=(today.date() if today else None))
+    choice = choose_organizations(cur, prepared, config=config, today=today, runs_dir=runs_dir)
+    limits = au.settings(config)
+    cost = cost_estimate(cur, limits, runs_dir=runs_dir)
+    n, ceiling = len(choice["chosen"]), prepared["max_usd_per_run"]
+    per_actor = min(float(limits["max_usd_per_actor"]), ceiling)
+    expected = (min(round(cost["typical_usd"] * n, 4), ceiling)
+                if cost["typical_usd"] is not None else None)
+    reachable = min(n, int(ceiling // per_actor)) if per_actor else n
+    runs = au._runs_in_period(prepared)
+    sector = sector_by_code(cur, prepared["sector"]) if prepared["sector"] else None
+    title = au._request_title(prepared, choice["chosen"], sector["name"] if sector else None)
+    frequency = {"once": "once", "weekly": "every week", "biweekly": "every two weeks",
+                 "monthly": "every month", "quarterly": "every three months"}[prepared["cadence"]]
+    summary = (
+        f"“{title}”: re-read up to {prepared['options']['max_actors_per_run']} organization(s) "
+        f"{frequency}"
+        + (f" from {prepared['start_date']} to {prepared['end_date']} ({runs} runs)"
+           if prepared["cadence"] != "once" else f" on {prepared['start_date']}")
+        + f", each with a Light refresh. {choice['matched']} organization(s) match; {n} would be "
+        f"read on the first run, those with the most missing or out-of-date boxes first. Each "
+        f"run stops at ${ceiling:.2f}. Empty fields are filled with their page as source; a "
+        f"field that holds something else waits in Review Results as a New value.")
+    return {
+        "ok": True, "title": title, "summary": summary, "cadence": prepared["cadence"],
+        "start_date": prepared["start_date"].isoformat(),
+        "end_date": prepared["end_date"].isoformat(), "runs": runs,
+        "matched": choice["matched"], "chosen": choice["chosen"], "waiting": choice["waiting"],
+        "options": prepared["options"], "max_usd_per_run": ceiling,
+        "cost": {**cost, "per_actor_cap_usd": per_actor, "expected_usd": expected,
+                 "reachable_actors": min(reachable, n)},
+        "next_run": prepared["start_date"].isoformat(), "can_save": True, "needs_migration": None,
+    }
+
+
+def create_request(cur, payload: dict, *, owner: str | None = None, config: dict | None = None,
+                   live: bool = False, runs_dir: Path = RUNS_DIR) -> dict:
+    """Save a request (live) or say what would be saved. The request runner does the rest."""
+    from agents.collection import directory_request_store as store
+    from agents.collection.subscriptions import SubscriptionError
+
+    plan = plan_request(cur, payload, config=config, runs_dir=runs_dir)
+    prepared = au.request_options(payload, config=config)
+    scope = {"actor_ids": prepared["actor_ids"],
+             "sector_codes": [prepared["sector"]] if prepared["sector"] else [],
+             "state_code": prepared["state"], "update_options": prepared["options"],
+             "requested_by": prepared["requested_by"]}
+    try:
+        written = store.create(cur, mode=store.UPDATE, title=plan["title"], owner=owner,
+                               scope=scope, cadence=prepared["cadence"],
+                               start_date=prepared["start_date"], end_date=prepared["end_date"],
+                               budget_usd=prepared["max_usd_per_run"], live=live)
+    except SubscriptionError as exc:
+        raise au.ActorUpdateError(str(exc)) from exc
+    return {**plan, "live": written["live"], "subscription_id": written["subscription_id"]}
+
+
+def change_request(cur, request_id: str, action: str, *, owner: str | None = None,
+                   live: bool = False) -> dict:
+    from agents.collection import directory_request_store as store
+    from agents.collection.subscriptions import SubscriptionError
+
+    try:
+        written = store.change_status(cur, request_id, action, mode=store.UPDATE, owner=owner,
+                                      live=live)
+    except SubscriptionError as exc:
+        raise au.ActorUpdateError(str(exc)) from exc
+    return {"ok": True, **written}
+
+
+def list_requests(cur) -> dict:
+    """Every update request, with its next run and its runs, and the one-off updates."""
+    from agents.collection import directory_request_store as store
+
+    rows = store.load(cur, store.UPDATE)
+    runs = store.runs_for(cur, [r["request_id"] for r in rows])
+    ids = sorted({i for r in rows for i in (r.get("scope") or {}).get("actor_ids") or []})
+    names = {}
+    if ids:
+        cur.execute("SELECT record_id::text AS record_id, name FROM directory.record "
+                    "WHERE record_id::text = ANY(%s)", (ids,))
+        names = {r["record_id"]: r["name"] for r in cur.fetchall()}
+    requests = []
+    for row in rows:
+        item = store.listed(row, runs.get(str(row["request_id"]), []))
+        item["actor_names"] = sorted(names[i] for i in item["actor_ids"] if i in names)
+        item["test_sector"] = False
+        requests.append(item)
+    return {"ok": True, "requests": requests, "ready": True, "one_time": one_time_updates(cur)}
+
+
 # ------------------------------------------------------------------ the one-off list
 
 def one_time_updates(cur, *, limit: int = 30) -> list[dict]:
@@ -835,20 +1016,18 @@ def main(argv: list[str] | None = None) -> int:
     waiting = sub.add_parser("deep-pending")
     waiting.add_argument("--actor-id", required=True)
     sub.add_parser("requests")
-    # Update requests (several organizations, on a schedule) need the request runner on
-    # the new database: refused in plain words until then.
+    # Update requests: several organizations or a group, once or on a schedule (10 Dec 2026).
     for name in ("request-plan", "request-create"):
         command = sub.add_parser(name)
         command.add_argument("--json", dest="payload", required=True)
+        command.add_argument("--owner", default=None, help="the account that asks")
         command.add_argument("--live", action="store_true")
     status = sub.add_parser("request-status")
     status.add_argument("--id", required=True)
     status.add_argument("--action", required=True, choices=["pause", "resume", "cancel"])
+    status.add_argument("--owner", default=None, help="the account that asks")
     status.add_argument("--live", action="store_true")
     args = parser.parse_args(argv)
-    if args.command.startswith("request-"):
-        print(json.dumps({"ok": False, "error": NOT_YET["requests"]}))
-        return 2
     if args.command in ("reject", "deep-pending"):
         # The check files only: no page, no model, no database row.
         try:
@@ -886,8 +1065,17 @@ def main(argv: list[str] | None = None) -> int:
                                      reviewer=args.reviewer)
             elif args.command == "requests":
                 with conn.cursor() as cur:
-                    result = {"ok": True, "requests": [], "ready": True,
-                              "one_time": one_time_updates(cur)}
+                    result = list_requests(cur)
+            elif args.command.startswith("request-"):
+                with conn.transaction(), conn.cursor() as cur:
+                    if args.command == "request-plan":
+                        result = plan_request(cur, json.loads(args.payload), config=config)
+                    elif args.command == "request-create":
+                        result = create_request(cur, json.loads(args.payload), owner=args.owner,
+                                                config=config, live=args.live)
+                    else:
+                        result = change_request(cur, args.id, args.action, owner=args.owner,
+                                                live=args.live)
             else:
                 fields = list(au.PRESETS.get(args.fields) or au._split(args.fields))
                 options = dict(actor_id=args.actor_id, topic_code=args.topic, scope=args.scope,
