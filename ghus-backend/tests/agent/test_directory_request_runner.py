@@ -275,12 +275,101 @@ class RunnerTests(unittest.TestCase):
         usage = self.get("SELECT * FROM directory.usage WHERE run_id = %s", answer["run_id"])
         self.assertEqual((usage["status"], float(usage["cost_usd"])), ("complete", 2.0))
 
-    def test_events_and_people_say_they_are_not_searched_here_yet(self):
+    def test_an_event_request_holds_events_with_their_sponsor_linked(self):
+        sponsor = self.org(f"Western Water Council {self.tag}")
+        known = f"Desal Week {uuid.uuid4().hex}"
         rid = self.find_request(discovery_entity="event", discovery_options={})
-        answer = self.run_now(rid, discover=self.discover([]))
+        record = self.get("SELECT record_id FROM directory.record WHERE record_id = %s", sponsor)
+        self.assertIsNotNone(record)
+        # An event already in the Directory, same name and day.
+        eid = str(uuid.uuid4())
+        self.db.execute("INSERT INTO directory.record (record_id, record_type, name, origin, status) "
+                        "VALUES (%s, 'event', %s, 'Manual', 'Verified')", (eid, known))
+        self.db.execute("INSERT INTO directory.event (record_id, name, start_date) VALUES (%s, %s, '2027-03-04')",
+                        (eid, known))
+        fresh = f"Salinity Summit {uuid.uuid4().hex}"
+        seen = []
+        events = [
+            {"entity_type": "event", "score_band": "auto_high", "url": f"https://{self.tag}.example.org/summit",
+             "title": fresh, "fit_score": 0.8, "triage_reason": "A California water summit.",
+             "record_preview": {"title": fresh, "event_type": "summit", "start_date": "2027-05-12",
+                                "end_date": "2027-05-13", "recurring_pattern": "Annual",
+                                "location": "Fresno Convention Center", "city": "Fresno", "state": "California",
+                                "country": "USA", "website": f"https://{self.tag}.example.org/summit",
+                                "access_type": ["Paid", "Members only", "Lottery"],
+                                "thematic_focus": ["desalination", "brine"], "sector_codes": ["WATER"],
+                                "sponsoring_orgs": [f"Western Water Council {self.tag}", "Somebody Unknown"],
+                                "event_type_note": "ignored"}},
+            {"entity_type": "event", "score_band": "review", "url": "https://desal.example.org",
+             "title": known, "record_preview": {"title": known, "start_date": "2027-03-04"}},
+            {"entity_type": "actor", "score_band": "auto_high", "url": "https://not-an-event.example.org",
+             "title": "An organization", "record_preview": {"name": "An organization"}},
+        ]
+        answer = self.run_now(rid, discover=self.discover(events, seen=seen))
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(seen[0][0].entity, "event")
+        items = {i["payload"]["name"]: i for i in self.all(
+            "SELECT * FROM directory.run_item WHERE run_id = %s", answer["run_id"])}
+        self.assertEqual(set(items), {fresh, known})                 # only the events
+        self.assertEqual(items[known]["outcome"], "Duplicate")
+        new = items[fresh]
+        self.assertEqual((new["record_type"], new["outcome"]), ("event", "Waiting in Review"))
+        card = self.get("SELECT * FROM directory.review_item WHERE run_item_id = %s", new["run_item_id"])
+        columns = card["payload"]["columns"]
+        self.assertEqual((card["kind"], card["payload"]["record_type"]), ("New record", "event"))
+        self.assertEqual({k: columns.get(k) for k in ("event_type", "start_date", "frequency", "venue", "city",
+                                                      "state", "country", "access_type", "sponsors")},
+                         {"event_type": "Summit", "start_date": "2027-05-12", "frequency": "Annual",
+                          "venue": "Fresno Convention Center", "city": "Fresno", "state": "CA",
+                          "country": "United States", "access_type": ["Paid", "Members only"],
+                          "sponsors": [f"Western Water Council {self.tag}", "Somebody Unknown"]})
+        self.assertEqual([(l["type"], l["other_record_id"], l["outgoing"]) for l in card["payload"]["links"]],
+                         [("sponsors", sponsor, False)])
+        self.assertIn("Somebody Unknown", card["payload"]["note"])
+        self.assertIsNone(self.get("SELECT 1 FROM directory.record WHERE name = %s", fresh))   # held, not added
         run = self.get("SELECT * FROM directory.run WHERE run_id = %s", answer["run_id"])
-        self.assertIn("Events and people", run["error"])
-        self.assertIsNone(self.get("SELECT 1 FROM directory.usage WHERE run_id = %s", answer["run_id"]))
+        self.assertIsNone(run["state"].get("light_pull"))
+        # A person verifies it: the event is added with its sponsor linked.
+        from writer import Who
+        from writer import review as wr
+        added = wr.add_new(self.db, Who.person(self.user), str(card["review_item_id"]))
+        event = self.get("SELECT e.*, r.status FROM directory.event e JOIN directory.record r USING (record_id) "
+                         "WHERE e.record_id = %s", added["record_id"])
+        self.assertEqual((event["status"], event["event_type"], event["sectors"], event["access_type"]),
+                         ("Verified", "Summit", ["Water"], ["Paid", "Members only"]))
+        link = self.get("SELECT from_record_id::text, type FROM directory.relationship WHERE to_record_id = %s",
+                        added["record_id"])
+        self.assertEqual((link["from_record_id"], link["type"]), (sponsor, "sponsors"))
+
+    def test_a_people_request_holds_people_affiliated_with_their_organization(self):
+        employer = self.org(f"Delta Water Institute {self.tag}")
+        rid = self.find_request(discovery_entity="person", discovery_options={})
+        name = f"Amina {uuid.uuid4().hex[:10].capitalize()} Rahal"
+        seen = []
+        people = [{"entity_type": "person", "score_band": "auto_high", "url": f"https://{self.tag}.example.org/amina",
+                   "title": name, "fit_score": 0.9, "triage_reason": "Leads brine research.",
+                   "record_preview": {"name": name, "role": "Research Director",
+                                      "affiliation": f"Delta Water Institute {self.tag}",
+                                      "public_profile_url": f"https://{self.tag}.example.org/amina",
+                                      "research_area": "brine management; desalination"}}]
+        answer = self.run_now(rid, discover=self.discover(people, seen=seen))
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(seen[0][0].entity, "person")
+        item = self.get("SELECT * FROM directory.run_item WHERE run_id = %s", answer["run_id"])
+        self.assertEqual((item["record_type"], item["outcome"]), ("person", "Waiting in Review"))
+        card = self.get("SELECT * FROM directory.review_item WHERE run_item_id = %s", item["run_item_id"])
+        self.assertEqual(card["payload"]["columns"], {
+            "full_name": name, "title": "Research Director", "organization": f"Delta Water Institute {self.tag}",
+            "public_profile_url": f"https://{self.tag}.example.org/amina",
+            "topics": ["brine management", "desalination"]})
+        self.assertEqual(card["payload"]["sector"], "Water")              # the request's sector
+        self.assertEqual([(l["type"], l["other_record_id"], l["outgoing"], l["role"])
+                          for l in card["payload"]["links"]],
+                         [("affiliated with", employer, True, "Research Director")])
+        # The same person found again waits once.
+        again = self.run_now(rid, discover=self.discover(people))
+        item = self.get("SELECT * FROM directory.run_item WHERE run_id = %s", again["run_id"])
+        self.assertEqual(item["outcome"], "Duplicate")
 
     # ------------------------------------------------------------------ when a run may start
     def test_a_paused_or_running_request_does_not_start_again(self):

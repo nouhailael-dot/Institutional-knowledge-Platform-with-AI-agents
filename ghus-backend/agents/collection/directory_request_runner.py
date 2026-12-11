@@ -23,6 +23,10 @@ ceiling) or Failed, and one ``run_item`` per organization it looked at:
               new                   -> "New record" card in Review (``writer.agent.hold_new``)
             Its run_item keeps why it matched and how strongly (Strong / Moderate). Nothing is
             added to the Directory by the agent: a person verifies every record.
+            A request for events or people (11 Dec 2026) searches that kind only and holds
+            its records the same way, their values in the new tables' columns and a sponsor
+            or employer linked when it is already in the Directory
+            (``directory_found``).
 
 Money is held before each paid step and settled after it (``directory.usage``: pending with
 ``reserved_usd``, then complete with ``cost_usd``), as the map does; a step that would go past
@@ -43,6 +47,7 @@ from types import SimpleNamespace
 from typing import Callable
 
 from agents.collection import actor_updates as au
+from agents.collection import directory_found as found
 from agents.collection import directory_request_store as store
 from agents.collection import directory_updates as du
 
@@ -51,8 +56,7 @@ USAGE_KIND = "Update request"
 AGENT = du.AGENT
 ORIGIN = "Updating agent"
 RUNS_DIR = du.ROOT / "agents" / "runs" / "directory-requests"
-NOT_YET_ENTITIES = ("Events and people are not searched by Monitor on the new database yet; "
-                    "Explore and Map finds them. This request finds nothing until then.")
+RECORD_TYPE = {"actor": "organization", "event": "event", "person": "person"}
 NOT_YET_LIGHT_PULL = ("The organizations found were not read on their own sites yet (Light Pull "
                       "is not on the new database): their cards hold what the search found.")
 STRONG = "auto_high"
@@ -311,7 +315,10 @@ def default_discover(*, runs_dir: Path = RUNS_DIR) -> Callable:
                                audit_out=str(runs_dir / f"{stem}-audit.csv"),
                                rejection_report_out=None,
                                spreadsheet_out=str(runs_dir / f"{stem}-candidates.xlsx"),
-                               preview_person_create=False, enable_people_for_run=False)
+                               preview_person_create=False,
+                               # A people request searches people (rule 4: each one still waits
+                               # in Review for a person's decision).
+                               enable_people_for_run=request.entity == "person")
         result = run_search_triage(args, session=None, root=du.ROOT, cost_meter=meter,
                                    search_provider=build_search_provider(config, cost_meter=meter))
         return {**result, "cost_usd": meter.spent_usd}
@@ -370,11 +377,9 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
     from writer.save import Card, Source
 
     sub = store.subscription_of(row)
-    entity = sub.discovery_entity
+    entity = sub.discovery_entity if sub.discovery_entity in RECORD_TYPE else "actor"
+    record_type = RECORD_TYPE[entity]
     counts = {"found": 0, "duplicates": 0, "held": 0, "review_items": 0, "failed": 0}
-    if entity != "actor":
-        return {"counts": counts, "state": {"stopped": NOT_YET_ENTITIES}, "status": "Finished",
-                "error": NOT_YET_ENTITIES, "entity": entity, "findings": {"staged": 0, "review": 0}}
     with conn.cursor() as cur:
         cur.execute("SELECT sector_id::text AS id, code FROM directory.sector WHERE active")
         codes = {r["id"]: r["code"] for r in cur.fetchall()}
@@ -396,22 +401,35 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
     counts["found"] = int(stats.get("search_results_unique") or 0)
     who = Who.named_agent(AGENT)
     kept = [c for c in result.get("candidates") or []
-            if _get(c, "entity_type") == "actor" and _get(c, "score_band") in KEPT]
+            if _get(c, "entity_type") == entity and _get(c, "score_band") in KEPT]
     for candidate in kept[: sub.max_new_actors_per_run]:
+        links, missing = [], []
         with conn.cursor() as cur:
-            columns, payload = _organization(cur, candidate, row)
+            if entity == "actor":
+                columns, payload = _organization(cur, candidate, row)
+                sector = columns.get("primary_sector")
+            else:
+                builder = found.event if entity == "event" else found.person
+                columns, payload, wanted = builder(cur, candidate, row.get("scope") or {})
+                sector = found.sector_name(cur, candidate, row.get("scope") or {})
         strong = _get(candidate, "score_band") == STRONG
-        item = dict(payload=payload, why=columns.get("match_reason"),
+        why = columns.get("match_reason") or _get(candidate, "triage_reason")
+        item = dict(record_type=record_type, payload=payload, why=why,
                     strength="Strong" if strong else "Moderate",
                     scores={"fit": _get(candidate, "fit_score"),
                             "priority": (_get(candidate, "score_breakdown") or {}).get("priority_score")},
                     key=_get(candidate, "url"))
-        if not columns.get("name"):
+        name = columns.get("full_name" if entity == "person" else "name")
+        if not name:
             run_item(conn, run_id, **item, note="It has no name.")
             continue
-        match = matcher.flag("actor", matcher.actor({
-            "name": columns["name"], "website": columns.get("website"),
-            "state_code": columns.get("state"), "alternate_names": [], "parents": []}))
+        if entity == "actor":
+            match = matcher.flag("actor", matcher.actor({
+                "name": columns["name"], "website": columns.get("website"),
+                "state_code": columns.get("state"), "alternate_names": [], "parents": []}))
+        else:
+            match = found.match(matcher, entity, columns)
+            links, missing = found.links(matcher, wanted)
         if match.get("pending_deletion"):
             d = match["pending_deletion"]
             run_item(conn, run_id, **item, note=(
@@ -423,11 +441,13 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
             run_item(conn, run_id, **item, outcome="Duplicate",
                      note=f"Already in the Directory as {match['name']} ({match['reason']}).")
             continue
-        card = Card(record_type="organization", columns=columns, origin=ORIGIN,
-                    sector=columns.get("primary_sector"),
+        note = f"Monitor request: {row['title']}"
+        if missing:
+            note += f". Not in the Directory yet, kept as text: {'; '.join(missing)}"
+        card = Card(record_type=record_type, columns=columns, origin=ORIGIN, sector=sector,
                     sources=[Source(url=_get(candidate, "url"), supports="found by the request's search",
                                     title=_get(candidate, "title"))],
-                    source_ref=f"request:{row['request_id']}", note=f"Monitor request: {row['title']}")
+                    links=links, source_ref=f"request:{row['request_id']}", note=note)
         item_id = run_item(conn, run_id, **item)
         try:
             if match.get("kind") == "possible":
@@ -438,7 +458,7 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
             else:
                 held = wa.hold_new(conn, who, card, run_id=run_id, run_item_id=item_id,
                                    owner_user_id=row.get("owner_user_id"),
-                                   reason=columns.get("match_reason"))
+                                   reason=why)
         except Exception as exc:  # noqa: BLE001 - one organization never stops the others
             counts["failed"] += 1
             with conn.cursor() as cur:
@@ -453,7 +473,7 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
             continue
         counts["held"] += 1
         counts["review_items"] += 1
-    note = NOT_YET_LIGHT_PULL if counts["held"] and (sub.discovery_options or {}).get(
+    note = NOT_YET_LIGHT_PULL if entity == "actor" and counts["held"] and (sub.discovery_options or {}).get(
         "pull_depth", "light") == "light" else None
     stopped = result.get("status_reason") if result.get("status") == "attention" else None
     return {"counts": counts, "state": {"stopped": stopped, "light_pull": note,
