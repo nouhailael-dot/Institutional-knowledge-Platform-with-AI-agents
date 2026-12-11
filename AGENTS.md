@@ -73,6 +73,11 @@ feature branches.
    approved writers (rule 1).
 3. Every new job and script defaults to dry-run. Live execution requires an
    explicit manual dispatch.
+   Exception (platform owner, 11 Dec 2026): a Monitor request saved with a schedule is
+   its creator's go-ahead for its later runs. With `GHUS_REQUEST_SCHEDULE_MODE=live`
+   the platform's server starts each one when it is due (`backend/request_scheduler.py`),
+   within that request's own spending limit; the setting is off by default.
+
 4. Person discovery is enabled: supervisor sign-off was confirmed by the
    platform owner on 2026-10-15 and recorded in the backend's
    `TARGETING_POLICY.md` section 6. Every person record still routes to human

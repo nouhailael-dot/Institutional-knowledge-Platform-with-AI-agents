@@ -329,6 +329,8 @@ class DiscoveryBridge:
         self._owner: dict[str, str] = {}
         self._memory = memory_headroom_mb
         self._launched: dict[str, tuple[float, Any]] = {}
+        # The scheduled runs' process (backend/request_scheduler.py): one at a time.
+        self._due_process: Any = None
         # New database: the account that pressed Run now, for each request it started.
         self._started_by: dict[str, str] = {}
         # The app caches the two lists (cache_lists=True); tests read them fresh.
@@ -569,6 +571,57 @@ class DiscoveryBridge:
         self._started[subscription_id] = self._last_launch = time.time()
         self._launched[subscription_id] = (self._last_launch, process)
         return {"started": True, "subscription_id": subscription_id}
+
+    def run_due(self, *, live: bool, timeout: float = 600) -> dict[str, Any]:
+        """The scheduled runs (11 Dec 2026): every request whose next run has come, run by
+        the same runner, from the same folder and on the same database as Run now. Its
+        runs are marked Scheduled; a request already running is refused by the runner,
+        and each run stays within its request's own spending limit.
+
+        ``live=False`` only reports what is due (and nothing is searched or written).
+        ``live=True`` starts the runner in the background and returns at once; while
+        the previous scheduled run is still going, nothing new is started."""
+        if not self.configured:
+            return {"ok": False, "live": live, "error": "Monitor requests are not configured on this server."}
+        runs = self.project_root / "agents" / "runs"
+        runs.mkdir(parents=True, exist_ok=True)
+        env = os.environ.copy()
+        env["DATABASE_URL"] = str(self.database_url)
+        shared = [] if self.local_database else ["--allow-shared-database"]
+        if on_new_database():
+            command = [self.python_executable, "-m", "agents.collection.directory_request_runner", "--due",
+                       *(["--live", *shared] if live else [])]
+        else:
+            command = [self.python_executable, "-m", "agents.collection.subscription_runner",
+                       *(["--live", "--light-pull", *shared] if live else []),
+                       "--report-out", str(runs / "discovery-requests-scheduled-summary.md")]
+        if not live:
+            try:
+                done = self._run_command(command, cwd=self.project_root, env=env, text=True,
+                                         capture_output=True, check=False, timeout=timeout)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                return {"ok": False, "live": False, "error": f"{type(exc).__name__}: {exc}"[:400]}
+            try:
+                return json.loads(done.stdout or "")
+            except json.JSONDecodeError:
+                tail = [line for line in str(done.stdout or "").splitlines() if line.strip()]
+                return {"ok": done.returncode == 0, "live": False, "report": tail[-20:]}
+        previous = self._due_process
+        if previous is not None and previous.poll() is None:
+            return {"ok": True, "live": True, "skipped": "The previous scheduled run is still going."}
+        log = open(runs / "discovery-requests-scheduled.log", "a", encoding="utf-8")  # noqa: SIM115
+        flags = (subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW) if os.name == "nt" else 0
+        try:
+            self._due_process = self._start_process(command, cwd=self.project_root, env=env, stdout=log,
+                                                    stderr=log, stdin=subprocess.DEVNULL, creationflags=flags)
+        except OSError as exc:
+            return {"ok": False, "live": True, "error": f"The scheduled runs could not be started: {exc}"[:400]}
+        finally:
+            log.close()
+        if self._lists is not None:
+            self._lists["requests"].invalidate()
+            self._lists["updates"].invalidate()
+        return {"ok": True, "live": True, "started": True}
 
     def _read_run_state(self, subscription_id: str) -> dict[str, Any] | None:
         """The request's status and whether a run is already going (read-only).

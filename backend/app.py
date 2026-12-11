@@ -162,9 +162,30 @@ async def lifespan(app):
             logger.exception("Could not start reading the request lists")
     # Records deleted more than 30 days ago: the daily cleanup (GHUS_PURGE_MODE, off by default).
     scheduler = _start_purge_scheduler()
+    # Monitor requests whose next run has come (GHUS_REQUEST_SCHEDULE_MODE, off by default).
+    requests_scheduler = _start_request_scheduler()
     yield
     if scheduler is not None:
         scheduler.stop()
+    if requests_scheduler is not None:
+        requests_scheduler.stop()
+
+
+def _start_request_scheduler():
+    from backend.request_scheduler import RequestScheduler, schedule_mode
+    if schedule_mode() == "off":
+        return None
+    try:
+        bridge = discovery_bridge()
+        if not bridge.configured:
+            logger.warning("Scheduled Monitor runs are on, but Monitor requests are not configured here.")
+            return None
+        scheduler = RequestScheduler(bridge=bridge)
+        scheduler.start()
+        return scheduler
+    except Exception:  # noqa: BLE001 - the server runs without them; the log says so
+        logger.exception("Could not start the scheduled Monitor runs")
+        return None
 
 
 def _start_purge_scheduler():
