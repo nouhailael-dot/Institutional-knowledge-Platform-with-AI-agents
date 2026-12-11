@@ -134,10 +134,11 @@ class RequestTests(unittest.TestCase):
                           "--live")
         self.assertTrue(answer["ok"], answer)
         self.assertTrue(answer["queries"])                       # the searches it will run
-        # No Light Pull on the new database yet: the request does not promise one.
+        # The person's choice is kept: organizations found are read on their own sites
+        # (Light Pull, 11 Dec 2026) unless they opt out.
         self.assertEqual(self.get("SELECT scope FROM directory.request WHERE request_id = %s",
-                                  answer["subscription_id"])["scope"]["discovery_options"],
-                         {"pull_depth": "none"})
+                                  answer["subscription_id"])["scope"]["discovery_options"].get("pull_depth"),
+                         find_draft().get("discovery_options", {}).get("pull_depth", "light"))
         row = self.get("SELECT * FROM directory.request WHERE request_id = %s",
                        answer["subscription_id"])
         self.assertEqual((row["kind"], row["status"], row["cadence"]),

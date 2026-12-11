@@ -1779,3 +1779,15 @@ test('a proposed hub is approved with its name, radius and ticked members, or re
   const component = fs.readFileSync(new URL('../frontend/review.js', import.meta.url), 'utf8');
   assert.match(component, /\/api\/review\/hub-proposals\/\$\{proposal\.proposed_hub_id\}\/decision/);
 });
+
+test('a held card on the new database shows its own boxes, and Not Yet Checked when it was never read (11 Dec 2026)', () => {
+  const card = (meta) => ({reviewed_payload: {actor_category: 'research_center'},
+    agent_metadata: {from_columns: true, facts: [{fact_type: 'light_pull', layer: 1, fact_key: 'main_funders',
+      collection_state: 'found', value: 'NSF; USDA'}], ...meta}});
+  const rows = lightFactRows(card({}));
+  assert.equal(rows.find(r => r.key === 'main_funders').value, 'NSF; USDA');
+  assert.equal(rows.find(r => r.key === 'recent_activity').state, MISSING.notYetChecked);
+  // Its pages were read (Light Pull): an empty box was looked for and not found.
+  const read = lightFactRows(card({light_pull_read: {read_at: '2026-12-11T10:00:00'}}));
+  assert.equal(read.find(r => r.key === 'recent_activity').state, MISSING.notFound);
+});

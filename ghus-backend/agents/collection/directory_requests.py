@@ -56,10 +56,10 @@ def options(cur) -> dict:
         "entity_requests_ready": True,
         "event_types": list(dr.EVENT_TYPES),
         "max_event_types": dr.MAX_EVENT_TYPES,
-        # The Light Pull of organizations found is not on the new database yet: a request
-        # says so instead of promising its pages are read (10 Dec 2026).
-        "pull_depths": ["none"],
-        "default_pull_depth": "none",
+        # Organizations found are read on their own sites before Review (Light Pull, 11 Dec
+        # 2026), within the request's spend ceiling, unless the person opts out.
+        "pull_depths": ["light", "none"],
+        "default_pull_depth": "light",
     }
 
 
@@ -83,9 +83,6 @@ def draft(cur, payload: dict) -> tuple[dict, dict]:
     from agents.collection.people_brief import apply_brief
 
     fields = apply_brief(dr._draft_fields(payload))
-    if fields.get("discovery_entity", "actor") == "actor":
-        # No Light Pull on the new database yet: the request says its pages are not read.
-        fields["discovery_options"] = {**fields.get("discovery_options", {}), "pull_depth": "none"}
     codes = topic_codes(cur)
     fields = dr.expand_any_sector(fields, codes)
     # The new database names its sectors in its own list: a code it does not have is refused.

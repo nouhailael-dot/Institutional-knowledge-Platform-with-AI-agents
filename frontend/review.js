@@ -1515,7 +1515,8 @@ export function lightFactRows(candidate) {
   const recordFacts = candidate?.agent_metadata?.source_table === "actor_update";
   // A Data Feed record's boxes are what GHUS supplied: until a Light Pull
   // reads its pages, an empty box was never looked for.
-  const supplied = Boolean(candidate?.agent_metadata?.data_feed)
+  // So is a held card on the new database (11 Dec 2026), its boxes from its own columns.
+  const supplied = Boolean(candidate?.agent_metadata?.data_feed || candidate?.agent_metadata?.from_columns)
     && !candidate?.agent_metadata?.light_pull_read?.read_at;
   const layerRan = facts.size > 0 && !recordFacts && !supplied;
   const pendingByField = new Map((candidate?.agent_metadata?.changes || [])

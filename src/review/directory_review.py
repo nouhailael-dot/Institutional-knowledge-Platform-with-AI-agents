@@ -273,6 +273,8 @@ class DirectoryReviewStore:
             meta.update({"origin": p.get("origin"), "sector": p.get("sector"), "note": p.get("note"),
                          # Parked earlier: its record is already in the Directory, Parked.
                          "parked_record": kind == "New record" and bool(row.get("record_id"))})
+            if record_type == "organization":
+                meta.update(_column_facts(columns, p.get("sources") or [], row.get("created_at")))
             if kind == "Possible duplicate":
                 match = {"entity_id": str(row["other_record_id"]), "name": row.get("other_name"),
                          "reason": p.get("reason")}
@@ -533,6 +535,37 @@ def _organization_of(card: dict) -> str | None:
     if card.get("entity_type") != "actor":
         return None
     return card["agent_metadata"].get("entity_id") or card.get("canonical_entity_id")
+
+
+def _column_facts(columns: dict, sources: list, created) -> dict:
+    """A held organization card's boxes, from its own columns (11 Dec 2026), so the
+    profile shows what the card holds instead of Not Found. A box filled by the Light
+    Pull names the page it was read on ("Light Pull: recent_activity, main_funders");
+    a card that was never read keeps its empty boxes Not Yet Checked."""
+    from writer.boxes import BOX_COLUMNS
+
+    pages: dict[str, str] = {}
+    read = False
+    for s in sources:
+        said = str((s or {}).get("supports") or "") if isinstance(s, dict) else ""
+        if said.startswith("Light Pull:") and s.get("url"):
+            read = True
+            for box in said.split(":", 1)[1].split(","):
+                pages.setdefault(box.strip(), s["url"])
+    facts = []
+    for box, column in BOX_COLUMNS.items():
+        value = columns.get(column)
+        if value in (None, "", []):
+            continue
+        facts.append({"fact_type": "light_pull", "layer": 1, "fact_key": box, "collection_state": "found",
+                      "value": "; ".join(map(str, value)) if isinstance(value, list) else value,
+                      "source_url": pages.get(box)})
+    out: dict = {"from_columns": True}
+    if facts:
+        out["facts"] = facts
+    if read:
+        out["light_pull_read"] = {"read_at": created.isoformat() if hasattr(created, "isoformat") else created}
+    return out
 
 
 def _deep_facts(cur, record_ids: set[str]) -> dict[str, list[dict]]:

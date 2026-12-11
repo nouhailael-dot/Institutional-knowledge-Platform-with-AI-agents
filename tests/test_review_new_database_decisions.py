@@ -190,6 +190,28 @@ class ParkedAndRunCardTests(unittest.TestCase):
         self.assertEqual(meta["pipeline"]["deterministic_evidence"],
                          {"sector_code": "WATER", "distance_miles": 12.5, "radius_miles": 50.0})
 
+    def test_a_held_card_shows_its_own_boxes_with_the_page_each_was_read_on(self):
+        card = ws.Card(record_type="organization",
+                       columns={"name": f"Brine Lab {self.tag}", "website": "https://brine.example.org",
+                                "main_funders": ["NSF", "USDA"], "recent_activity": "Opened a pilot in 2026."},
+                       origin="Updating agent", sector="Water",
+                       sources=[ws.Source(url="https://brine.example.org", supports="found by the request's search"),
+                                ws.Source(url="https://brine.example.org/about",
+                                          supports="Light Pull: recent_activity, main_funders")],
+                       source_ref="request:test", note="Monitor request: brine")
+        with psycopg.connect(URL) as conn:
+            cid = wa.hold_new(conn, Who.named_agent("Updating agent"), card, owner_user_id=self.user)["review_item_id"]
+        meta = self.store.get(cid)["agent_metadata"]
+        facts = {f["fact_key"]: f for f in meta["facts"]}
+        self.assertEqual((facts["main_funders"]["value"], facts["main_funders"]["source_url"]),
+                         ("NSF; USDA", "https://brine.example.org/about"))
+        self.assertEqual(facts["recent_activity"]["collection_state"], "found")
+        self.assertTrue(meta["from_columns"] and meta["light_pull_read"]["read_at"])
+        # A card nobody read: its boxes are what it holds, the rest never looked for.
+        plain = self.store.get(self.held_new())["agent_metadata"]
+        self.assertTrue(plain["from_columns"])
+        self.assertNotIn("light_pull_read", plain)
+
     def test_a_detected_hub_is_listed_in_hub_recommendations(self):
         fingerprint = uuid.uuid4().hex
         out = wa.propose_hub(self.db, Who.named_agent("Hub detection"),

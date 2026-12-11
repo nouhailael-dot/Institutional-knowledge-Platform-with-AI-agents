@@ -57,8 +57,8 @@ AGENT = du.AGENT
 ORIGIN = "Updating agent"
 RUNS_DIR = du.ROOT / "agents" / "runs" / "directory-requests"
 RECORD_TYPE = {"actor": "organization", "event": "event", "person": "person"}
-NOT_YET_LIGHT_PULL = ("The organizations found were not read on their own sites yet (Light Pull "
-                      "is not on the new database): their cards hold what the search found.")
+NO_READER = ("Their own pages were not read: no AI service is set up here (ANTHROPIC_API_KEY). "
+             "Their cards hold what the search found.")
 STRONG = "auto_high"
 KEPT = (STRONG, "review")
 
@@ -366,9 +366,47 @@ def _organization(cur, candidate, row: dict) -> tuple[dict, dict]:
     return {k: v for k, v in columns.items() if v not in (None, "")}, payload
 
 
+def default_reader(config: dict):
+    """The reader update runs use (one organization's own pages), or None without an AI key:
+    a run never fails for it, its cards then hold what the search found."""
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        return None
+
+    def factory(cap: float):
+        from agents.collection.light_pull_candidates import _reader
+        from agents.collection.update_reader import DefinitionsUpdateReader
+
+        return _reader(config, cap, reader_class=DefinitionsUpdateReader)
+    return factory
+
+
+def pull_light(conn, run_id: str, row: dict, columns: dict, candidate, *, trigger: str, config: dict,
+               reader_factory, sector: str | None) -> tuple[dict, list, dict]:
+    """Light Pull of one organization found, within the run's ceiling. Never stops the run."""
+    limits = au.settings(config)
+    cap = min(float(limits["max_usd_per_actor"]), remaining(conn, run_id))
+    usage = hold(conn, run_id, row, cap, stage="light pull", reference=columns.get("website") or "",
+                 trigger=trigger)
+    if usage is None:
+        return columns, [], {"error": "the run's spend ceiling was reached before its pages were read"}
+    meter = None
+    try:
+        reader, meter, _model = reader_factory(cap)
+        with conn.cursor() as cur:
+            preview = dict(_get(candidate, "record_preview") or {})
+            pulled = found.light_pull(cur, columns, category_code=preview.get("actor_category"),
+                                      reader=reader, topic_terms=[sector] if sector else [])
+    except Exception as exc:  # noqa: BLE001 - the card is still held with what the search found
+        settle(conn, usage, float(getattr(meter, "spent_usd", 0) or 0) if meter else None,
+               error=f"{type(exc).__name__}: {exc}"[:300])
+        return columns, [], {"error": f"its pages could not be read ({type(exc).__name__})"}
+    settle(conn, usage, float(getattr(meter, "spent_usd", 0) or 0))
+    return pulled["columns"], pulled["sources"], {"filled": pulled["filled"], "pages": pulled["pages"]}
+
+
 def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discover: Callable,
-             matcher) -> dict:
-    """Search the request's scope once, then match and hold each organization it keeps."""
+             matcher, reader_factory=None) -> dict:
+    """Search the request's scope once, then match and hold each record it keeps."""
     from agents.discovery.search.discovery_request import DiscoveryRequest
 
     du._repo_on_path()
@@ -400,6 +438,9 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
     stats = dict(result.get("stats") or {})
     counts["found"] = int(stats.get("search_results_unique") or 0)
     who = Who.named_agent(AGENT)
+    light = entity == "actor" and (sub.discovery_options or {}).get("pull_depth", "light") == "light"
+    reader_factory = reader_factory or (default_reader(config) if light else None)
+    pulls = {"read": 0, "filled": 0, "not_read": []}
     kept = [c for c in result.get("candidates") or []
             if _get(c, "entity_type") == entity and _get(c, "score_band") in KEPT]
     for candidate in kept[: sub.max_new_actors_per_run]:
@@ -441,12 +482,23 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
             run_item(conn, run_id, **item, outcome="Duplicate",
                      note=f"Already in the Directory as {match['name']} ({match['reason']}).")
             continue
+        extra_sources = []
+        if light and reader_factory and columns.get("website"):
+            columns, extra_sources, pulled = pull_light(
+                conn, run_id, row, columns, candidate, trigger=trigger, config=config,
+                reader_factory=reader_factory, sector=sector)
+            if pulled.get("error"):
+                pulls["not_read"].append(f"{columns['name']}: {pulled['error']}")
+            else:
+                pulls["read"] += 1
+                pulls["filled"] += len(pulled["filled"])
+                item["payload"] = {**item["payload"], "light_pull": pulled}
         note = f"Monitor request: {row['title']}"
         if missing:
             note += f". Not in the Directory yet, kept as text: {'; '.join(missing)}"
         card = Card(record_type=record_type, columns=columns, origin=ORIGIN, sector=sector,
                     sources=[Source(url=_get(candidate, "url"), supports="found by the request's search",
-                                    title=_get(candidate, "title"))],
+                                    title=_get(candidate, "title")), *extra_sources],
                     links=links, source_ref=f"request:{row['request_id']}", note=note)
         item_id = run_item(conn, run_id, **item)
         try:
@@ -473,8 +525,12 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
             continue
         counts["held"] += 1
         counts["review_items"] += 1
-    note = NOT_YET_LIGHT_PULL if entity == "actor" and counts["held"] and (sub.discovery_options or {}).get(
-        "pull_depth", "light") == "light" else None
+    note = None
+    if light and counts["held"]:
+        note = (NO_READER if reader_factory is None else
+                f"Own pages read for {pulls['read']} of {counts['held']} organizations held: "
+                f"{pulls['filled']} empty fields filled."
+                + (" Not read: " + "; ".join(pulls["not_read"]) + "." if pulls["not_read"] else ""))
     stopped = result.get("status_reason") if result.get("status") == "attention" else None
     return {"counts": counts, "state": {"stopped": stopped, "light_pull": note,
                                         "queries": list(result.get("queries") or [])},
@@ -507,7 +563,8 @@ def run_request(conn, request_id: str, *, trigger: str = "Manual", started_by: s
             if matcher is None:
                 matcher, own = matcher_for()
             out = run_find(conn, run_id, row, trigger=trigger, config=config,
-                           discover=discover or default_discover(), matcher=matcher)
+                           discover=discover or default_discover(), matcher=matcher,
+                           reader_factory=reader_factory)
     except Exception as exc:  # noqa: BLE001 - the run says it failed; the next one is still set
         logger.exception("Request %s failed", request_id)
         finish(conn, run_id, row, status="Failed", counts={}, state={},

@@ -147,3 +147,56 @@ def match(matcher, entity: str, columns: dict) -> dict:
                                                      "start_date": columns.get("start_date")}))
     return matcher.flag("person", matcher.person({"name": columns.get("full_name"),
                                                    "affiliation": columns.get("organization")}))
+
+
+# ---------------------------------------------------------------- Light Pull
+def light_pull(cur, columns: dict, *, category_code: str | None, reader, topic_terms=(),
+               read_at=None) -> dict:
+    """Read a found organization's own pages once, before its card is held (11 Dec 2026).
+
+    Only a field the card leaves empty is filled, with the page it was read on as its
+    source, and only in the form its column takes (``writer.boxes.shape_value``); what is
+    not found stays empty (rule 7). Returns the card's new columns, the pages to keep as
+    sources, and which fields were filled."""
+    from datetime import UTC, datetime
+
+    from agents.collection import actor_updates as au
+    from agents.collection import directory_updates as du
+    from writer.boxes import shape_value
+    from writer.save import Source
+
+    read_at = read_at or datetime.now(UTC)
+    kinds = du.column_kinds(cur)
+    every = [b for b in au.schema_fields(category_code) if b == "location" or du.column_of(b)]
+    wanted = [b for b in every
+              if (b == "location" and not (columns.get("city") or columns.get("state")))
+              or (b != "location" and columns.get(du.column_of(b)) in (None, "", []))]
+    if not wanted:
+        return {"columns": columns, "sources": [], "filled": [], "pages": [], "error": None}
+    read = reader.read(name=columns["name"], website=columns.get("website"),
+                       actor_category=category_code or "", category_type="",
+                       topic_terms=list(topic_terms), read_at=read_at, fields=wanted,
+                       state=str(columns.get("state") or ""))
+    out, sources, filled = dict(columns), {}, []
+    for box in wanted:
+        evidence = (getattr(read, "evidence", {}) or {}).get(box) or {}
+        if evidence.get("collection_state") != "found" or evidence.get("value") in (None, ""):
+            continue
+        if box == "location":
+            values = {k: v for k, v in du._location_columns(cur, evidence["value"]).items()
+                      if not out.get(k)}
+        else:
+            column = du.column_of(box)
+            shaped = shape_value(kinds.get(column), evidence["value"])
+            values = {column: shaped} if shaped not in (None, "", []) else {}
+        if not values:
+            continue
+        out.update(values)
+        filled.append(box)
+        page = evidence.get("source_url")
+        if page:
+            sources.setdefault(page, []).append(box)
+    return {"columns": out, "filled": filled, "pages": list(getattr(read, "pages", []) or []),
+            "error": getattr(read, "error", None),
+            "sources": [Source(url=url, supports="Light Pull: " + ", ".join(boxes))
+                        for url, boxes in sources.items()]}

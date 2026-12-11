@@ -240,7 +240,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(run["counts"], {"found": 12, "duplicates": 1, "held": 1, "review_items": 1,
                                          "failed": 0})
         self.assertAlmostEqual(float(run["cost_usd"]), 0.37)
-        self.assertIn("Light Pull", run["state"]["light_pull"])
+        self.assertEqual(run["state"]["light_pull"], runner.NO_READER)   # no AI key in tests: never a real call
         self.assertTrue(answer["notified"]["sent"])
         self.assertEqual(FakeSMTP.sent[0]["To"], "asker@test.invalid")
         from agents.collection import directory_requests as drq
@@ -250,6 +250,68 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(listed["results"][0]["candidate_id"], str(card["review_item_id"]))
         self.assertEqual(listed["excluded"][0]["triage_verdict"], "duplicate")
         self.assertEqual(listed["runs"][0]["found_count"], 12)
+
+    def test_the_light_pull_reads_each_new_organization_and_fills_only_empty_fields(self):
+        known_site = f"https://{self.tag}-known2.example.org"
+        self.org(f"Known Brine Lab {self.tag}", site=known_site)
+        rid = self.find_request()
+        site = f"https://{self.tag}-fresh.example.org"
+        fresh = f"Brine Center {uuid.uuid4().hex}"
+        page = site + "/about"
+        calls = []
+
+        class Counting(FakeReader):
+            def read(self, **kwargs):
+                calls.append(kwargs)
+                return super().read(**kwargs)
+
+        reader = Counting({"why_matched": found("Something else entirely.", page),
+                           "recent_activity": found("Opened a brine pilot in Fresno in 2026.", page),
+                           "main_funders": found("NSF; USDA", page),
+                           "location": found("Fresno, CA, United States", site + "/contact"),
+                           "funding_signal": {"collection_state": "not_found"}},
+                          [site + "/", page, site + "/contact"])
+        candidates = [self.candidate(fresh, "auto_high", site=site, state=None),
+                      self.candidate(f"Known Brine Lab {self.tag}", "review", site=known_site)]
+        answer = self.run_now(rid, discover=self.discover(candidates, cost=0.30),
+                              reader_factory=lambda cap: (reader, SimpleNamespace(spent_usd=0.12), "recorded"))
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(len(calls), 1)                       # the duplicate is never read
+        self.assertEqual(calls[0]["website"], site)
+        item = self.get("SELECT * FROM directory.run_item WHERE run_id = %s AND payload->>'name' = %s",
+                        answer["run_id"], fresh)
+        self.assertEqual(sorted(item["payload"]["light_pull"]["filled"]),
+                         ["location", "main_funders", "recent_activity"])
+        card = self.get("SELECT payload FROM directory.review_item WHERE run_item_id = %s",
+                        item["run_item_id"])["payload"]
+        columns = card["columns"]
+        self.assertEqual(columns["match_reason"], "Runs a desalination pilot in Fresno.")   # never overwritten
+        self.assertEqual((columns["recent_activity"], columns["main_funders"], columns["city"], columns["state"]),
+                         ("Opened a brine pilot in Fresno in 2026.", ["NSF", "USDA"], "Fresno", "CA"))
+        self.assertNotIn("funding_signal", columns)            # not found stays empty
+        pages = {s["url"]: s["supports"] for s in card["sources"]}
+        self.assertIn("Light Pull", pages[page])
+        self.assertIn("location", pages[site + "/contact"])
+        usage = self.all("SELECT stage, status, cost_usd FROM directory.usage WHERE run_id = %s ORDER BY usage_id",
+                         answer["run_id"])
+        self.assertEqual([(u["stage"], u["status"], float(u["cost_usd"])) for u in usage],
+                         [("search", "complete", 0.30), ("light pull", "complete", 0.12)])
+        run = self.get("SELECT * FROM directory.run WHERE run_id = %s", answer["run_id"])
+        self.assertEqual(run["state"]["light_pull"],
+                         "Own pages read for 1 of 1 organizations held: 3 empty fields filled.")
+        self.assertAlmostEqual(float(run["cost_usd"]), 0.42)
+
+    def test_a_request_that_opted_out_of_the_light_pull_reads_nothing(self):
+        rid = self.find_request(discovery_options={"pull_depth": "none"})
+
+        def refuse(cap):
+            raise AssertionError("no page may be read")
+
+        answer = self.run_now(rid, discover=self.discover([self.candidate(f"Center {uuid.uuid4().hex}", "auto_high",
+                                                                          site=f"https://{self.tag}-x.example.org")]),
+                              reader_factory=refuse)
+        run = self.get("SELECT * FROM directory.run WHERE run_id = %s", answer["run_id"])
+        self.assertEqual((run["counts"]["held"], run["state"].get("light_pull")), (1, None))
 
     def test_a_record_that_may_be_one_already_there_waits_as_a_possible_duplicate(self):
         there = self.org(f"Sacramento Desal Institute {self.tag}", state="TX")
