@@ -1,6 +1,6 @@
--- Migration 011 (parent links): the scenarios of the local rehearsal. Run inside a
+-- Migration 012 (parent links): the scenarios of the local rehearsal. Run inside a
 -- transaction that is rolled back (tests/test_new_database_parent_links.py); local copies only.
-SET LOCAL directory.agent = 'Rehearsal 011';
+SET LOCAL directory.agent = 'Rehearsal 012';
 CREATE TEMP TABLE ids (tag text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO ids (tag) VALUES ('P'),('P2'),('U1'),('U2'),('U3'),('U4'),('U5'),('U6'),('U7');
 CREATE FUNCTION pg_temp.org(t text, n text, parent text DEFAULT NULL, op text DEFAULT NULL) RETURNS void LANGUAGE sql AS $$

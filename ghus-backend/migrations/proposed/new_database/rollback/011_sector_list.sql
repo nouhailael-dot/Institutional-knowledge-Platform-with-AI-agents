@@ -1,8 +1,8 @@
--- Rollback of 010: the sector list as 005 left it. Refuses (and changes nothing) while a
+-- Rollback of 011: the sector list as 005 left it. Refuses (and changes nothing) while a
 -- record uses Chemistry or Finance & Investment: move those records first.
 -- The renames are undone while the rename trigger still exists, so every list follows.
 BEGIN;
-SET LOCAL directory.agent = 'Rollback of migration 010 (sector list)';
+SET LOCAL directory.agent = 'Rollback of migration 011 (sector list)';
 DELETE FROM directory.sector WHERE code IN ('CHEMISTRY', 'FINANCE');
 UPDATE directory.sector SET name = 'Energy Transition' WHERE code = 'ENERGY';
 UPDATE directory.sector SET name = 'Healthcare' WHERE code = 'HEALTH';

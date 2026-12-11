@@ -1,4 +1,4 @@
--- New database, migration 010: the sector list as Zahra's document defines it
+-- New database, migration 011: the sector list as Zahra's document defines it
 -- ("Compass: sectors and mapping the same organization twice", 6 Dec 2026, Part 2.1 and
 -- Part 4 Block 10) and as the meeting of 8 Dec 2026 decided.
 --   1. Each sector keeps, besides its name and definition (description): Examples
@@ -24,11 +24,11 @@
 --   7. Sustainability stays on the list, not a priority sector, until its records are
 --      reassessed (meeting of 8 Dec 2026). Created from is left empty: it came from the
 --      first mapping, neither of the two origins the document names.
--- Every list a rename changes is written to change_log as 'Migration 010 (sector list)'.
+-- Every list a rename changes is written to change_log as 'Migration 011 (sector list)'.
 -- Applied after a fresh backup, then recorded in directory.migration_ledger.
--- Rollback: rollback/010_sector_list.sql.
+-- Rollback: rollback/011_sector_list.sql.
 BEGIN;
-SET LOCAL directory.agent = 'Migration 010 (sector list)';
+SET LOCAL directory.agent = 'Migration 011 (sector list)';
 
 -- Fails closed: the list must be the one 005 loaded, untouched since.
 DO $$
@@ -40,13 +40,13 @@ DECLARE
 BEGIN
     SELECT jsonb_object_agg(code, name) INTO found FROM directory.sector;
     IF found IS DISTINCT FROM expected THEN
-        RAISE EXCEPTION '010: the sector list is not the one 005 loaded: %', found;
+        RAISE EXCEPTION '011: the sector list is not the one 005 loaded: %', found;
     END IF;
     IF EXISTS (SELECT 1 FROM information_schema.columns
                 WHERE table_schema = 'directory' AND table_name = 'sector'
                   AND column_name IN ('examples_included', 'belongs_elsewhere', 'status',
                                       'created_from', 'is_priority')) THEN
-        RAISE EXCEPTION '010: directory.sector already has a column 010 adds';
+        RAISE EXCEPTION '011: directory.sector already has a column 011 adds';
     END IF;
 END $$;
 
@@ -214,7 +214,7 @@ VALUES
 DO $$
 BEGIN
     IF (SELECT count(*) FROM directory.sector WHERE is_priority) <> 7 THEN
-        RAISE EXCEPTION '010: there should be 7 priority sectors';
+        RAISE EXCEPTION '011: there should be 7 priority sectors';
     END IF;
     IF EXISTS (SELECT 1 FROM directory.organization
                 WHERE primary_sector IN ('Energy Transition', 'Healthcare', 'Artificial Intelligence')
@@ -226,7 +226,7 @@ BEGIN
        OR EXISTS (SELECT 1 FROM directory.hub
                    WHERE coalesce(primary_sectors, '{}') || coalesce(secondary_sectors, '{}')
                          && ARRAY['Energy Transition', 'Healthcare', 'Artificial Intelligence']) THEN
-        RAISE EXCEPTION '010: an old sector name is still on a record';
+        RAISE EXCEPTION '011: an old sector name is still on a record';
     END IF;
 END $$;
 COMMIT;

@@ -18,6 +18,7 @@ Either guard alone blocks writes; both together make it safe.
 """
 
 import re
+import time
 
 from src.db import get_readonly_connection
 from src.claude_models import HAIKU, apply_model_rules, declined
@@ -51,10 +52,10 @@ organization(record_id uuid, name text, category text, category_type text,
     'Foundation / Nonprofit', 'Association / Consortium / Network'.
     "universities" means 'University / Academic Institution'; "labs" usually means
     'Research Center / Institute / Laboratory' or 'National Laboratory'.
-  - primary_sector is one of: 'Agriculture', 'Water', 'Energy Transition',
-    'Healthcare', 'Artificial Intelligence', 'Mining', 'Specialty Chemicals',
-    'Sustainability'. An organization is "in" a sector when it is its
-    primary_sector OR in other_sectors (s = ANY(other_sectors)).
+  - primary_sector is one of: {sectors}. An organization is "in" a sector when it
+    is its primary_sector OR in other_sectors (s = ANY(other_sectors)). A question
+    may name a sector another way ("healthcare", "AI", "energy transition"): use the
+    sector on this list that means the same.
   - state is the two-letter code ('TX', 'CA', 'DC'), never a full name.
   - region is one of: 'Northeast', 'Mid-Atlantic', 'Southeast',
     'Midwest / Great Lakes', 'South Central / Texas Gulf',
@@ -81,8 +82,8 @@ person(record_id uuid, full_name text, title text, organization text, city text,
 
 """
 
-PLANNER_SYSTEM = f"""You route questions about a research database to the right \
-engine. {SCHEMA}
+PLANNER_SYSTEM = """You route questions about a research database to the right \
+engine. {schema}
 
 Decide which kind of question this is:
 
@@ -108,6 +109,35 @@ like 'California Water Hub (UC Davis - Berkeley - Stanford)', so an exact match,
 name literally; always wrap a distinctive fragment in `%...%`.
 - If SEMANTIC: output only the single word SEMANTIC (nothing else)."""
 
+# The sector names come from the sector list itself (directory.sector), never written
+# here: a renamed or added sector (migration 011, 11 Dec 2026) reaches Ask at once.
+_SECTORS_TTL = 600.0
+_sectors_cache: tuple[float, str] | None = None
+
+
+def sector_names() -> str:
+    """The sector list as the planner reads it ('Agriculture', 'Water', ...)."""
+    global _sectors_cache
+    now = time.monotonic()
+    if _sectors_cache and now - _sectors_cache[0] < _SECTORS_TTL:
+        return _sectors_cache[1]
+    try:
+        with get_readonly_connection() as conn, conn.cursor() as cur:
+            cur.execute("SELECT name FROM directory.sector WHERE active ORDER BY name")
+            names = [r[0] for r in cur.fetchall()]
+    except Exception:
+        names = []
+    if not names:   # not read: say where the names are rather than guess them
+        return "a name in the sector table (sector.name)"
+    text = ", ".join("'" + n.replace("'", "''") + "'" for n in names)
+    _sectors_cache = (now, text)
+    return text
+
+
+def planner_system() -> str:
+    return PLANNER_SYSTEM.replace("{schema}", SCHEMA.replace("{sectors}", sector_names()))
+
+
 # Anything that isn't a plain read: reject before it reaches the database.
 _FORBIDDEN = re.compile(
     r"\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|"
@@ -127,7 +157,7 @@ def plan(question: str) -> tuple[str, str | None]:
     resp = _get_client().messages.create(**apply_model_rules(dict(
         model=MODEL,
         max_tokens=600,
-        system=PLANNER_SYSTEM,
+        system=planner_system(),
         messages=[{"role": "user", "content": question}],
     )))   # the SQL plan decides the answer: Opus at its default effort
     text = "".join(b.text for b in resp.content if b.type == "text").strip()

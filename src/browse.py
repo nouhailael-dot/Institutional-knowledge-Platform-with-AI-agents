@@ -336,7 +336,7 @@ def _load_sector_boxes(cur, actor_id: str) -> list[dict]:
     cur.execute("SELECT primary_sector, other_sectors FROM organization WHERE record_id = %s::uuid",
                 (actor_id,))
     row = cur.fetchone() or (None, None)
-    # Status exists from migration 010; before it, every sector counts as approved.
+    # Status exists from migration 011 (sector list); before it, every sector counts as approved.
     cur.execute("SELECT name FROM sector s WHERE to_jsonb(s) ->> 'status' = 'Suggested'")
     suggested = {name for (name,) in cur.fetchall()}
     return sector_boxes(row[0], list(row[1] or []), units, suggested)

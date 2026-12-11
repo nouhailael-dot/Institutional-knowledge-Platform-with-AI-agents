@@ -596,3 +596,12 @@ or only part of one:
 - [ ] **11 Dec 2026** - Ismail's five new backend test files (`tests/agent/test_directory_*`) need
       both `psycopg` and `sqlalchemy`; neither local environment has both, so they don't run
       on this Mac. Three `tests/db` generator tests also fail, as they did before the pull. N
+- [x] **11 Dec 2026** - Two migrations numbered 010 for the new database: the new project's ledger
+      records 010 = `010_run_item_outcomes.sql` (applied 9 Dec, file now only on the backup
+      branch), while `new-database` has Ismail's `010_sector_list.sql`. Fixed 11 Dec: 010 back
+      on the branch; Ismail's renumbered 011 (sectors), 012 (parent links), 013 (review kinds). N
+- [x] **11 Dec 2026** - Ask's router (`src/router.py`) lists the old sector names; after migration
+      010 (sector list) Energy / Health / AI & Data questions would find nothing. Fixed 11 Dec:
+      it reads `directory.sector`. Ask's document index still needs a rebuild once 011 is applied. N
+- [ ] **11 Dec 2026** - The decision log said our 010 (run_item outcomes) was "waiting for your yes";
+      the new project's ledger shows it applied on 9 Dec. N

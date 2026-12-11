@@ -1,4 +1,4 @@
--- New database, migration 011: Parent Organization and Operated By become links by
+-- New database, migration 012: Parent Organization and Operated By become links by
 -- themselves, so a parent's page shows its units (Linked Ecosystem Intelligence) as soon
 -- as the organizations are loaded (sectors document Part 2.9, meeting of 8 Dec 2026).
 --   1. When an organization's Parent Organization (or Operated By) names exactly one
@@ -21,29 +21,29 @@
 -- Every link the rule adds or removes is written to change_log on the unit, as
 -- 'Parent link rule'.
 -- Applied after a fresh backup, then recorded in directory.migration_ledger.
--- Rollback: rollback/011_parent_links.sql.
+-- Rollback: rollback/012_parent_links.sql.
 BEGIN;
-SET LOCAL directory.agent = 'Migration 011 (parent links)';
+SET LOCAL directory.agent = 'Migration 012 (parent links)';
 
--- Fails closed: the tables are the ones 001 and 002 made, and 011 is not applied yet.
+-- Fails closed: the tables are the ones 001 and 002 made, and 012 is not applied yet.
 DO $$
 BEGIN
     IF (SELECT count(*) FROM information_schema.columns
          WHERE table_schema = 'directory' AND table_name = 'organization'
            AND column_name IN ('parent_organization', 'operated_by', 'other_names')) <> 3 THEN
-        RAISE EXCEPTION '011: directory.organization has no parent_organization, operated_by or other_names';
+        RAISE EXCEPTION '012: directory.organization has no parent_organization, operated_by or other_names';
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_constraint
                     WHERE conrelid = 'directory.relationship'::regclass AND contype = 'c'
                       AND pg_get_constraintdef(oid) LIKE '%''unit of''%'
                       AND pg_get_constraintdef(oid) LIKE '%''operated by''%') THEN
-        RAISE EXCEPTION '011: directory.relationship does not accept unit of / operated by';
+        RAISE EXCEPTION '012: directory.relationship does not accept unit of / operated by';
     END IF;
     IF EXISTS (SELECT 1 FROM information_schema.columns
                 WHERE table_schema = 'directory' AND table_name = 'relationship'
                   AND column_name = 'set_from_field')
        OR to_regprocedure('directory.link_from_fields(uuid)') IS NOT NULL THEN
-        RAISE EXCEPTION '011: already applied';
+        RAISE EXCEPTION '012: already applied';
     END IF;
 END $$;
 
@@ -51,7 +51,7 @@ END $$;
 ALTER TABLE directory.relationship
     ADD COLUMN set_from_field text CHECK (set_from_field IN ('parent_organization', 'operated_by'));
 COMMENT ON COLUMN directory.relationship.set_from_field IS
-    'The organization field this link was made from by the parent link rule (migration 011): parent_organization for unit of, operated_by for operated by. Empty for a link a person or an agent made; the rule never changes those.';
+    'The organization field this link was made from by the parent link rule (migration 012): parent_organization for unit of, operated_by for operated by. Empty for a link a person or an agent made; the rule never changes those.';
 
 -- 2. How names are compared.
 CREATE FUNCTION directory.name_key(p text) RETURNS text
@@ -291,12 +291,12 @@ DO $$
 BEGIN
     IF directory.name_key('  The University of Wisconsin' || U&'\2013' || 'Madison ')
        IS DISTINCT FROM 'university of wisconsin-madison' THEN
-        RAISE EXCEPTION '011: name_key does not compare names as intended';
+        RAISE EXCEPTION '012: name_key does not compare names as intended';
     END IF;
     IF directory.strip_acronym('Agricultural Sustainability Institute (ASI)')
        IS DISTINCT FROM 'Agricultural Sustainability Institute'
        OR directory.strip_acronym('Department of Atomic Energy (Government of India)') IS NOT NULL THEN
-        RAISE EXCEPTION '011: strip_acronym does not read acronyms as intended';
+        RAISE EXCEPTION '012: strip_acronym does not read acronyms as intended';
     END IF;
 END $$;
 COMMIT;
