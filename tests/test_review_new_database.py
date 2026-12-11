@@ -104,7 +104,7 @@ class ThroughTheRoutesTests(unittest.TestCase):
         return rid
 
     def card(self, kind="New record", name=None, owner="me", **cols):
-        name = name or f"Route Card {uuid.uuid4().hex[:6]}"
+        name = name or f"Route Card {uuid.uuid4().hex}"
         payload = cols.pop("payload", None) or {
             "name": name, "record_type": "organization", "origin": "Data Feed", "sector": "Water",
             "columns": {"name": name, "category": "Research Center / Institute / Laboratory",

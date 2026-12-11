@@ -27,7 +27,7 @@ class MapSaveTests(unittest.TestCase):
         cls.db.close()
 
     def setUp(self):
-        self.tag = uuid.uuid4().hex[:8]                  # keeps each test's names apart
+        self.tag = uuid.uuid4().hex                       # keeps each test's names apart, never "similar"
         self.user = str(uuid.uuid4())
         self.db.execute("INSERT INTO auth.users (id) VALUES (%s)", (self.user,))
         self.db.execute("INSERT INTO directory.app_user (user_id, email, full_name, role, status) "

@@ -103,7 +103,7 @@ class ThroughTheServiceTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.service = df.DirectoryDataFeedService(connect=connect, preview_dir=Path(tmp.name) / "previews")
-        self.tag = uuid.uuid4().hex[:6]
+        self.tag = uuid.uuid4().hex                      # long: never a "similar name" of an earlier run's rows
 
     def get(self, sql, *params):
         return self.db.execute(sql, params).fetchone()

@@ -36,7 +36,7 @@ class ParkedAndRunCardTests(unittest.TestCase):
         cls.db.close()
 
     def setUp(self):
-        self.tag = uuid.uuid4().hex[:8]
+        self.tag = uuid.uuid4().hex
         self.user = self.account("editor")
         self.acting_as = self.user
         connect = lambda: psycopg.connect(URL)  # noqa: E731
