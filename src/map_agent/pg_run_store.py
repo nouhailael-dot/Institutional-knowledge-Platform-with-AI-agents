@@ -210,7 +210,8 @@ class PgRunStore:
                     "WHERE run_id = %s", (_id(run_id),))
         rows = cur.fetchall()
         have = {r["card_key"]: r["outcome"] for r in rows}
-        settled = {r["card_key"]: r for r in rows if r["outcome"] in ("Saved", "Rejected")}
+        settled = {r["card_key"]: r for r in rows
+                   if r["outcome"] in ("Saved", "Updated existing", "Rejected")}
         for key, (kind, card) in cards.items():
             saved = card.get("_db_save") or {}
             record_id = saved.get("record_id") if saved.get("outcome") == "directory" else None
@@ -382,7 +383,8 @@ class PgRunStore:
         """A card held for Review that a person has since decided there shows that
         decision (9 Dec 2026): saved to the Directory, or rejected. Read only."""
         cur.execute("SELECT card_key, outcome, outcome_note, saved_record_id FROM directory.run_item "
-                    "WHERE run_id = %s AND outcome IN ('Saved', 'Rejected')", (_id(run_id),))
+                    "WHERE run_id = %s AND outcome IN ('Saved', 'Updated existing', 'Rejected')",
+                    (_id(run_id),))
         settled = {r["card_key"]: r for r in cur.fetchall()}
         if not settled:
             return result
@@ -393,7 +395,7 @@ class PgRunStore:
                 if not row or saved.get("outcome") == "directory" or \
                         "Review Results" not in str(saved.get("reason") or ""):
                     continue
-                if row["outcome"] == "Saved":
+                if row["outcome"] in ("Saved", "Updated existing"):
                     card["_db_save"] = {**saved, "outcome": "directory",
                                         "record_id": str(row["saved_record_id"]),
                                         "reason": "Decided in Review Results: "

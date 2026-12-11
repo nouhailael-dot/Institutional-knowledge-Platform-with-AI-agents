@@ -222,6 +222,39 @@ class MapSaveTests(unittest.TestCase):
         self.assertEqual(self.get("SELECT outcome FROM directory.run_item WHERE run_item_id=%s", run_item[0])[0],
                          "Saved")
 
+    def test_a_card_decided_same_as_in_review_shows_the_existing_record_on_the_map(self):
+        # 11 Dec 2026: "Same as" gives the row Updated existing; the map reads it as saved.
+        from src.map_agent.pg_run_store import PgRunStore
+        from src.map_agent.review import mark_saved
+        from src.review import directory_review as dr
+        maps = PgRunStore(URL, namespace=f"test:{uuid.uuid4()}")
+        job = maps.create("Echo map")
+        name = f"Echo Soil Institute {self.tag}"
+        other = self.org(name, None, state="TX")
+        card = self.plain(name)
+        maps.update(job, result={"entities": {"actor": [dict(card)]}})
+        out = mw.save([("actor", card, "Water")], map_id=job, map_name="Echo map")[0]
+        held = {"outcome": out["outcome"], "reason": out["reason"]}
+        maps.edit_result(job, lambda r, w: mark_saved(r, w, name, "", "actor", held))
+        item = self.get("SELECT review_item_id::text, run_item_id::text FROM directory.review_item "
+                        "WHERE other_record_id=%s", other)
+
+        connect = lambda: psycopg.connect(URL, options="-c search_path=directory,extensions,public")
+        with patch.object(dr, "get_connection", side_effect=connect), \
+                patch("src.directory_writes.get_connection", side_effect=connect), \
+                patch.object(dr, "current_user_id", return_value=self.user):
+            dr.decide(dr.DirectoryReviewStore(), item[0], decision_kind="same_existing",
+                      target_id=other, confirmed=True)
+        outcome, rid = self.get("SELECT outcome, saved_record_id::text FROM directory.run_item "
+                                "WHERE run_item_id=%s", item[1])
+        self.assertEqual((outcome, rid), ("Updated existing", other))
+        shown = maps.get(job)["result"]["entities"]["actor"][0]["_db_save"]
+        self.assertEqual((shown["outcome"], shown["record_id"]), ("directory", other))
+        self.assertIn("Decided in Review Results", shown["reason"])
+        maps.edit_result(job, lambda r, w: (r, w))
+        self.assertEqual(self.get("SELECT outcome FROM directory.run_item WHERE run_item_id=%s", item[1])[0],
+                         "Updated existing")
+
     def test_rule_3_the_same_address_is_the_same_record_whatever_the_name(self):
         rid = self.org(f"Coastal Lab {self.tag}", f"https://lab.coast{self.tag}.edu/")
         out = self.saved(self.plain(f"Coastal Laboratory Group {self.tag}", f"https://lab.coast{self.tag}.edu"))

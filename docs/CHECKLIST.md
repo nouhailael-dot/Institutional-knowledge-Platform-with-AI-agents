@@ -588,3 +588,11 @@ or only part of one:
 - [ ] **9 Dec 2026** - Review on the new database still offers Park on a card already parked
       (it answers "already parked") and the Edit form on it (refused: edit it in the
       Directory). Hiding both for a parked card is a page change (`frontend/review.js`). N
+- [x] **11 Dec 2026** - A map's possible duplicate decided "Same as" in Review Results gets the
+      run_item outcome `Updated existing` (`writer/review.py`), but the map's store read only
+      Saved and Rejected (`src/map_agent/pg_run_store.py`), so the map card never showed it was
+      decided. Fixed 11 Dec: the store reads Updated existing as saved to that record
+      (`tests/test_map_writes.py`). N
+- [ ] **11 Dec 2026** - Ismail's five new backend test files (`tests/agent/test_directory_*`) need
+      both `psycopg` and `sqlalchemy`; neither local environment has both, so they don't run
+      on this Mac. Three `tests/db` generator tests also fail, as they did before the pull. N
