@@ -605,3 +605,9 @@ or only part of one:
       it reads `directory.sector`. Ask's document index still needs a rebuild once 011 is applied. N
 - [ ] **11 Dec 2026** - The decision log said our 010 (run_item outcomes) was "waiting for your yes";
       the new project's ledger shows it applied on 9 Dec. N
+- [ ] **11 Dec 2026** - Migrations 014, 015 and 016 (Ismail, applied 11 Dec) name the wrong rollback
+      file in their header: "rollback/013_origin_labels.sql", "rollback/014_ghus_notes_people_events.sql",
+      "rollback/015_datafeed_storage.sql"; the files are 014, 015 and 016. Comments only. N
+- [ ] **11 Dec 2026** - 013 was applied twice-over in intent: Ismail applied 013-016 at 17:24 UTC,
+      15 minutes after our 012, while 013 was waiting for Nouhaila's yes here. No harm (same SHA-256
+      as the reviewed file), but the two of us applied to the new project without telling each other. N
