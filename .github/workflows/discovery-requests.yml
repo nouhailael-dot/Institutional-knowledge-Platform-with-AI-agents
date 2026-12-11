@@ -17,8 +17,14 @@ name: Discovery Requests
 # what is due and which hubs would be proposed; a manual dispatch with "live"
 # ticked runs them. Without the variable, the old runner runs, as before.
 #
-# Not active yet: GitHub runs only the workflows in the repository's root
-# .github/workflows, and this file is in ghus-backend/.github/workflows.
+# Moved to the repository's root .github/workflows on 11 Dec 2026 (GitHub runs only
+# those). GitHub starts a scheduled or manual run only from the default branch (main), so
+# it runs once this file is on main. The repository needs (Settings > Secrets and
+# variables > Actions, set by an admin):
+#   variable DATABASE_SCHEMA = directory       the new database
+#   secret   DATABASE_URL                      the new database's connection (pooler)
+#   secret   ANTHROPIC_API_KEY                 searches and page reads (live runs only)
+#   secret   GHUS_AGENT_CONTACT_EMAIL          the contact address the readers send
 
 on:
   schedule:
@@ -40,7 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: ghus-backend   # as run from the repository root (see above)
+        working-directory: ghus-backend   # the agents; the writer is at the root (found by path)
     timeout-minutes: 90
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
