@@ -499,7 +499,11 @@ class DirectoryReviewStore:
 
     def hub_proposals(self) -> list[dict]:
         with get_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("""SELECT ri.review_item_id, ri.status, ri.payload, r.name, h.city, h.state, h.country
+            cur.execute("""SELECT ri.review_item_id, ri.status, ri.payload, r.name, h.city, h.state, h.country,
+                                  h.radius_miles,
+                                  ARRAY(SELECT l.from_record_id::text FROM directory.relationship l
+                                         WHERE l.to_record_id = ri.record_id AND l.type = 'member of hub')
+                                      AS joined
                              FROM directory.review_item ri
                              LEFT JOIN directory.record r ON r.record_id = ri.record_id
                              LEFT JOIN directory.hub h ON h.record_id = ri.record_id
@@ -515,7 +519,11 @@ class DirectoryReviewStore:
                         "state": row["state"] or p.get("state"),
                         "country": row["country"] or p.get("country"),
                         "rationale": p.get("rationale") or "",
-                        "members": p.get("members") or [],
+                        "radius_miles": (float(row["radius_miles"]) if row["radius_miles"] is not None
+                                         else p.get("radius_miles")),
+                        "members": [{**m, "joined": str(m.get("actor_id")) in set(row["joined"] or [])}
+                                    for m in p.get("members") or []],
+                        "status": row["status"], "decidable": row["status"] in ("Waiting", "Parked"),
                         "created_hub": row["status"] == "Approved"})
         return out
 
@@ -597,6 +605,28 @@ def update(store: DirectoryReviewStore, candidate_id: str, fields: dict) -> dict
         raise ReviewValidationError("Only a card that carries a new record can be edited.")
     _call(w.edit_card, candidate_id, _payload_columns(store, candidate, fields or {}))
     return store.get(candidate_id)
+
+
+def decide_hub(store: DirectoryReviewStore, proposed_hub_id: str, *, approve: bool, confirmed: bool = False,
+               name: str | None = None, radius_miles: float | None = None,
+               members: list[str] | None = None, reason: str | None = None,
+               notes: str | None = None) -> dict:
+    """Hub Recommendations' buttons (11 Dec 2026): approve a proposed hub - its name, its
+    radius and the proposed members the person ticked - or reject it with a reason."""
+    if confirmed is not True:
+        raise ReviewValidationError("Explicit confirmation is required.")
+    if not approve and not " ".join(str(reason or "").split()):
+        raise ReviewValidationError("Say why this hub is not approved.")
+    with get_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT status FROM directory.review_item WHERE review_item_id::text = %s "
+                    "AND kind = 'Hub proposal'", (str(proposed_hub_id),))
+        row = cur.fetchone()
+    if row is None:
+        raise KeyError(proposed_hub_id)                  # the page's "Unknown review candidate."
+    if row["status"] not in ("Waiting", "Parked"):
+        raise ReviewConflict("This hub proposal has already been decided.")
+    return _call(w.decide_hub, str(proposed_hub_id), approve=approve, name=name,
+                 radius_miles=radius_miles, members=members, reason=reason, notes=notes)
 
 
 def decide(store: DirectoryReviewStore, candidate_id: str, *, decision_kind: str,

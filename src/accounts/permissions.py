@@ -166,6 +166,8 @@ ROUTE_POLICY: list[Rule] = [
             "POST /api/review/candidates/{candidate_id}/reject",
             "POST /api/review/candidates/{candidate_id}/review-item-decision",
             "POST /api/review/category-decisions", "POST /api/review/sectors",
+            # Approving or rejecting a proposed hub, new database (11 Dec 2026).
+            "POST /api/review/hub-proposals/{proposed_hub_id}/decision",
             # Rejecting a Deep Pull in Review: nothing of it is written (7 Dec 2026).
             "POST /api/discovery/actor-checks/{check_id}/reject",
             "POST /api/map/{job_id}/review", "POST /api/map/{job_id}/save",

@@ -24,6 +24,8 @@ export const SECTIONS = {
 };
 
 export const BUTTONS = {
+  approveHub: "Approve Hub",
+  rejectHub: "Reject Hub",
   verify: "Verify",
   park: "Park",
   reject: "Reject",
@@ -40,6 +42,9 @@ export const BUTTONS = {
 };
 
 export const FIELDS = {
+  hubName: "Hub Name",
+  hubRadius: "Radius in Miles, Up to 200",
+  hubRejectReason: "Reason to Reject",
   newSectorName: "New Sector Name",
   newSectorDescription: "What the Sector Covers, Optional",
   families: "Independent Families",
@@ -211,6 +216,8 @@ export const CADENCES = {
 // Prose the UI owns. Full sentences, so normal sentence capitalisation applies
 // and the Title Case test skips this block by design.
 export const SENTENCES = {
+  hubApproved: "Approved",
+  hubDecisionHelp: "Approving creates the hub and adds the ticked organizations as its members. Untick any that do not belong; others join later, one by one, when their record is updated.",
   completenessNotVerification: "Complete is not verified: a GHUS person still checks each value.",
   noSectorMatched: (described) => `No GHUS sector matched this organization. Its page describes its work as: ${described}. If none of the sectors fits, add a new one.`,
   sectorNeedsReviewer: "A new sector is recorded as your decision: COMPASS could not tell who you are, so try again after signing in.",

@@ -420,3 +420,10 @@ textarea.review-inline{display:block;resize:vertical;font-weight:500;line-height
 
 /* 12 Nov 2026: a record reads like the Directory; Edit opens its boxes. */
 .review-edit-bar{display:flex;justify-content:flex-end;margin:-4px 0 8px}
+/* Hub Recommendations: deciding a proposed hub (11 Dec 2026) */
+.review-hub-member{display:inline-flex;align-items:center;gap:8px;cursor:pointer}
+.review-hub-decision{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.review-hub-decision>p,.review-hub-decision>.review-actions{grid-column:1/-1;margin:0}
+.review-hub-decision label{display:grid;gap:4px}
+.review-hub-decision label span{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted,#64748b)}
+.review-hub-decision>.review-actions{display:flex;gap:10px;justify-content:flex-end}

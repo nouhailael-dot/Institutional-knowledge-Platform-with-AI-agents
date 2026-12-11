@@ -23,7 +23,7 @@ import {
 import {
   BADGES, BUTTONS, CADENCES, FACTS, FIELDS, QUEUE, SECTIONS, SENTENCES,
   TRIGGERS,
-} from "./labels.js?v=20261130a";
+} from "./labels.js?v=20261211a";
 import {isoFromUs, usDate, usDateTime} from "./dates.js?v=20261110b";
 import {askConfirm} from "./dialog.js?v=20261123a";
 
@@ -1994,6 +1994,38 @@ export function hubProposalPlace(proposal = {}) {
 }
 
 /**
+ * What the person is deciding on a proposed hub (11 Dec 2026): its name, its radius,
+ * the proposed members to add (all ticked at first; untick any that do not belong) and,
+ * to reject it, why.
+ */
+export function hubDraft(proposal = {}) {
+  return {
+    name: String(proposal.name || ""),
+    radius: proposal.radius_miles == null ? "" : String(proposal.radius_miles),
+    members: (proposal.members || []).map(member => String(member.actor_id)),
+    reason: "",
+  };
+}
+
+/** Why the button cannot be pressed yet, in words; "" when it can. */
+export function hubDecisionProblem(draft = {}, approve = true) {
+  if (!approve) return String(draft.reason || "").trim() ? "" : "Say why this hub is not approved.";
+  if (!String(draft.name || "").trim()) return "A hub needs a name.";
+  const radius = Number(String(draft.radius ?? "").trim());
+  if (String(draft.radius ?? "").trim() === "" || !Number.isFinite(radius) || radius <= 0 || radius > 200) {
+    return "The radius is more than 0 and at most 200 miles.";
+  }
+  return "";
+}
+
+/** What the server is sent for one hub decision. */
+export function hubDecisionBody(draft = {}, approve = true) {
+  if (!approve) return {approve: false, confirmed: true, reason: String(draft.reason || "").trim()};
+  return {approve: true, confirmed: true, name: String(draft.name || "").trim(),
+    radius_miles: Number(String(draft.radius).trim()), members: [...(draft.members || [])]};
+}
+
+/**
  * A threshold as "12 of 10 required", so a reader sees the margin.
  *
  * The count alone does not say whether it passed, and the requirement alone
@@ -2399,6 +2431,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
     const [factView, setFactView] = useState("current");
     const [view, setView] = useState("queue");
     const [hubDemo, setHubDemo] = useState({proposals: [], configured: false, loaded: false});
+    const [hubDrafts, setHubDrafts] = useState({});
     // Sectors come from the database, so one added here appears at once.
     const [sectorState, setSectorState] = useState({canCreate: false, version: 0});
     const [newSector, setNewSector] = useState(null);
@@ -2749,6 +2782,45 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
       }
     }
 
+    function hubDraftOf(proposal) {
+      return hubDrafts[proposal.proposed_hub_id] || hubDraft(proposal);
+    }
+
+    function setHubDraft(proposal, change) {
+      setHubDrafts(current => ({...current,
+        [proposal.proposed_hub_id]: {...(current[proposal.proposed_hub_id] || hubDraft(proposal)), ...change}}));
+    }
+
+    function toggleHubMember(proposal, actorId) {
+      const draft = hubDraftOf(proposal);
+      const members = draft.members.includes(actorId)
+        ? draft.members.filter(id => id !== actorId) : [...draft.members, actorId];
+      setHubDraft(proposal, {members});
+    }
+
+    async function decideHub(proposal, approve) {
+      const draft = hubDraftOf(proposal);
+      const problem = hubDecisionProblem(draft, approve);
+      if (problem || busy) { if (problem) setError(problem); return; }
+      const question = approve
+        ? `Approve ${draft.name.trim()} and add ${draft.members.length} of ${proposal.members.length} proposed members?`
+        : `Reject ${proposal.name}? It stays on record as rejected, and this group is not proposed again.`;
+      if (!(await askConfirm(question, {ok: approve ? "Approve Hub" : "Reject Hub"}))) return;
+      setBusy(true); setError(""); setFeedback("");
+      try {
+        const result = await request(`/api/review/hub-proposals/${proposal.proposed_hub_id}/decision`, {
+          method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(hubDecisionBody(draft, approve)),
+        });
+        setFeedback(approve
+          ? `${draft.name.trim()} approved, with ${result.members_added ?? draft.members.length} members.`
+          : `${proposal.name} rejected.`);
+        setHubDrafts(current => { const next = {...current}; delete next[proposal.proposed_hub_id]; return next; });
+        setHubDemo(current => ({...current, loaded: false}));
+      } catch (exception) { setError(exception.message); }
+      finally { setBusy(false); }
+    }
+
     async function confirmCategories() {
       const rows = pendingCategoryReviews(data.candidates)
         .filter(row => categoryIds.includes(row.candidate_id));
@@ -3051,6 +3123,8 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
       </div>
 
       ${view === "hubs" && html`<section class="review-updates" aria-label=${SECTIONS.hubProposals}>
+        ${error && html`<div class="review-message error" role="alert">${error}</div>`}
+        ${feedback && html`<div class="review-message success" role="status">${feedback}</div>`}
         ${!hubDemo.loaded && html`<p class="muted">${SENTENCES.queueLoading}</p>`}
         ${hubDemo.loaded && !hubDemo.configured && html`
           <p class="muted">${SENTENCES.hubProposalsUnavailable}</p>`}
@@ -3061,8 +3135,10 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
             <div class="review-detail-head">
               <div><strong>${proposal.name}</strong>
                 <p class="review-subhead">${hubProposalPlace(proposal)}</p></div>
-              <span class=${"review-status " + (proposal.created_hub ? "verified" : "parked")}>
-                ${proposal.created_hub ? BADGES.verified : BADGES.parked}</span>
+              <span class=${"review-status " + (proposal.created_hub ? "verified"
+                : proposal.decidable ? "pending_review" : "parked")}>
+                ${proposal.created_hub ? SENTENCES.hubApproved
+                  : proposal.decidable ? BADGES.pending : BADGES.parked}</span>
             </div>
             <p>${proposal.rationale}</p>
             <dl class="review-facts">
@@ -3073,16 +3149,42 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
               <div><dt>${FIELDS.clusterRadius}</dt>
                 <dd>${proposal.core_radius_miles ?? "?"} / ${proposal.radius_miles ?? "?"} mi</dd></div>
               <div><dt>${FIELDS.hubCreated}</dt>
-                <dd>${proposal.created_hub ? BADGES.verified : SENTENCES.noHubCreated}</dd></div>
+                <dd>${proposal.created_hub ? SENTENCES.hubApproved : SENTENCES.noHubCreated}</dd></div>
             </dl>
             <h4>${FIELDS.proposedMembers} (${proposal.members.length})</h4>
             <ul class="review-evidence">
               ${proposal.members.map((member, index) => html`<li key=${index}>
-                <strong>${member.name}</strong>
+                ${proposal.decidable ? html`<label class="review-hub-member">
+                  <input type="checkbox" aria-label=${"Add " + member.name}
+                    checked=${hubDraftOf(proposal).members.includes(String(member.actor_id))}
+                    disabled=${busy} onChange=${() => toggleHubMember(proposal, String(member.actor_id))} />
+                  <strong>${member.name}</strong></label>` : html`<strong>${member.name}</strong>`}
                 <span>${categoryLabel(member.actor_category)}${member.category_type
-                  ? " · " + typeLabel(member.actor_category, member.category_type) : ""}</span>
+                  ? " · " + typeLabel(member.actor_category, member.category_type) : ""}${
+                  member.distance_miles != null ? ` · ${member.distance_miles} mi from the centre` : ""}${
+                  proposal.created_hub ? (member.joined ? " · Member" : " · Not added") : ""}</span>
               </li>`)}
             </ul>
+            ${proposal.decidable && html`<div class="review-hub-decision">
+              <p class="muted">${SENTENCES.hubDecisionHelp}</p>
+              <label><span>${FIELDS.hubName}</span>
+                <input type="text" maxlength="200" value=${hubDraftOf(proposal).name} disabled=${busy}
+                  onInput=${e => setHubDraft(proposal, {name: e.target.value})} /></label>
+              <label><span>${FIELDS.hubRadius}</span>
+                <input type="number" min="1" max="200" step="1" value=${hubDraftOf(proposal).radius} disabled=${busy}
+                  onInput=${e => setHubDraft(proposal, {radius: e.target.value})} /></label>
+              <label><span>${FIELDS.hubRejectReason}</span>
+                <input type="text" maxlength="500" value=${hubDraftOf(proposal).reason} disabled=${busy}
+                  onInput=${e => setHubDraft(proposal, {reason: e.target.value})} /></label>
+              <div class="review-actions">
+                <button class="review-act" disabled=${busy || !!hubDecisionProblem(hubDraftOf(proposal), false)}
+                  title=${hubDecisionProblem(hubDraftOf(proposal), false)}
+                  onClick=${() => decideHub(proposal, false)}>${BUTTONS.rejectHub}</button>
+                <button class="review-act primary" disabled=${busy || !!hubDecisionProblem(hubDraftOf(proposal), true)}
+                  title=${hubDecisionProblem(hubDraftOf(proposal), true)}
+                  onClick=${() => decideHub(proposal, true)}>${BUTTONS.approveHub}</button>
+              </div>
+            </div>`}
           </div>`)}
       </section>`}
 
@@ -3112,8 +3214,8 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
             onInput=${e => setFilter("search", e.target.value)}
             placeholder="Search by name, topic, organization, location, etc."/></label>
       </div>`}
-      ${error && html`<div class="review-message error" role="alert">${error}</div>`}
-      ${feedback && html`<div class="review-message success" role="status">${feedback}
+      ${view !== "hubs" && error && html`<div class="review-message error" role="alert">${error}</div>`}
+      ${view !== "hubs" && feedback && html`<div class="review-message success" role="status">${feedback}
         ${placed && html` <button class="link" type="button" onClick=${() => window.dispatchEvent(
           new CustomEvent("ghus:navigate", {detail: {tab: "browse", record: placed}}))}>Open in the Directory</button>`}</div>`}
 

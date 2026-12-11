@@ -208,6 +208,24 @@ class ParkedAndRunCardTests(unittest.TestCase):
         self.assertEqual((hub["name"], hub["primary_city"], hub["state"], hub["created_hub"]),
                          (f"Davis Water Hub {self.tag}", "Davis", "CA", False))
         self.assertEqual((hub["family_count"], hub["category_count"], len(hub["members"])), (10, 5, 1))
+        self.assertEqual((hub["status"], hub["decidable"], hub["members"][0]["joined"]), ("Waiting", True, False))
+
+        # Hub Recommendations' buttons (11 Dec 2026): confirmed, and a rejection says why.
+        hid = out["review_item_id"]
+        with self.assertRaises(ReviewValidationError):
+            dr.decide_hub(self.store, hid, approve=True)
+        with self.assertRaises(ReviewValidationError):
+            dr.decide_hub(self.store, hid, approve=False, confirmed=True, reason=" ")
+        with self.assertRaises(KeyError):
+            dr.decide_hub(self.store, str(uuid.uuid4()), approve=True, confirmed=True)
+        done = dr.decide_hub(self.store, hid, approve=True, confirmed=True, name=f"Valley Hub {self.tag}",
+                             radius_miles=120, members=[])
+        self.assertEqual((done["status"], done["members_added"]), ("Approved", 0))
+        hub = [h for h in self.store.hub_proposals() if h["proposed_hub_id"] == hid][0]
+        self.assertEqual((hub["name"], hub["radius_miles"], hub["created_hub"], hub["decidable"]),
+                         (f"Valley Hub {self.tag}", 120.0, True, False))
+        with self.assertRaises(ReviewConflict):
+            dr.decide_hub(self.store, hid, approve=False, confirmed=True, reason="Changed my mind")
 
 
 class RunGroupTests(unittest.TestCase):

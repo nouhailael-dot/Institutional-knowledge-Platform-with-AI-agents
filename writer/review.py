@@ -457,24 +457,60 @@ def decide_proposal(conn, who: Who, review_item_id: str, *, approve: bool,
 
 # ------------------------------------------------------------------------- Hub proposal
 def decide_hub(conn, who: Who, review_item_id: str, *, approve: bool,
-               notes: str | None = None) -> dict:
-    """A proposed hub (a hub record, status Proposed): Approved, or Rejected."""
+               notes: str | None = None, name: str | None = None,
+               radius_miles: float | None = None, members: list[str] | None = None,
+               reason: str | None = None) -> dict:
+    """A proposed hub (a hub record, status Proposed): Approved, or Rejected.
+
+    Approving may rename it, set its radius (more than 0, at most 200 miles) and make
+    members of the organizations the person ticked, chosen only from the card's proposed
+    members (11 Dec 2026). An organization since deleted or merged is refused, so the
+    person sees it. Nobody else joins: later organizations are proposed one by one by
+    their update's hub check."""
     if not approve:
-        return reject(conn, who, review_item_id, reason="Hub not approved", notes=notes)
+        return reject(conn, who, review_item_id, reason=reason or "Hub not approved", notes=notes)
+    new_name = clean_text(name, 200) if name is not None else None
+    if name is not None and not new_name:
+        raise WriterError("A hub needs a name.")
+    if radius_miles is not None:
+        try:
+            radius_miles = float(radius_miles)
+        except (TypeError, ValueError) as exc:
+            raise WriterError("The radius is a number of miles.") from exc
+        if not 0 < radius_miles <= 200:
+            raise WriterError("The radius is more than 0 and at most 200 miles.")
     with change(conn, who) as cur:
         require_permission(cur, who, PERMISSION)
         item = _lock_item(cur, review_item_id, ("Hub proposal",))
         record = lock_record(cur, item["record_id"])
         if record["record_type"] != "hub":
             raise WriterError("This card does not name a hub.")
+        proposed = {str(m.get("actor_id")) for m in (item["payload"] or {}).get("members") or []}
+        chosen = list(dict.fromkeys(str(m) for m in members or []))
+        outside = [m for m in chosen if m not in proposed]
+        if outside:
+            raise WriterError("Only the hub's proposed members can be added here.")
+        changes = {k: v for k, v in (("name", new_name), ("radius_miles", radius_miles)) if v is not None}
+        if changes:
+            cur.execute(sql.SQL("UPDATE directory.hub SET {} WHERE record_id = %s").format(
+                sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(k)) for k in changes)),
+                [*changes.values(), record["record_id"]])
         cur.execute("UPDATE directory.record SET status = 'Approved' WHERE record_id = %s",
                     (record["record_id"],))
+        for member in chosen:
+            lock_record(cur, member)
+            cur.execute("INSERT INTO directory.relationship (from_record_id, type, to_record_id, "
+                        "created_by) VALUES (%s, 'member of hub', %s, %s) ON CONFLICT DO NOTHING",
+                        (member, record["record_id"], who.user_id))
+        said = [f"renamed {new_name}" if new_name else "", f"radius {radius_miles:g} mi" if radius_miles else "",
+                f"{len(chosen)} of {len(proposed)} proposed members added"]
         decision_id = add_decision(cur, record_id=record["record_id"], action="Approve hub", who=who,
                                    review_item_id=str(item["review_item_id"]),
+                                   reason="; ".join(s for s in said if s),
                                    notes=clean_text(notes, 2000) or None)
         _close(cur, item, "Approved")
     return {"review_item_id": str(item["review_item_id"]), "record_id": str(record["record_id"]),
-            "decision_id": decision_id, "status": "Approved"}
+            "decision_id": decision_id, "status": "Approved", "members_added": len(chosen)}
 
 
 # ---------------------------------------------------------------------------- Withdraw

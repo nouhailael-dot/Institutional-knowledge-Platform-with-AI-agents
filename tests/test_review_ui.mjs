@@ -44,6 +44,9 @@ import {
   reviewRunLabel,
   reviewStatusLabel,
   runChip,
+  hubDecisionBody,
+  hubDecisionProblem,
+  hubDraft,
   hubProposalPlace,
   whyMatchedFact,
   thresholdLabel,
@@ -903,10 +906,12 @@ test('a hub proposal says it is only a proposal, with its margin', () => {
   assert.equal(thresholdLabel(null, 10), MISSING.notYetChecked);
   assert.equal(thresholdLabel(7, null), '7');
 
-  // The tab is read-only: it fetches and never writes.
-  const calls = component.match(/\/api\/review\/hub-proposals[^`]*/g) || [];
-  assert.equal(calls.length, 1);
-  assert.doesNotMatch(component, /hub-proposals`?,\s*\{\s*method/);
+  // Detection never creates a hub: the list is read, and the only write is a person's
+  // decision on one proposal (11 Dec 2026), after a confirmation.
+  const calls = component.match(/\/api\/review\/hub-proposals[^`"]*/g) || [];
+  assert.deepEqual(calls, ['/api/review/hub-proposals', '/api/review/hub-proposals/${proposal.proposed_hub_id}/decision']);
+  assert.doesNotMatch(component, /hub-proposals"\s*,\s*\{\s*method/);
+  assert.match(component, /askConfirm\(question, \{ok: approve \? "Approve Hub" : "Reject Hub"\}\)/);
   assert.match(component, /SENTENCES\.noHubCreated/);
 });
 
@@ -1753,4 +1758,24 @@ test('a card that edits nothing is never blocked by an empty name (new database,
   // A card whose name can be edited still needs one.
   assert.deepEqual(validateReviewDraft({entity_type: 'actor', editable_fields: ['name']}, {name: ' '}),
     {name: 'Required.'});
+});
+
+test('a proposed hub is approved with its name, radius and ticked members, or rejected with a reason (11 Dec 2026)', () => {
+  const proposal = {proposed_hub_id: 'h1', name: 'Fresno Water Hub', radius_miles: 200,
+    members: [{actor_id: 'a'}, {actor_id: 'b'}]};
+  const draft = hubDraft(proposal);
+  assert.deepEqual(draft, {name: 'Fresno Water Hub', radius: '200', members: ['a', 'b'], reason: ''});
+  assert.equal(hubDecisionProblem(draft, true), '');
+  assert.deepEqual(hubDecisionBody({...draft, members: ['b'], name: ' Valley Water Hub '}, true),
+    {approve: true, confirmed: true, name: 'Valley Water Hub', radius_miles: 200, members: ['b']});
+  assert.equal(hubDecisionProblem({...draft, name: ' '}, true), 'A hub needs a name.');
+  for (const radius of ['', '0', '250', 'far']) {
+    assert.equal(hubDecisionProblem({...draft, radius}, true), 'The radius is more than 0 and at most 200 miles.');
+  }
+  // Rejecting needs a reason; nothing else is sent.
+  assert.equal(hubDecisionProblem(draft, false), 'Say why this hub is not approved.');
+  assert.deepEqual(hubDecisionBody({...draft, reason: ' Two hubs already cover Fresno '}, false),
+    {approve: false, confirmed: true, reason: 'Two hubs already cover Fresno'});
+  const component = fs.readFileSync(new URL('../frontend/review.js', import.meta.url), 'utf8');
+  assert.match(component, /\/api\/review\/hub-proposals\/\$\{proposal\.proposed_hub_id\}\/decision/);
 });

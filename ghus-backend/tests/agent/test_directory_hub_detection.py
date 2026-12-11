@@ -146,3 +146,52 @@ class DetectionTests(unittest.TestCase):
         self.assertGreaterEqual(answer["not_eligible"].get("status_not_enabled", 0), 1)
         self.assertGreaterEqual(answer["not_eligible"].get("missing_deterministic_geography", 0), 1)
         self.assertEqual(len(ids), 9)
+
+    def raised_card(self):
+        self.cluster()
+        answer = self.run_detection()
+        name = self.mine(answer)[0]["name"]
+        out = [r for r in answer["raised"] if r["name"] == name][0]
+        return self.get("SELECT * FROM directory.review_item WHERE review_item_id = %s", out["review_item_id"])
+
+    def test_a_person_approves_a_hub_renamed_with_the_members_they_ticked(self):
+        card = self.raised_card()
+        members = [m["actor_id"] for m in card["payload"]["members"]]
+        out = wr.decide_hub(self.db, Who.person(self.user), str(card["review_item_id"]), approve=True,
+                            name=f"Yolo Valley Hub {self.tag}", radius_miles=80, members=members[:7])
+        self.assertEqual(out["members_added"], 7)
+        hub = self.get("SELECT r.name AS record_name, r.status, h.name, h.radius_miles FROM directory.record r "
+                       "JOIN directory.hub h USING (record_id) WHERE r.record_id = %s", card["record_id"])
+        self.assertEqual((hub["status"], hub["name"], hub["record_name"], float(hub["radius_miles"])),
+                         ("Approved", f"Yolo Valley Hub {self.tag}", f"Yolo Valley Hub {self.tag}", 80.0))
+        joined = {r["from_record_id"] for r in self.db.execute(
+            "SELECT from_record_id::text FROM directory.relationship WHERE to_record_id = %s "
+            "AND type = 'member of hub'", (card["record_id"],)).fetchall()}
+        self.assertEqual(joined, set(members[:7]))
+        decision = self.get("SELECT action, reason FROM directory.decision WHERE review_item_id = %s",
+                            card["review_item_id"])
+        self.assertEqual(decision["action"], "Approve hub")
+        self.assertIn("7 of 10 proposed members added", decision["reason"])
+
+    def test_only_proposed_members_and_a_sensible_radius(self):
+        card = self.raised_card()
+        stranger = self.org(f"Stranger {self.tag}", CATEGORIES[0])
+        for kwargs, words in (({"members": [stranger]}, "proposed members"),
+                              ({"radius_miles": 0}, "at most 200"), ({"radius_miles": 250}, "at most 200"),
+                              ({"name": " "}, "needs a name")):
+            with self.assertRaises(WriterError) as refused:
+                wr.decide_hub(self.db, Who.person(self.user), str(card["review_item_id"]), approve=True, **kwargs)
+            self.assertIn(words, str(refused.exception))
+        self.assertEqual(self.get("SELECT status FROM directory.review_item WHERE review_item_id = %s",
+                                  card["review_item_id"])["status"], "Waiting")       # nothing was saved
+
+    def test_a_rejected_hub_keeps_its_reason_and_is_not_proposed_again(self):
+        card = self.raised_card()
+        wr.decide_hub(self.db, Who.person(self.user), str(card["review_item_id"]), approve=False,
+                      reason="Already covered by the Central Valley network")
+        self.assertEqual(self.get("SELECT status FROM directory.record WHERE record_id = %s",
+                                  card["record_id"])["status"], "Rejected")
+        self.assertEqual(self.get("SELECT reason FROM directory.decision WHERE review_item_id = %s",
+                                  card["review_item_id"])["reason"], "Already covered by the Central Valley network")
+        self.assertIsNone(self.get("SELECT 1 FROM directory.relationship WHERE to_record_id = %s", card["record_id"]))
+        self.assertEqual(self.mine(self.run_detection()), [])

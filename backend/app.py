@@ -1794,6 +1794,26 @@ def review_create_sector(body: SectorCreate):
     return outcome
 
 
+class HubDecisionRequest(BaseModel):
+    approve: bool
+    confirmed: bool = False
+    name: str | None = Field(default=None, max_length=200)
+    radius_miles: float | None = None
+    members: list[str] = Field(default_factory=list, max_length=500)
+    reason: str | None = Field(default=None, max_length=500)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+@app.post("/api/review/hub-proposals/{proposed_hub_id}/decision")
+def review_hub_decision(proposed_hub_id: str, payload: HubDecisionRequest):
+    """Approve a proposed hub (its name, radius and the members ticked) or reject it.
+    New database only: on the old platform hub proposals were read-only."""
+    if not on_new_database():
+        raise HTTPException(status_code=409, detail="Hub proposals are decided on the new database only.")
+    from src.review import directory_review
+    return _new_review(directory_review.decide_hub, proposed_hub_id, **payload.model_dump())
+
+
 @app.get("/api/review/hub-proposals")
 def review_hub_proposals():
     """Open Phase 7 hub proposals. Read-only: detection never creates a hub."""
