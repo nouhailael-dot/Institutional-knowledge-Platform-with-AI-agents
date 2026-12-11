@@ -87,11 +87,13 @@ class WithoutDatabaseTests(unittest.TestCase):
             with patch.dict(os.environ, {**base, **hosted}):
                 self.assertIsNone(identity.current_user_id())
 
-    def test_people_and_events_have_the_notes_key_the_page_reads(self):
+    def test_people_and_events_have_their_own_ghus_notes_on_the_page(self):
         from src import browse
-        self.assertIn('"ghus_notes": None', inspect.getsource(browse.load_people))
+        # Migration 014 (11 Dec 2026): read from the record, empty on a database without it.
+        self.assertIn("to_jsonb(p)->>'ghus_notes' AS ghus_notes", inspect.getsource(browse.load_people))
+        self.assertIn('"ghus_notes": r.get("ghus_notes")', inspect.getsource(browse.load_events))
         page = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("const HAS_NOTES={actor:true,event:false,person:false};", page)
+        self.assertIn("const HAS_NOTES={actor:true,event:true,person:true};", page)
 
 
 @unittest.skipUnless(URL, "WRITER_TEST_DATABASE_URL is not set")
@@ -165,6 +167,15 @@ class ThroughTheRoutesTests(unittest.TestCase):
             app.directory_edit("events", rid, app.DirectoryEdit(changes={"name": "X"}))
         self.assertEqual(raised.exception.status_code, 404)        # an organization, not an event
 
+    def test_people_and_events_keep_ghus_notes(self):
+        for kind, page_kind, table in (("person", "people", "person"), ("event", "events", "event")):
+            rid = self.record(kind, **({"name": None, "full_name": "Notes Person"} if kind == "person"
+                                       else {"name": "Notes Event"}))
+            out = app.directory_edit(page_kind, rid, app.DirectoryEdit(changes={}, ghus_notes=f"Met the {kind} at CES"))
+            self.assertEqual(out["status"], "applied")
+            self.assertEqual(self.get(f"SELECT ghus_notes FROM directory.{table} WHERE record_id=%s", rid),
+                             (f"Met the {kind} at CES",))
+
     def test_event_fields(self):
         rid = self.record("event", name="Soil Summit")
         app.directory_edit("events", rid, app.DirectoryEdit(changes={
@@ -228,9 +239,9 @@ class ThroughTheRoutesTests(unittest.TestCase):
         self.assertEqual(self.get("SELECT p.full_name, p.title, r.name FROM directory.person p "
                                   "JOIN directory.record r USING (record_id) WHERE record_id=%s", rid),
                          ("Jane Q. Doe", "Director", "Jane Q. Doe"))
-        with self.assertRaises(HTTPException) as raised:
-            app.directory_edit("people", rid, app.DirectoryEdit(ghus_notes="x"))
-        self.assertIn("no GHUS Notes", raised.exception.detail)
+        app.directory_edit("people", rid, app.DirectoryEdit(ghus_notes="Introduced by UC Davis"))   # migration 015
+        self.assertEqual(self.get("SELECT ghus_notes FROM directory.person WHERE record_id=%s", rid),
+                         ("Introduced by UC Davis",))
 
     def test_a_viewer_is_refused_by_the_writer_too(self):
         self.db.execute("UPDATE directory.app_user SET role = 'viewer' WHERE user_id = %s", (self.user,))

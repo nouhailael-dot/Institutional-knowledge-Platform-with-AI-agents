@@ -3,8 +3,8 @@
     .venv/bin/python -m scripts.reset_writer_test_database \\
         postgresql://postgres@127.0.0.1:55433/ghus_v2_writer_test
 
-Drops that database, creates it again with Supabase's two stand-ins (``auth.users``
-and the ``extensions`` schema with pgvector) and applies the new database's
+Drops that database, creates it again with Supabase's stand-ins (``auth.users``, the
+``extensions`` schema with pgvector and ``storage.buckets``) and applies the new database's
 migrations 000 onwards from ghus-backend/migrations/proposed/new_database/. The tests
 add rows on every run and never remove them (the history rules forbid it), so the
 database is rebuilt rather than emptied.
@@ -53,6 +53,12 @@ def main(argv: list[str] | None = None) -> None:
         conn.execute("CREATE SCHEMA auth")
         conn.execute("CREATE TABLE auth.users (id uuid PRIMARY KEY)")
         conn.execute("CREATE SCHEMA extensions")
+        # Supabase Storage's bucket list (migration 016 adds the Data Feed's bucket).
+        conn.execute("CREATE SCHEMA storage")
+        conn.execute("CREATE TABLE storage.buckets (id text PRIMARY KEY, name text NOT NULL, "
+                     "public boolean DEFAULT false, file_size_limit bigint, allowed_mime_types text[])")
+        conn.execute("CREATE TABLE storage.objects (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), "
+                     "bucket_id text REFERENCES storage.buckets (id), name text)")
         for path in files:
             conn.execute(path.read_text(encoding="utf-8"))
             print(f"applied {path.name}")

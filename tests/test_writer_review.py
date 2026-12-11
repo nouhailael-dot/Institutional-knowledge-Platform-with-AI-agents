@@ -259,6 +259,22 @@ class ReviewWriterTest(unittest.TestCase):
         self.assertEqual(self.item(iid)[0], "Rejected")
 
     # -- Hub proposal -------------------------------------------------------------------
+    def test_no_agent_ever_writes_ghus_notes(self):
+        from writer import agent as wa
+        bot = Who.named_agent("Updating agent")
+        rid = self.record(f"Notes Lab {uuid.uuid4().hex[:8]}")
+        attempts = (
+            lambda: wa.fill_empty(self.conn, bot, rid, {"ghus_notes": "x"}),
+            lambda: wa.propose_value(self.conn, bot, rid, "ghus_notes", "x"),
+            lambda: wa.hold_new(self.conn, bot, s.Card(record_type="person",
+                                                       columns={"full_name": "Ana Notes", "ghus_notes": "x"},
+                                                       origin="Monitor and Update", sector="Water")),
+        )
+        for attempt in attempts:
+            with self.assertRaises(NotAllowed):
+                attempt()
+        self.assertIsNone(self.one("SELECT ghus_notes FROM directory.organization WHERE record_id = %s", rid)[0])
+
     def test_a_proposed_hub_is_approved_or_rejected(self):
         who = self.account()
         hubs = []

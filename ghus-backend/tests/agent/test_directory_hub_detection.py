@@ -104,7 +104,7 @@ class DetectionTests(unittest.TestCase):
         hub = self.get("SELECT r.status, r.origin, h.* FROM directory.record r JOIN directory.hub h USING (record_id) "
                        "WHERE r.record_id = %s", card["record_id"])
         self.assertEqual((hub["status"], hub["origin"], hub["city"], hub["state"]),
-                         ("Proposed", "Updating agent", "Davis", "CA"))
+                         ("Proposed", "Hub detection", "Davis", "CA"))
         self.assertEqual(hub["primary_sectors"], [self.sector])
         self.assertEqual(hub["name"], f"Davis {self.sector} Hub")         # the sector's name, not its code
         self.assertEqual(float(hub["radius_miles"]), 200.0)

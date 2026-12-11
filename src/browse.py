@@ -58,6 +58,7 @@ ORIGIN_LABELS = {
     "ghus_manual": "Imported",
     # The new database's words (4 Dec 2026); the page still shows its two labels.
     "Explore and Map": "AI-Mapped", "Updating agent": "AI-Mapped",
+    "Monitor and Update": "AI-Mapped", "Hub detection": "AI-Mapped",
     "Imported": "Imported", "Data Feed": "Imported", "Manual": "Imported",
 }
 
@@ -522,7 +523,7 @@ def load_events() -> list[dict]:
                 "sponsoring_orgs": join(r["sponsors"]),
                 "organizer": join(r["organizers"]),
                 "origin": origin_label(r["origin"]),
-                "ghus_notes": None,
+                "ghus_notes": r.get("ghus_notes"),                 # migration 015
                 "owner": OWNER_NOT_RECORDED,
                 # New event fields (field definitions, 3 Dec 2026).
                 "event_status": r["event_status"],
@@ -543,6 +544,7 @@ def load_people() -> list[dict]:
     sql = f"""
         SELECT p.record_id, p.full_name, p.title, p.organization, p.state, s.name AS state_name,
                p.sectors, p.topics, p.public_profile_url, p.linkedin_url, r.status, r.origin,
+               to_jsonb(p)->>'ghus_notes' AS ghus_notes,         -- migration 015; empty before it
                (SELECT array_agg(o.name ORDER BY o.name) FROM relationship m
                   JOIN organization o ON o.record_id = m.to_record_id
                   JOIN record orr ON orr.record_id = o.record_id
@@ -573,7 +575,7 @@ def load_people() -> list[dict]:
                 "topics": list(r["topics"] or []),
                 "research_areas": list(r["sectors"] or []),
                 "profile_url": r["public_profile_url"] or r["linkedin_url"],
-                "ghus_notes": None,
+                "ghus_notes": r["ghus_notes"],
                 "origin": origin_label(r["origin"]),
                 "owner": OWNER_NOT_RECORDED,
             })

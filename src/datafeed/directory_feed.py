@@ -145,8 +145,6 @@ def columns(lists: Lists, record_type: str, p: dict) -> tuple[dict, list[str]]:
         frequency = FREQUENCY.get(p.get("recurring_pattern") or "")
         if p.get("recurring_pattern") and not frequency:
             left.append("recurring_pattern")
-        if p.get("ghus_notes"):
-            left.append("ghus_notes")
         cols = {
             "name": _text(p.get("name")),
             "event_type": (p.get("event_type") or "").capitalize() if p.get("event_type") in EVENT_TYPES else None,
@@ -159,15 +157,15 @@ def columns(lists: Lists, record_type: str, p: dict) -> tuple[dict, list[str]]:
             "website": _text(p.get("website")), "registration_url": _text(p.get("registration_url")),
             "access_type": known or None, "attendance": _text(p.get("expected_attendance")),
             "organizers": _split(p.get("organizer")), "sponsors": _split(p.get("sponsoring_orgs")),
+            "ghus_notes": _text(p.get("ghus_notes")),                 # migration 015
         }
     else:
-        if p.get("ghus_notes"):
-            left.append("ghus_notes")
         cols = {
             "full_name": _text(p.get("name")), "title": _text(p.get("role")),
             "organization": _text(p.get("affiliation")), "bio": _text(p.get("bio")),
             "public_profile_url": _text(p.get("bio_url")), "linkedin_url": _text(p.get("linkedin_url")),
             "email": _text(p.get("email")), "topics": _split(p.get("expertise")),
+            "ghus_notes": _text(p.get("ghus_notes")),                 # migration 015
             "city": _text(p.get("city")), "state": lists.state(p.get("state_code") or p.get("state")),
             "country": full_country(_text(p.get("country"))),
         }

@@ -188,11 +188,12 @@ class ThroughTheServiceTests(unittest.TestCase):
     def test_a_person_is_added_with_an_unknown_organization_kept_as_text(self):
         done = self.send("person", [{"first_name": "Ana", "last_name": f"Ruiz{self.tag}", "role": "Director",
                                      "affiliation": f"Nowhere Institute {self.tag}",
-                                     "linkedin_url": "https://www.linkedin.com/in/ana-ruiz-test", "bio": "Hydrologist."}])
+                                     "linkedin_url": "https://www.linkedin.com/in/ana-ruiz-test", "bio": "Hydrologist.",
+                                     "ghus_notes": "Met her at WEFTEC."}])
         self.assertEqual(done["organizations_missing"], [f"Nowhere Institute {self.tag}"])
         rid = done["placed"][0]["entity_id"]
-        self.assertEqual(self.get("SELECT organization, title FROM directory.person WHERE record_id = %s", rid),
-                         (f"Nowhere Institute {self.tag}", "Director"))
+        self.assertEqual(self.get("SELECT organization, title, ghus_notes FROM directory.person WHERE record_id = %s", rid),
+                         (f"Nowhere Institute {self.tag}", "Director", "Met her at WEFTEC."))
         self.assertEqual(self.history_of(done["run_id"])["organizations_missing"], [f"Nowhere Institute {self.tag}"])
 
     def test_an_event_names_what_has_no_place_on_the_new_database(self):

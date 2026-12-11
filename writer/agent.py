@@ -28,11 +28,21 @@ from . import save
 from ._core import NotAllowed, Who, WriterError, change, clean_text, lock_record
 
 PROPOSALS = ("link", "hub membership", "location", "verify")
+# GHUS's own notes, on organizations, events and people (migration 015): written by people
+# only, never by an agent, not even proposed.
+PEOPLE_ONLY = frozenset({"ghus_notes", "ghus_attended", "ghus_attendees", "ghus_presented",
+                         "ghus_recommend"})
 
 
 def _agent(who: Who) -> None:
     if not who.agent:
         raise NotAllowed("These changes are an agent's; a person decides in Review Results.")
+
+
+def _not_people_only(fields) -> None:
+    mine = sorted(PEOPLE_ONLY & set(fields))
+    if mine:
+        raise NotAllowed(f"Only a person writes {', '.join(mine)}; an agent never does.")
 
 
 def _jsonb(value):
@@ -58,6 +68,7 @@ def fill_empty(conn, who: Who, record_id: str, values: dict, *, pages: dict | No
     for ``propose_value``). ``pages``: {field: the page that states it}, kept as the
     field's source. Returns what was filled and what was already filled."""
     _agent(who)
+    _not_people_only(values)
     pages = pages or {}
     with change(conn, who, run_id=run_id) as cur:
         record = lock_record(cur, record_id)
@@ -139,6 +150,7 @@ def propose_value(conn, who: Who, record_id: str, field_name: str, proposed, *, 
     """A "New value" card: the field holds something else, so a person chooses. The card
     keeps the value it was raised against, so a later change to the field is noticed."""
     _agent(who)
+    _not_people_only([field_name])
     with change(conn, who, run_id=run_id) as cur:
         record = lock_record(cur, record_id)
         table = record["record_type"]
@@ -180,6 +192,7 @@ def propose(conn, who: Who, record_id: str, proposal: str, payload: dict, *, run
 
 def _held(cur, kind, card: save.Card, *, reason, other_record_id=None, run_id=None, run_item_id=None,
           owner_user_id=None) -> dict:
+    _not_people_only(card.columns or {})
     columns = save._clean_columns(cur, card)
     waiting = _waiting(cur, kind, None, payload={"name": card.name(), "record_type": card.record_type})
     if waiting:
@@ -264,7 +277,7 @@ def propose_hub(conn, who: Who, columns: dict, payload: dict, *, run_id: str | N
             return {"outcome": "already_proposed", "review_item_id": str(seen["review_item_id"]),
                     "status": seen["status"]}
         cur.execute("INSERT INTO directory.record (record_type, name, status, origin) "
-                    "VALUES ('hub', %s, 'Proposed', 'Updating agent') RETURNING record_id", (name,))
+                    "VALUES ('hub', %s, 'Proposed', 'Hub detection') RETURNING record_id", (name,))
         record_id = cur.fetchone()["record_id"]
         values = {**{k: v for k, v in columns.items() if v not in (None, "", [])}, "name": name}
         names = list(values)

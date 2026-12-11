@@ -36,8 +36,9 @@ record(record_id uuid PK, record_type text, name text, status text, origin text,
         r.deleted_at IS NULL AND r.merged_into IS NULL AND r.status <> 'Rejected'
   - status is one of 'Verified', 'Parked', 'Imported', 'Pending review' (and for
     hubs 'Approved', 'Proposed'). "verified" means r.status = 'Verified'.
-  - origin is 'Explore and Map', 'Data Feed', 'Updating agent', 'Manual' or
-    'Imported' (the original mapping).
+  - origin is 'Explore and Map', 'Data Feed', 'Monitor and Update' (found by a
+    request), 'Hub detection' (a proposed hub), 'Updating agent' (older agent rows),
+    'Manual' or 'Imported' (the original mapping).
 
 organization(record_id uuid, name text, category text, category_type text,
       primary_sector text, other_sectors text[], topics text[], description text,

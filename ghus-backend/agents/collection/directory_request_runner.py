@@ -54,7 +54,7 @@ from agents.collection import directory_updates as du
 logger = logging.getLogger(__name__)
 USAGE_KIND = "Update request"
 AGENT = du.AGENT
-ORIGIN = "Updating agent"
+ORIGIN = "Monitor and Update"              # migration 014
 RUNS_DIR = du.ROOT / "agents" / "runs" / "directory-requests"
 RECORD_TYPE = {"actor": "organization", "event": "event", "person": "person"}
 NO_READER = ("Their own pages were not read: no AI service is set up here (ANTHROPIC_API_KEY). "

@@ -1740,9 +1740,8 @@ const EDIT_GROUPS={
     ["Expertise",[["topics","Sector","readonly"],["research_areas","Expertise","readonly"]]],
   ],
 };
-// GHUS Notes: organizations only on the new database (8 Dec 2026). People have none, and
-// an event's notes are now Attended, Who attended, Presented and Recommend, not yet editable.
-const HAS_NOTES={actor:true,event:false,person:false};
+// GHUS Notes: organizations, events and people (new database migration 015, 11 Dec 2026).
+const HAS_NOTES={actor:true,event:true,person:true};
 const asText=v=>Array.isArray(v)?v.join(", "):(v??"");
 const editValue=(type,v)=>type==="date"?String(v||"").slice(0,10):String(asText(v));
 const plainSaveError=m=>{const t=String(m||"").replace(/^.*?(AdmissionValidationError|ValueError):\s*/,"")

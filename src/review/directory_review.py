@@ -687,8 +687,9 @@ def decide(store: DirectoryReviewStore, candidate_id: str, *, decision_kind: str
     elif decision_kind == "reject" and kind != "verify_actor":
         _call(w.reject, candidate_id, reason=reason, notes=notes)
     elif card in ("New record", "Possible duplicate"):
-        if ghus_notes and candidate["entity_type"] != "actor":
-            raise ReviewValidationError("GHUS Notes are kept for organizations only on the new database.")
+        # GHUS Notes: organizations, events and people (migration 015, 11 Dec 2026).
+        if ghus_notes and candidate["entity_type"] not in ("actor", "event", "person"):
+            raise ReviewValidationError("GHUS Notes are kept for organizations, events and people only.")
         if edited_payload is not None or ghus_notes:
             columns = _payload_columns(store, candidate, edited_payload or {})
             if ghus_notes:

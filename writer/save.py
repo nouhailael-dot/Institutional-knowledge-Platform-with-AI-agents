@@ -24,7 +24,9 @@ from psycopg.types.json import Jsonb
 
 from ._core import Who, WriterError, add_decision, change, clean_text, lock_record, require_permission
 
-ORIGINS = ("Explore and Map", "Data Feed", "Updating agent", "Manual", "Imported")
+# 014 (11 Dec 2026): Monitor and Update and Hub detection; Updating agent stays for older rows.
+ORIGINS = ("Explore and Map", "Data Feed", "Monitor and Update", "Hub detection", "Updating agent",
+           "Manual", "Imported")
 LINK_TYPES = ('unit of', 'operated by', 'spinout of', 'member of', 'portfolio of', 'funded by',
               'collaborates with', 'affiliated with', 'organizes', 'sponsors', 'participates in',
               'speaks at')

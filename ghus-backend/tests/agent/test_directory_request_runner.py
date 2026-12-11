@@ -227,7 +227,7 @@ class RunnerTests(unittest.TestCase):
         card = self.get("SELECT * FROM directory.review_item WHERE run_item_id = %s", new["run_item_id"])
         self.assertEqual((card["kind"], card["status"], str(card["owner_user_id"])),
                          ("New record", "Waiting", self.user))
-        self.assertEqual(card["payload"]["origin"], "Updating agent")
+        self.assertEqual(card["payload"]["origin"], "Monitor and Update")
         self.assertEqual(card["payload"]["columns"]["primary_sector"], "Water")
         self.assertEqual(card["payload"]["columns"]["category"], LAB)
         dup = items[f"Known Desal Lab {self.tag}"]

@@ -55,15 +55,14 @@ PAGE_FIELDS = {
         "recurring_pattern": ("frequency", "frequency"), "access_type": ("access_type", "access"),
         "description": ("description", "text"), "thematic_focus": ("topics", "list"),
         "expected_attendance": ("attendance", "json"), "sponsoring_orgs": ("sponsors", "names"),
+        "ghus_notes": ("ghus_notes", "text"),                     # migration 015
     },
-    "person": {"name": ("full_name", "text"), "title": ("title", "text")},
+    "person": {"name": ("full_name", "text"), "title": ("title", "text"),
+               "ghus_notes": ("ghus_notes", "text")},             # migration 015
 }
 # Fields the page shows that the new tables keep differently: refused with a reason.
 NOT_EDITABLE_HERE = {
     ("event", "location"): "Location is now venue, city and state; it can't be edited here yet.",
-    ("event", "ghus_notes"): "Event notes are now Attended, Who attended, Presented and Recommend; "
-                             "they can't be edited here yet.",
-    ("person", "ghus_notes"): "People have no GHUS Notes in the new database.",
 }
 
 
