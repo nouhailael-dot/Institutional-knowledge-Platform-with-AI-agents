@@ -31,6 +31,12 @@ import re
 from functools import lru_cache
 
 from agents.collection import field_specs
+from agents.common.entity_kinds import (  # noqa: F401 - re-exported
+    ELIGIBLE_KINDS,
+    ENTITY_KINDS,
+    PROGRAM_TYPES,
+    compass_eligibility,
+)
 from agents.collection.light_pull_reader import LightPullReader
 
 UPDATE_MAX_PAGES = 10
@@ -63,7 +69,7 @@ Before using any page, check that it is about this exact organisation: its name 
 - Stage or TRL (startups): only a stage or a technology readiness level the organisation or a reliable source publishes for it, copied as written. Never estimate or infer a number; an analyst's past estimate is not the organisation's published stage.
 - Relationships: its parent organisation, the organisation that operates it, its owner, the agency that sponsors or funds it and its partners are different relationships; name each only where a page states that relationship. A national laboratory's sponsoring agency (for example the Department of Energy) is not its parent or its operator.
 - Counts as whole numbers. Names, amounts and dates exactly as the page writes them.
-- Current, past and future: recent activity, current projects and current initiatives must be dated and recent; a programme that ended, a past grant or an old partnership is history, and an announcement of something planned is not something done. Give the dates the page gives; give nothing for an undated claim that something is recent.
+- Current, past and future: recent activity must be dated and recent; give nothing for an undated claim that something is recent. A current project, initiative or programme needs a date only when the page gives one: an undated one counts when the organisation's own page presents it as running now (in the present tense, or under a current or active heading), never when it is only mentioned or archived. A programme that ended, a past grant or an old partnership is history, and an announcement of something planned is not something done. Give the dates the page gives.
 - Light Pull boxes only: give each box what its definition asks, concise and specific. Do not fill a box with a long catalogue: name the entries that matter most for the topic, newest first.
 
 4. Which page to believe
@@ -103,9 +109,7 @@ RECORD_IDENTITY_SCHEMA = {
     "description": "Who the pages are about, and what kind of entity it is (section 5).",
     "properties": {
         "status": {"type": "string", "enum": ["confirmed", "uncertain", "different"]},
-        "entity_kind": {"type": "string", "enum": [
-            "organization", "unit", "facility", "program", "event", "person", "group",
-            "place", "other"]},
+        "entity_kind": {"type": "string", "enum": list(ENTITY_KINDS)},
         "operating_status": {"type": "string",
                              "enum": ["active", "closed", "merged", "renamed", "unknown"]},
         "reason": {"type": "string"},
@@ -130,33 +134,10 @@ RECORD_CATEGORY_SCHEMA = {
     },
     "required": ["status"],
 }
-# An entity of these kinds is a record of the directory (Architecture V2): an
-# organisation, a unit of one, or a facility. The others are not, whatever the
-# pages say about them - nothing is written to them (8 Dec 2026).
-ELIGIBLE_KINDS = frozenset({"organization", "unit", "facility"})
-# 8 Dec 2026 (GHUS V3): what an entity IS (its kind) is not whether COMPASS keeps it
-# (its eligibility). A programme is kept when GHUS records it as a category type that
-# is itself a programme - a university accelerator or extension programme, an
-# incubator, an accelerator, a venture studio, a government fund.
-PROGRAM_TYPES = frozenset({
-    ("university_academic", "accelerator_incubator"),
-    ("university_academic", "extension_outreach_program"),
-    ("university_academic", "professional_executive_education"),
-    ("innovation_platform", "accelerator"), ("innovation_platform", "incubator"),
-    ("innovation_platform", "venture_studio"), ("investor", "public_investment_fund")})
+# What an entity is and whether COMPASS keeps it: one list and one rule for every
+# agent (agents.common.entity_kinds, 14 Dec 2026).
 # A unit or a facility is never the institution itself (the taxonomy's order, V3).
 _NEVER_FOR_UNITS = {"university_academic": "university_system"}
-
-
-def compass_eligibility(kind: str, categories) -> tuple[bool, str]:
-    """Whether COMPASS keeps an entity of this kind, given its (category, type) pairs -
-    the recorded one, and the one proposed instead. Decided by code, not the model."""
-    if kind in ELIGIBLE_KINDS:
-        return True, f"a {kind}: kept as an organization"
-    if kind == "program" and any(pair in PROGRAM_TYPES for pair in categories):
-        return True, "a programme of a category type GHUS keeps as an organization"
-    return False, (f"the pages show a {kind}, which GHUS does not keep as an organization"
-                   + (" of this category and type" if kind == "program" else ""))
 
 
 def quote_names_itself(name: str, website: str, quote: str) -> bool:

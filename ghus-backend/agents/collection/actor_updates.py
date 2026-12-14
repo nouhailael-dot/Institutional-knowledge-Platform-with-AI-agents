@@ -993,6 +993,8 @@ def type_proposal(client, actor: dict, read) -> dict | None:
     result = classify_type_for_existing_category(
         client, name=actor["name"], self_description=words, actor_category=category,
         catalog=catalog)
+    if not result.category_type:
+        return None            # the pages do not show enough to choose a type
     label = next((item.label for item in catalog.by_code[category].types
                   if item.code == result.category_type), result.category_type)
     return {"actor_category": category, "category_type": result.category_type,

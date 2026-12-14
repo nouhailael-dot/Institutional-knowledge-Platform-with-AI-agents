@@ -582,6 +582,31 @@ def _value_shape(key: str, *, consortium: bool = False) -> dict:
     return _VALUE_SHAPES.get(key) or part_schema(key) or {"type": "string"}
 
 
+# 14 Dec 2026 (agent optimization 9.2): the prompt asks each entry of an entry box for
+# its own quotes, and an entry can be on another page than the first. Each entry may
+# now name its own page and quotes; one that does not uses the box's. Each entry is
+# then checked against the page it names, on its own.
+ENTRY_EVIDENCE_KEYS = ("page", "quotes")
+
+
+def _cited_entry_shape(shape: Mapping) -> dict:
+    if shape.get("type") != "object":
+        return dict(shape)
+    return {**shape, "properties": {
+        **shape.get("properties", {}),
+        "page": {"type": "string", "description": "the url of the page that states this "
+                 "entry, exactly as given; omit when it is the box's page"},
+        "quotes": {"type": "array", "maxItems": 3, "items": {"type": "string"},
+                   "description": "the sentences that state this entry, each up to 30 "
+                                  "words copied exactly from its page; omit to use the "
+                                  "box's quotes"}}}
+
+
+def _entry_cites(value) -> bool:
+    return any(isinstance(item, Mapping) and any(item.get(k) for k in ENTRY_EVIDENCE_KEYS)
+               for item in entries_of(value))
+
+
 # 8 Dec 2026 (GHUS V3): pages that disagree, with none clearly more authoritative, are
 # reported beside the value given - never settled by date. Asked only by the Complete
 # and Update reader (``report_disagreement``); an entry box lists every entry instead.
@@ -612,9 +637,11 @@ def _answer_schema(fields: Sequence[str], urls: Sequence[str],
                 "stated": {"type": "boolean",
                            "description": "true only if one of the pages states this"},
                 "value": ({"type": "array", "maxItems": MAX_ENTRIES_PER_READ,
-                           "items": _value_shape(key, consortium=consortium),
+                           "items": _cited_entry_shape(_value_shape(key, consortium=consortium)),
                            "description": "each one the pages state, newest first; "
-                                          "omit if not stated"}
+                                          "omit if not stated. An entry found on another "
+                                          "page than the box's gives its own page and "
+                                          "quotes"}
                           if key in ENTRY_BOXES else
                           {**_value_shape(key),
                            "description": "the answer, from the page only; omit if not stated"}),
@@ -940,9 +967,14 @@ def names_in_full(name: str, website: str, html: str, text: str) -> bool:
 _REGISTERS = (
     " These pages are public registers' records about this organisation (Wikidata, ROR, "
     "NSF, USAspending, IRS filings, SEC), each already matched to it by its website or its "
-    "exact name. Answer from what a record states, quoting it exactly. When records "
-    "disagree, give the most recent dated value; when none is dated, prefer the official "
-    "register (SEC, IRS, ROR, NSF, USAspending) over Wikidata. A tax-exemption or IRS "
+    "exact name. Use a record only when nothing in it contradicts the organisation's "
+    "identity (its location, its parent, its kind of organisation). Answer from what a "
+    "record states, quoting it exactly. When records disagree, give the record most "
+    "authoritative for that box: SEC filings for a public company's legal and financial "
+    "facts; IRS filings for a nonprofit's tax status and finances; ROR for a research "
+    "organisation's identity, type, parent and location; NSF and USAspending for federal "
+    "awards it received; Wikidata last. Never choose by date alone; when equally "
+    "authoritative records disagree, the box is not stated. A tax-exemption or IRS "
     "ruling date is not a founding year."
 )
 _OTHER_SOURCES = (
@@ -1393,6 +1425,10 @@ class LightPullReader:
 
         if not answer.get("stated") or value in (None, "", [], {}):
             return refuse()
+        if key in ENTRY_BOXES and _entry_cites(value):
+            return self._judge_cited_entries(
+                result, key, answer, texts, partial, first=first, read_at=read_at,
+                actor_category=actor_category, category_type=category_type, refuse=refuse)
         if page not in texts:
             return refuse("answer named no page that was read")
         quotes = [str(q) for q in (answer.get("quotes") or []) if str(q or "").strip()]
@@ -1493,6 +1529,57 @@ class LightPullReader:
                 # every value and its quote, whatever the recorded value.
                 candidate["disagreement"] = disputed
         result.evidence[key] = candidate
+
+    def _judge_cited_entries(self, result: LightRead, key: str, answer: Mapping,
+                             texts: Mapping[str, str], partial: set[str], *, first: str,
+                             read_at: datetime, actor_category: str | None,
+                             category_type: str, refuse) -> None:
+        """An entry box whose entries cite their own pages: each entry is judged alone,
+        against its own page and quotes (or the box's), by every rule of ``_judge``."""
+        box_page = str(answer.get("page") or "")
+        box_quotes = [str(q) for q in (answer.get("quotes") or []) if str(q or "").strip()]
+        kept, cited, reasons, below = [], [], [], []
+        found = []
+        for item in entries_of(answer.get("value"))[:MAX_ENTRIES_PER_READ]:
+            page, quotes = box_page, box_quotes
+            if isinstance(item, Mapping):
+                page = str(item.get("page") or "") or box_page
+                own = [str(q) for q in (item.get("quotes") or []) if str(q or "").strip()]
+                quotes = own or box_quotes
+                item = {k: v for k, v in item.items() if k not in ENTRY_EVIDENCE_KEYS}
+            one = LightRead(sources=result.sources)
+            self._judge(one, key, {"stated": True, "value": [item], "page": page,
+                                   "quotes": quotes}, texts, partial, first=first,
+                        read_at=read_at, actor_category=actor_category,
+                        category_type=category_type)
+            got = one.evidence.get(key) or {}
+            if got.get("collection_state") != "found":
+                reasons.append(one.rejected.get(key) or "an entry is not in the quotes given")
+                if key in one.weak:
+                    below.extend(entries_of(one.weak[key].get("value")))
+                continue
+            found.append(got)
+            for entry in entries_of(got.get("value")):
+                if not any(same_entry(previous, entry) for previous in kept):
+                    kept.append(entry)
+                    cited.append({"entry": entry, "page": got.get("source_url"),
+                                  "quotes": list(got.get("quotes") or [])[:3]})
+        if not kept:
+            if below:
+                result.weak[key] = {"value": below, "reason": reasons[-1],
+                                    "source_url": box_page or first}
+            return refuse("; ".join(reasons) or "no entry is in the quotes given")
+        quotes = list(dict.fromkeys(q for got in found for q in got.get("quotes") or []))
+        result.evidence[key] = {
+            "collection_state": "found",
+            "value": entry_value(kept, today_year=read_at.year, key=key),
+            "source_url": found[0]["source_url"], "date_read": read_at.isoformat(),
+            "confidence": ("high" if all(g.get("confidence") == "high" for g in found)
+                           else "medium"),
+            "source_origin": "newly_found", "quotes": quotes[:8],
+            "source_type": found[0].get("source_type"),
+            "entry_sources": cited,
+            **({"dropped_entries": reasons} if reasons else {})}
 
     def _judge_entries(self, result: LightRead, key: str, value, quotes: list[str], page: str,
                        partial: set[str], *, read_at: datetime, actor_category: str | None,
