@@ -12,6 +12,9 @@
   research. Those pages are not on the new database yet; here they fail or show
   nothing instead of writing live.
 - Its own map and review files, outside the repository.
+- --research (14 Dec 2026): paid map research stays on for this run (Explore and Map's
+  Claude web search, within each map's budget). Maps live in the database this run
+  points at, so it is for a controlled test; off by default.
 
 The live settings in .env (DATABASE_URL, SUPABASE_*) are not changed: this run
 overrides them in its own process only.
@@ -49,6 +52,8 @@ def _the_one_active_account(url: str) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=8040)
+    parser.add_argument("--research", action="store_true",
+                        help="leave paid map research on for this run (a controlled test)")
     args = parser.parse_args()
 
     from dotenv import dotenv_values
@@ -63,7 +68,7 @@ def main() -> None:
         os.environ[name] = ""
     os.environ["DATABASE_URL"] = new_url
     os.environ["DATABASE_SCHEMA"] = "directory"
-    os.environ["MAP_RESEARCH_ENABLED"] = "false"
+    os.environ["MAP_RESEARCH_ENABLED"] = "1" if args.research else "false"
     if not os.environ.get("COMPASS_LOCAL_TEST_USER_ID"):     # looked up only when not given
         os.environ["COMPASS_LOCAL_TEST_USER_ID"] = _the_one_active_account(new_url)
     LOCAL_FILES.mkdir(parents=True, exist_ok=True)

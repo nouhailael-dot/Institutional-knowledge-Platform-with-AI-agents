@@ -66,6 +66,7 @@ agent, backend), **G** a GHUS decision.
       person / Online. N
 - [ ] **2 Dec 2026** - Event type: free text in the Map (e.g. "demo day"); a type off
       the list is dropped without a word when saved (`save.py`, `event_type`). N
+      *Seen again 14 Dec (paid test): "field workshop" saved with no event type.*
 - [ ] **2 Dec 2026** - Place: the Map asks for one "Location" text and the code splits
       it; it never asks for the country. The document has Venue, City, State, Country. N
 - [ ] **2 Dec 2026** - Editions: the Map makes one record per edition ("give each its
@@ -676,4 +677,25 @@ or only part of one:
       organizations, 4 people, 3 events, 23 links), added 14 Dec to try the linked records. Remove them with the
       Directory's Delete before the real load; their history (decisions, change log) stays, as the safety rules
       want. Until then they show in the Directory for anyone signed in, and in Ask if its index is rebuilt. N
+- [x] **14 Dec 2026** - Paid Explore and Map test (test database, 3 maps, $1.82): on the first message of a new
+      map the planner showed its plan as raw text (`="submit_plan" .submit_plan({...})`) instead of asking or
+      planning. The first turn is given no plan tool (questions first, 29 Oct), but the instructions still say
+      "Call submit_plan exactly once", so the model wrote the call as text (`src/map_agent/planner.py`). A
+      reply got it going; the events and people maps asked their questions properly. Fixed 14 Dec: the first
+      turn is told it has no tools and to write plain sentences; a reply that looks like a written-out call is
+      asked again once, and is never shown (a plain question about area and sub-topics stands in). N
+- [ ] **14 Dec 2026** - Same test: people get no sector suggestion; the research is given the sector list for
+      organizations and events only (`research.py`, `not people_map`), so every person card opens on
+      "No sector for now". N
+- [ ] **14 Dec 2026** - Same test: an organization's second sector from the research ("Agriculture; Water") is
+      not saved; only the confirmed sector is (Other Sectors on the card, not built). N
+- [ ] **14 Dec 2026** - Same test: a saved person is linked to their organization only on an exact name match;
+      "University of Arizona Cooperative Extension, Maricopa Agricultural Center" did not link to the saved
+      "University of Arizona Maricopa Agricultural Center". People also came without state or bio. N
+- [ ] **14 Dec 2026** - Same test: a parent that is not in the Directory ("University of Arizona") is kept only as
+      text in `parent_organization` and shown nowhere on the Directory page (Connections lists linked records
+      only). Show it as text under Connections, or in the record's details. N
+- [ ] **14 Dec 2026** - Same test: some person profile links are third-party pages (a contractor listing site,
+      another university's expert page, Wikipedia); "San Luis Valley" (a region) saved as a city; two water
+      districts excluded as "no agricultural efficiency work shown" although the request named water districts. N
 
