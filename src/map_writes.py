@@ -103,6 +103,17 @@ def _one_of(value, allowed) -> str | None:
     return next((a for a in allowed if a.casefold() == text), None)
 
 
+def _event_type(value) -> str | None:
+    """The listed event type, also when it is one word of a longer type ("field workshop"
+    is a Workshop, 14 Dec 2026). None when no listed type is named, or two are."""
+    exact = _one_of(value, EVENT_TYPES)
+    if exact:
+        return exact
+    words = set(re.findall(r"[a-z]+", (_text(value) or "").casefold()))
+    named = [t for t in EVENT_TYPES if t.casefold() in words or t.casefold() + "s" in words]
+    return named[0] if len(named) == 1 else None
+
+
 def _sources(entity) -> list[w.Source]:
     out = []
     for s in _parsed(entity.get("sources")) or []:
@@ -178,7 +189,7 @@ def columns(cur, kind: str, entity: dict) -> dict:
         venue, city, state, country = _place_parts(entity.get("location"))
         return {
             "name": _text(entity.get("name")),
-            "event_type": _one_of(entity.get("event_type"), EVENT_TYPES),
+            "event_type": _event_type(entity.get("event_type")),
             "description": _text(entity.get("description")),
             "topics": _list(entity.get("thematic_focus")),
             "start_date": _day(entity.get("next_date")), "end_date": _day(entity.get("end_date")),
@@ -233,11 +244,51 @@ def _links(matcher: Matcher, kind: str, entity: dict, cols: dict) -> tuple[list[
     links, missing = [], []
     for rel, name, outgoing, role in wanted:
         found = matcher.parent(name)
+        if not found.get("actor_id") and kind == "person":
+            found = _close_organization(matcher, name)
         if found.get("actor_id"):
             links.append(w.Link(type=rel, other_record_id=found["actor_id"], outgoing=outgoing, role=role))
         else:
             missing.append(name)
     return links, missing
+
+
+_SMALL = {"at", "for", "in", "on", "to", "de", "la", "du", "des", "a"}
+
+
+def _words(name) -> set[str]:
+    return {w for w in core_name(name).split() if w not in _SMALL}
+
+
+def _close_organization(matcher: Matcher, name: str) -> dict:
+    """A person's organization written longer or shorter than the record's name (14 Dec
+    2026): "University of Arizona Cooperative Extension, Maricopa Agricultural Center" is
+    the record "University of Arizona Maricopa Agricultural Center". A record counts when
+    every word of one name is in the other (two words at least for the record's own name,
+    three for the person's); the one sharing the most words is linked. A tie, or no such
+    record, leaves the name as text."""
+    typed = _words(name)
+    long = [w for w in typed if len(w) >= 4]
+    if len(typed) < 2 or not long:
+        return {}
+    rows = matcher._rows(
+        "SELECT o.record_id::text, o.name, COALESCE(o.other_names, ARRAY[]::text[]) FROM organization o "
+        "JOIN record r ON r.record_id = o.record_id WHERE r.merged_into IS NULL AND r.deleted_at IS NULL "
+        "AND r.status <> 'Rejected' AND lower(o.name) LIKE ANY(%s) LIMIT 500",
+        ([f"%{w}%" for w in long],))
+    best: dict[str, tuple[int, str]] = {}
+    for rid, rname, others in rows:
+        for candidate in (rname, *others):
+            words = _words(candidate)
+            fits = (len(words) >= 2 and words <= typed) or (len(typed) >= 3 and typed <= words)
+            if fits and len(words & typed) > best.get(rid, (0, ""))[0]:
+                best[rid] = (len(words & typed), rname)
+    if not best:
+        return {}
+    ranked = sorted(best.items(), key=lambda item: item[1][0], reverse=True)
+    if len(ranked) > 1 and ranked[0][1][0] == ranked[1][1][0]:
+        return {}
+    return {"actor_id": ranked[0][0], "name": ranked[0][1][1]}
 
 
 def _plan(cur, matcher, kind, entity) -> dict:
@@ -253,6 +304,9 @@ def _plan(cur, matcher, kind, entity) -> dict:
         links.append(w.Link(type="unit of", other_record_id=unit_of["entity_id"]))
         missing = [m for m in missing if core_name(m) != core_name(unit_of["name"])]
     plan = {"columns": cols, "match": match, "links": links, "missing": missing}
+    typed = _text(entity.get("event_type")) if kind == "event" else None
+    if typed and typed.casefold() not in NOT_FOUND and not cols.get("event_type"):
+        plan["type_note"] = f"Event type \"{typed}\" is not on the list, so it was left empty."
     if match.get("pending_deletion"):
         d = match["pending_deletion"]
         return {**plan, "outcome": NOT_SAVED, "action": "refused",
@@ -359,6 +413,8 @@ def save(picks: list[tuple[str, dict, str]], *, map_id: str, map_name: str) -> l
                 if p["missing"] and p["action"] != "hold":
                     reason = (reason + " " if reason else "") + \
                         "Not in the Directory yet, kept as text: " + "; ".join(p["missing"]) + "."
+                if p.get("type_note") and p["action"] != "hold":
+                    reason = (reason + " " if reason else "") + p["type_note"]
                 results[i] = {"outcome": NOT_SAVED if p["action"] == "hold" else DIRECTORY,
                               "reason": reason, "record_id": done.get("record_id")}
                 if p["action"] in ("add", "fill"):

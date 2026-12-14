@@ -64,9 +64,12 @@ agent, backend), **G** a GHUS decision.
       (`ghus-backend/agents/discovery/page_facts.py:102`). N + I
 - [ ] **2 Dec 2026** - Format words: the Map says In-person / Virtual, the document In
       person / Online. N
-- [ ] **2 Dec 2026** - Event type: free text in the Map (e.g. "demo day"); a type off
+- [x] **2 Dec 2026** - Event type: free text in the Map (e.g. "demo day"); a type off
       the list is dropped without a word when saved (`save.py`, `event_type`). N
       *Seen again 14 Dec (paid test): "field workshop" saved with no event type.*
+      *Fixed 14 Dec on the new database: the research is given the nine listed types; a longer type
+      naming one of them is saved as it ("field workshop" -> Workshop); one naming none, or two, is
+      left empty and the save note says so ('Event type "demo day" is not on the list...').*
 - [ ] **2 Dec 2026** - Place: the Map asks for one "Location" text and the code splits
       it; it never asks for the country. The document has Venue, City, State, Country. N
 - [ ] **2 Dec 2026** - Editions: the Map makes one record per edition ("give each its
@@ -684,14 +687,19 @@ or only part of one:
       reply got it going; the events and people maps asked their questions properly. Fixed 14 Dec: the first
       turn is told it has no tools and to write plain sentences; a reply that looks like a written-out call is
       asked again once, and is never shown (a plain question about area and sub-topics stands in). N
-- [ ] **14 Dec 2026** - Same test: people get no sector suggestion; the research is given the sector list for
+- [x] **14 Dec 2026** - Same test: people get no sector suggestion; the research is given the sector list for
       organizations and events only (`research.py`, `not people_map`), so every person card opens on
-      "No sector for now". N
+      "No sector for now". N *Fixed 14 Dec: a people map's research names one listed sector (or Not
+      found), and the card suggests it. "Find relevant people" on an organization card is unchanged.*
 - [ ] **14 Dec 2026** - Same test: an organization's second sector from the research ("Agriculture; Water") is
       not saved; only the confirmed sector is (Other Sectors on the card, not built). N
-- [ ] **14 Dec 2026** - Same test: a saved person is linked to their organization only on an exact name match;
+- [x] **14 Dec 2026** - Same test: a saved person is linked to their organization only on an exact name match;
       "University of Arizona Cooperative Extension, Maricopa Agricultural Center" did not link to the saved
       "University of Arizona Maricopa Agricultural Center". People also came without state or bio. N
+      *Fixed 14 Dec (the link): when no name matches exactly, a record counts if every word of one name is
+      in the other (two words at least for the record, three for the person's); the one sharing the most
+      words is linked, and a tie leaves the name as text. State and bio: still open (the people map's
+      research does not ask for them).*
 - [ ] **14 Dec 2026** - Same test: a parent that is not in the Directory ("University of Arizona") is kept only as
       text in `parent_organization` and shown nowhere on the Directory page (Connections lists linked records
       only). Show it as text under Connections, or in the record's details. N

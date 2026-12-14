@@ -115,6 +115,17 @@ class PlanWrittenAsCodeTests(unittest.TestCase):
         self.assertNotIn("submit_plan", out["message"])
 
 
+class PeopleSectorTests(unittest.TestCase):
+    def test_a_people_map_names_one_listed_sector(self):
+        tool = submit_entities_tool("map_person", ["Water", "Agriculture"])
+        sector = tool["input_schema"]["properties"]["entities"]["items"]["properties"]["sector"]
+        self.assertEqual(sector["enum"], ["Water", "Agriculture", "Not found"])
+
+    def test_without_the_list_people_have_no_sector_field(self):
+        tool = submit_entities_tool("map_person")
+        self.assertNotIn("sector", tool["input_schema"]["properties"]["entities"]["items"]["properties"])
+
+
 class DateAndEvidenceTests(unittest.TestCase):
     def test_the_planner_is_told_todays_date_and_to_search_current_years(self):
         with patch.object(planner, "paid_message", return_value=PLAN_TEXT) as call:

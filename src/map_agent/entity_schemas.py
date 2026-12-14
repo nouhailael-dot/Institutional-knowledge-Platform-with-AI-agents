@@ -145,7 +145,9 @@ _EVENT_ITEM = {
     "type": "object",
     "properties": {
         "name":                {"type": "string", "description": "Event name."},
-        "event_type":          {"type": "string", "description": "e.g. conference, summit, workshop, demo day, hackathon."},
+        "event_type":          {"type": "string", "description": "One of: Conference, Summit, Workshop, Forum, "
+                                "Symposium, Expo, Webinar, Hackathon, Training. Use the closest one (a field day "
+                                "or field workshop is a Workshop); leave empty when none fits."},
         "description":         {"type": "string", "description": "What the event is about, in two to four "
                                 "sentences: its themes, notable sessions or presentations relevant to the "
                                 "request, and any publicly stated claim about its scale or standing (e.g. "
@@ -227,6 +229,12 @@ def submit_entities_tool(entity_type: str, sectors: list[str] | None = None) -> 
     if entity_type == "event" and sectors:
         item = {**item, "properties": {**item["properties"], "sector": {
             **item["properties"]["sector"], "enum": [*sectors, "Not found"]}}}
+    if entity_type == "map_person" and sectors:
+        # A people map suggests one listed sector for the card (14 Dec 2026).
+        item = {**item, "properties": {**item["properties"], "sector": {
+            "type": "string", "enum": [*sectors, "Not found"],
+            "description": "The ONE listed sector their current work belongs to; Not found "
+                           "when the sources do not show it."}}}
     if entity_type == "actor" and sectors:
         # The sector list, and a new sector only when none fits (sectors document 2.4,
         # 11 Dec 2026). A person confirms every sector on the card before Verify.

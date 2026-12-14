@@ -270,6 +270,49 @@ class MapSaveTests(unittest.TestCase):
         self.assertEqual(self.get("SELECT type, to_record_id::text, role FROM directory.relationship WHERE from_record_id=%s", rid),
                          ("affiliated with", org, "Professor"))
 
+    # -- from the paid test of 14 Dec 2026 ---------------------------------------------
+    def person(self, organization):
+        person = {"full_name": f"Kai Lee {uuid.uuid4().hex}", "title": "Specialist", "organization_name": organization}
+        out = mw.save([("person", person, "Water")], map_id="m14", map_name="x")[0]
+        link = self.get("SELECT to_record_id::text FROM directory.relationship WHERE from_record_id=%s", out["record_id"])
+        return (link or [None])[0], out["reason"]
+
+    def test_a_person_links_to_the_one_organization_whose_name_fits_inside_theirs(self):
+        t = self.tag
+        self.org(f"University of Arizona {t}", None)
+        center = self.org(f"University of Arizona {t} Maricopa Agricultural Center", None)
+        link, reason = self.person(f"University of Arizona {t} Cooperative Extension, Maricopa Agricultural Center")
+        self.assertEqual(link, center)                      # the most specific one, not the university
+        self.assertNotIn("kept as text", reason)
+
+    def test_a_shorter_organization_name_links_when_it_fits_one_record(self):
+        center = self.org(f"Yuma Desert Farming Center {self.tag}", None)
+        self.assertEqual(self.person(f"Desert Farming Center {self.tag}")[0], center)
+
+    def test_two_records_that_fit_equally_leave_the_name_as_text(self):
+        t = self.tag
+        self.org(f"North Water Lab {t}", None)
+        self.org(f"South Water Lab {t}", None)
+        link, reason = self.person(f"North South Water Lab {t}")
+        self.assertIsNone(link)
+        self.assertIn(f"kept as text: North South Water Lab {t}", reason)
+
+    def test_one_shared_word_is_not_a_link(self):
+        self.org(f"Water{self.tag}", None)                                    # a one-word name
+        self.assertIsNone(self.person(f"Water{self.tag} Lab of Tucson")[0])
+
+    def test_an_event_type_inside_a_longer_type_is_kept_and_an_unknown_one_is_said(self):
+        def saved(kind):
+            event = {"name": f"Farm Day {uuid.uuid4().hex}", "event_type": kind, "next_date": "2027-03-04"}
+            out = mw.save([("event", event, "Water")], map_id="m15", map_name="x")[0]
+            return self.get("SELECT event_type FROM directory.event WHERE record_id=%s", out["record_id"])[0], out["reason"]
+        self.assertEqual(saved("field workshop"), ("Workshop", ""))
+        self.assertEqual(saved("Regional conferences")[0], "Conference")
+        kept, reason = saved("demo day")
+        self.assertIsNone(kept)
+        self.assertIn('Event type "demo day" is not on the list, so it was left empty.', reason)
+        self.assertIsNone(saved("Workshop and Expo")[0])     # two listed types: neither is guessed
+
     def test_a_match_waiting_for_deletion_is_not_saved_and_one_card_never_stops_the_others(self):
         rid = self.org(f"Prairie Soil Lab {self.tag}", f"https://soil{self.tag}.org")
         self.db.execute("UPDATE directory.record SET deleted_at = now(), deleted_by = %s, "
