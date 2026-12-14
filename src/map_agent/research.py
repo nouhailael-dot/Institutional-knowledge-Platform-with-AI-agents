@@ -738,7 +738,9 @@ def extract(run, request, task, evidence, client=None, target=None):
     key = ("extract-people-v2" if target else "extract-map-people-v1" if people_map else
            "extract-actor-fields-v3" if et == "actor" else
            "extract-event-v2" if et == "event" else "extract-v1")
-    sectors = event_sectors() if et == "event" else None
+    # Events file under one listed sector; organizations name theirs from the same list,
+    # or draft a new one with its definition for the person to confirm (11 Dec 2026).
+    sectors = event_sectors() if et in ("event", "actor") and not people_map else None
     def ask(attempt_key):
         return paid_message(client or get_client(), run, stage,
             operation_key=operation_key(attempt_key, payload),

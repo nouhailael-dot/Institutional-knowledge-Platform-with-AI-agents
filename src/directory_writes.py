@@ -35,6 +35,8 @@ PAGE_FIELDS = {
         "website": ("website", "text"), "city": ("city", "text"), "state": ("state", "state"),
         "country_raw": ("country", "country"), "region": ("region", "region"),
         "description": ("description", "text"),
+        # A sector on the list only, chosen from the dropdown (sectors document 2.7, 11 Dec 2026).
+        "primary_sector": ("primary_sector", "sector"),
         "primary_technical_focus": ("technical_focus", "text"),
         "technical_approach": ("technical_approach", "text"),
         "current_activities": ("current_activities", "json"),
@@ -56,9 +58,11 @@ PAGE_FIELDS = {
         "description": ("description", "text"), "thematic_focus": ("topics", "list"),
         "expected_attendance": ("attendance", "json"), "sponsoring_orgs": ("sponsors", "names"),
         "ghus_notes": ("ghus_notes", "text"),                     # migration 015
+        "sectors": ("sectors", "sectors"),
     },
     "person": {"name": ("full_name", "text"), "title": ("title", "text"),
-               "ghus_notes": ("ghus_notes", "text")},             # migration 015
+               "ghus_notes": ("ghus_notes", "text"),              # migration 015
+               "sectors": ("sectors", "sectors")},
 }
 # Fields the page shows that the new tables keep differently: refused with a reason.
 NOT_EDITABLE_HERE = {
@@ -146,7 +150,24 @@ def _one_of(how: str, value: str, allowed) -> str:
     return match
 
 
+def _sector(cur, value) -> str | None:
+    """A sector on the list (approved), whatever its case; empty means no sector."""
+    text = " ".join(str(value or "").split())
+    if not text:
+        return None
+    cur.execute("SELECT name FROM directory.sector WHERE lower(name) = lower(%s) "
+                "AND coalesce(to_jsonb(sector) ->> 'status', 'Approved') = 'Approved'", (text,))
+    row = cur.fetchone()
+    if row is None:
+        raise WriterError(f"{text} is not on the sector list.")
+    return row["name"]
+
+
 def _value(cur, how: str, value):
+    if how == "sector":
+        return _sector(cur, value)
+    if how == "sectors":
+        return [s for s in (_sector(cur, v) for v in _items(value, commas=True)) if s] or None
     if how in ("list", "names"):
         return _items(value, commas=how == "list") or None
     if how == "frequency":

@@ -53,6 +53,11 @@ _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 # ------------------------------------------------------------------------- card values
+
+def close_sector_note(typed: str, listed: str) -> str:
+    """A new sector typed on the card that the save matched to a listed one (14 Dec 2026)."""
+    return f"{typed} is close to {listed} on the sector list, so {listed} was used."
+
 def _text(value) -> str | None:
     text = " ".join(str(value if value is not None else "").split())
     return None if text.casefold() in NOT_FOUND else text
@@ -266,10 +271,14 @@ def _plan(cur, matcher, kind, entity) -> dict:
 
 
 def sectors() -> list[dict]:
-    """The sector list as the map's automatic sector pick reads it (code, label)."""
+    """The approved sector list (code, label, definition): the map's sector pick and the
+    card's sector dropdown. A Suggested sector is not offered (sectors document 2.5)."""
     with get_connection() as conn:
-        rows = conn.execute("SELECT code, name FROM directory.sector WHERE active ORDER BY name").fetchall()
-    return [{"code": code, "label": name} for code, name in rows]
+        rows = conn.execute(
+            "SELECT code, name, description FROM directory.sector "
+            "WHERE active AND coalesce(to_jsonb(sector) ->> 'status', 'Approved') = 'Approved' "
+            "ORDER BY name").fetchall()
+    return [{"code": code, "label": name, "definition": d} for code, name, d in rows]
 
 
 def _run_item(cur, map_id: str, kind: str, entity: dict) -> tuple[str | None, str | None]:
@@ -297,7 +306,7 @@ def check(picks: list[tuple[str, dict, str]]) -> list[dict]:
     with get_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         matcher = Matcher(conn)
         for i in range(len(picks)):
-            kind, entity, _ = picks[i]
+            kind, entity, *_ = picks[i]
             p = _plan(cur, matcher, kind, entity)
             out.append({"index": i, "kind": kind, "outcome": p["outcome"], "reason": p["reason"]})
     return out
@@ -310,7 +319,8 @@ def save(picks: list[tuple[str, dict, str]], *, map_id: str, map_name: str) -> l
     note = f"Explore and Map: {' '.join(str(map_name or 'untitled map').split())[:200]}"
     with get_connection() as conn:
         for i in _ordered(picks):
-            kind, entity, sector = picks[i]
+            kind, entity, sector, *more = picks[i]
+            definition = more[0] if more else None     # a new sector the person added
             try:
                 with conn.cursor(row_factory=dict_row) as cur:
                     p = _plan(cur, Matcher(conn), kind, entity)
@@ -321,17 +331,26 @@ def save(picks: list[tuple[str, dict, str]], *, map_id: str, map_name: str) -> l
                     results[i] = {"outcome": NOT_SAVED, "reason": p["reason"]}
                     continue
                 card = w.Card(record_type=KIND_TYPE[kind], columns=p["columns"], sector=sector,
+                              sector_definition=definition,
                               sources=_sources(entity), links=p["links"],
                               source_ref=f"map:{map_id}", note=note)
                 if p["action"] == "add":
                     done = w.add_record(conn, who, card)
-                    reason = ""
+                    reason = f"New sector added to the list: {done['sector_new']}." \
+                        if done.get("sector_new") else ""
+                    if done.get("sector_typed"):
+                        reason = close_sector_note(done["sector_typed"], done["sector"])
                 elif p["action"] == "fill":
                     done = w.fill_record(conn, who, p["match"]["entity_id"], card)
                     bits = ([f"filled: {', '.join(done['filled'])}"] if done["filled"] else []) + \
-                           ([f"sector added: {done['sector_added']}"] if done["sector_added"] else [])
+                           ([f"sector added: {done['sector_added']}"] if done["sector_added"] else []) + \
+                           ([f"new sector added to the list: {done['sector_new']}"]
+                            if done.get("sector_new") else [])
                     reason = f"Already in the Directory as {done['name']}" + \
                              (f" ({'; '.join(bits)})." if bits else "; nothing new to add.")
+                    if done.get("sector_typed"):
+                        reason += " " + close_sector_note(done["sector_typed"], done["sector_added"]
+                                                          or done["sector_typed"])
                 else:
                     done = w.hold_possible(conn, who, p["match"]["entity_id"], card, reason=p["reason"],
                                            run_id=run_id, run_item_id=run_item_id)
@@ -342,6 +361,12 @@ def save(picks: list[tuple[str, dict, str]], *, map_id: str, map_name: str) -> l
                         "Not in the Directory yet, kept as text: " + "; ".join(p["missing"]) + "."
                 results[i] = {"outcome": NOT_SAVED if p["action"] == "hold" else DIRECTORY,
                               "reason": reason, "record_id": done.get("record_id")}
+                if p["action"] in ("add", "fill"):
+                    # The card says under which sector it was saved (11 Dec 2026); a new
+                    # record's sector can be changed from the card, an existing one's not.
+                    results[i].update(saved_as="new" if p["action"] == "add" else "existing",
+                                      sector=done.get("sector") if p["action"] == "add"
+                                      else done.get("sector_added"))
             except WriterError as exc:
                 conn.rollback()
                 results[i] = {"outcome": NOT_SAVED, "reason": str(exc)}

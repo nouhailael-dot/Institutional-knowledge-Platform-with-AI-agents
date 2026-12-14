@@ -890,16 +890,74 @@ def map_record(job_id):
         raise HTTPException(status_code=404, detail="Unknown map session.")
 
 
+_MAP_SECTORS: tuple[float, list[dict]] | None = None
+
+
+def _map_sectors() -> list[dict]:
+    """The approved sector list for the cards' sector dropdown, kept a minute."""
+    global _MAP_SECTORS
+    now = time.monotonic()
+    if _MAP_SECTORS and now - _MAP_SECTORS[0] < 60:
+        return _MAP_SECTORS[1]
+    try:
+        sectors = map_writes.sectors()
+    except Exception:
+        logger.warning("Could not read the sector list for the map cards", exc_info=True)
+        return []
+    _MAP_SECTORS = (now, sectors)
+    return sectors
+
+
+def _clear_map_sectors() -> None:
+    global _MAP_SECTORS
+    _MAP_SECTORS = None
+
+
+def sector_picks(entities: dict, request: str, sectors: list[dict]) -> None:
+    """Each card not yet saved gets `_sector_pick` (11 Dec 2026): the sector the platform
+    suggests, shown on the card for the person to confirm or change at Verify. When no
+    listed sector fits, the sector the research named is offered as a new sector, with
+    the one-line definition the research drafted (empty when it drafted none). Only the
+    card's own sector is suggested (14 Dec 2026): when the research named none, nothing
+    is suggested; the map's other cards or its request are not a guess worth showing."""
+    for cards in (entities or {}).values():
+        for e in cards or []:
+            if (e.get("_db_save") or {}).get("outcome") not in (None, "not_saved"):
+                e.pop("_sector_pick", None)
+                continue
+            named = " ".join(str(e.get("sector") or "").split()).split(";")[0].strip()
+            drafted = " ".join(str(e.get("sector_definition") or "").split())
+            listed = {s["label"].casefold() for s in sectors}
+            unknown = not named or named.casefold() in ("not found", "none", "n/a", "unknown")
+            if drafted and not unknown and named.casefold() not in listed:
+                # The research found no listed sector for its main work and drafted one.
+                e["_sector_pick"] = {"sector": "", "new": {"name": named[:60], "definition": drafted[:400]}}
+                continue
+            pick = map_save._named_sector(e.get("sector"), sectors, first=True) if sectors else ""
+            if pick or unknown:
+                e["_sector_pick"] = {"sector": pick}
+            else:
+                e["_sector_pick"] = {"sector": "", "new": {"name": named[:60], "definition": drafted[:400]}}
+
+
 def public_map(job_id):
     record = map_record(job_id)
-    actors = ((record["result"] or {}).get("entities") or {}).get("actor", [])
+    entities = (record["result"] or {}).get("entities") or {}
+    actors = entities.get("actor", [])
     for actor in actors:
         if actor.get("actor_type") in LEGACY_CATEGORIES:
             actor["actor_type"] = LEGACY_CATEGORIES[actor["actor_type"]]
         actor.setdefault("category_type", NOT_CLASSIFIED)
     mark_possible_duplicates(actors)
-    return {k: record[k] for k in ("id", "status", "stage", "description", "result", "error",
-                                   "cost", "messages", "plan", "created", "updated")}
+    out = {k: record[k] for k in ("id", "status", "stage", "description", "result", "error",
+                                  "cost", "messages", "plan", "created", "updated")}
+    if entities:
+        sectors = _map_sectors()
+        sector_picks(entities, record.get("description") or "", sectors)
+        # The cards' sector dropdown: approved sectors with their definitions.
+        out["result"] = {**out["result"], "sector_list": [
+            {"name": s["label"], "definition": s.get("definition") or ""} for s in sectors]}
+    return out
 
 
 @app.post("/api/map/session")
@@ -1285,6 +1343,12 @@ class SavePick(BaseModel):
     website: str | None = None
     kind: Literal["actor", "person", "event"] = "actor"
     sector: str = ""
+    # A sector not on the list, added by the person on the card (11 Dec 2026): `sector`
+    # is its name, this its one-line definition. Saving adds it to the list, approved.
+    new_sector_definition: str | None = None
+    # The person confirmed the sector on the card (14 Dec 2026): an empty `sector` then
+    # means "no sector for now", never a sector the server picks.
+    sector_confirmed: bool = False
 
 
 class SaveRequest(BaseModel):
@@ -1311,8 +1375,13 @@ def _save_picks(job_id: str, records: list[SavePick]):
                  and (e.get("website") or "") == (pick.website or "")]
         if len(found) != 1:
             raise HTTPException(status_code=404, detail=f"{pick.name} is no longer in this map.")
-        sector = pick.sector.strip() or map_save.auto_sector(
-            found[0], entities, record.get("description") or "", sectors)
+        if pick.new_sector_definition is not None:
+            if not pick.sector.strip():
+                raise HTTPException(status_code=400, detail=f"Give the new sector for {pick.name} a name.")
+            picks.append((pick.kind, found[0], pick.sector.strip(), pick.new_sector_definition))
+            continue
+        sector = pick.sector.strip() or ("" if pick.sector_confirmed else map_save.auto_sector(
+            found[0], entities, record.get("description") or "", sectors))
         picks.append((pick.kind, found[0], sector))
     return picks
 
@@ -1343,6 +1412,8 @@ def map_save_verified(job_id: str, payload: SaveRequest):
         results = map_writes.save(picks, map_id=job_id, map_name=record["description"] or "untitled map")
     except WriterError as exc:
         raise HTTPException(status_code=dw.http_status(exc), detail=str(exc)) from exc
+    if any(len(p) > 3 for p in picks):
+        _clear_map_sectors()                    # a new sector is on the list now
     _directory_changed()
     uploader = current_user()
     when = time.time()
@@ -1351,13 +1422,69 @@ def map_save_verified(job_id: str, payload: SaveRequest):
             review.mark_saved(result, workflow, pick.name, pick.website, pick.kind,
                               {"outcome": outcome["outcome"], "reason": outcome["reason"],
                                "by": uploader, "at": when,
-                               **({"record_id": outcome["record_id"]} if outcome.get("record_id") else {})})
+                               **({"record_id": outcome["record_id"]} if outcome.get("record_id") else {}),
+                               **{k: outcome[k] for k in ("saved_as", "sector") if k in outcome}})
         return result, workflow
     try:
         map_store().edit_result(job_id, change)
     except MapStopped as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     return {**public_map(job_id), "saved": results}
+
+
+class SavedSector(BaseModel):
+    name: str
+    website: str | None = None
+    kind: Literal["actor", "person", "event"] = "actor"
+    sector: str = ""
+    new_sector_definition: str | None = None     # a new sector typed on the card's Edit
+
+
+_SAVED_KIND = {"actor": "actors", "event": "events", "person": "people"}
+
+
+@app.post("/api/map/{job_id}/saved-sector")
+def map_saved_sector(job_id: str, payload: SavedSector):
+    """Change the sector of a record this map just added (11 Dec 2026): the card's Edit
+    after Verify. Through the Directory's own Edit (the writer, logged with the account);
+    only a sector on the list, and only for a record the map added, never one that was
+    already in the Directory."""
+    record = map_record(job_id)
+    entities = ((record["result"] or {}).get("entities") or {})
+    found = [e for e in entities.get(payload.kind) or []
+             if (e.get("full_name") if payload.kind == "person" else e.get("name")) == payload.name
+             and (e.get("website") or "") == (payload.website or "")]
+    if len(found) != 1:
+        raise HTTPException(status_code=404, detail=f"{payload.name} is no longer in this map.")
+    saved = found[0].get("_db_save") or {}
+    if saved.get("outcome") != "directory" or saved.get("saved_as") != "new" or not saved.get("record_id"):
+        raise HTTPException(status_code=400, detail="Only a record this map added can have its sector "
+                                                    "changed here; change others under Edit in the Directory.")
+    from writer.save import set_sector
+    done = _writer_call(dw._run, set_sector, saved["record_id"],
+                        payload.sector.strip() or None, payload.new_sector_definition)
+    if done.get("sector_new"):
+        _clear_map_sectors()                    # a new sector is on the list now
+    _lists_read_again()
+    _directory_changed()
+    note = " ".join(n for n in (
+        f"New sector added to the list: {done['sector_new']}." if done.get("sector_new") else "",
+        map_writes.close_sector_note(done["sector_typed"], done["sector"]) if done.get("sector_typed") else "",
+        f"{done['sector_removed']} was removed from the sector list: nothing else uses it."
+        if done.get("sector_removed") else "") if n)
+    if done.get("sector_removed"):
+        _clear_map_sectors()                    # a sector left the list
+    def change(result, workflow):
+        return review.mark_saved(result, workflow, payload.name, payload.website, payload.kind,
+                                 {**saved, "sector": done["sector"],
+                                  "reason": note or ("" if re.search(r"New sector added|is close to|was removed from the sector list",
+                                                                     saved.get("reason") or "")
+                                                     else saved.get("reason") or "")})
+    try:
+        map_store().edit_result(job_id, change)
+    except MapStopped as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return public_map(job_id)
 
 
 class BudgetExtensionRequest(BaseModel):

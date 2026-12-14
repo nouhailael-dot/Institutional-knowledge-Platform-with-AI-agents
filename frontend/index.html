@@ -812,9 +812,27 @@
   .mcard .mtags{margin:10px 0 0}
   .mcard .mtag{background:var(--slate-soft);color:var(--ink);font-weight:500;font-size:13px;border-radius:6px;padding:3px 10px}
   .mcard .mactions{flex:none;display:flex;gap:8px;align-items:center}
+  /* The card's sector before Verify (11 Dec 2026). */
+  .msector{margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px}
+  .msector-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+  .msector-k{font-weight:650;font-size:14px}
+  .msector-row select{max-width:280px}
+  .msector-new{display:grid;gap:6px;margin-top:8px}
+  .msector-new textarea{resize:vertical}
+  .msector-def{margin:6px 0 0}
+  .msector-title{font-weight:650;font-size:14px;margin:0 0 8px}
+  .msector-lbl{display:grid;gap:4px;font-size:13px;font-weight:600}
+  .msector-actions{margin-top:10px}
+  .msector-sugg{margin:0 0 10px}
+  .mconfirm{border-color:var(--accent)}
+  .msaved{background:var(--surface-2,rgba(46,125,50,.05))}
+  .msaved .msector-row>span:first-child{font-size:14px}
+  .msector .example.mprimary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:650}
+  .msector .example.mprimary:disabled{opacity:.5}
   .mcard .mactions .example{padding:8px 16px;font-size:14px;color:var(--ink);border-color:var(--line)}
   .mcard .mactions .example.mprimary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:650}
   .mcard .mactions .example.mprimary:hover{background:var(--accent-2);color:#fff}
+  .mcard .mactions .example:disabled{opacity:.5;cursor:default}
   .mcard .mactions .example.on{color:var(--green)}
   .mstrip{display:flex;flex-wrap:wrap;gap:14px 40px;background:var(--surface-2);border-radius:8px;padding:16px 20px;margin:0 0 18px;
     background:color-mix(in srgb,var(--slate-soft) 60%,var(--surface))}
@@ -840,6 +858,19 @@
   .mcard.dcard .msec{margin:22px 0 0}
   .mcard.dcard .msec>.mhead{font-size:14.5px;font-weight:650;color:var(--slate);margin-bottom:8px}
   .mcard.dcard .msec table.grid{margin-top:4px}
+  /* Connections (14 Dec 2026): every record linked to this one, in its own framed section. */
+  .conn{margin:22px 0 0;padding:14px 16px;border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));
+    border-radius:10px;background:color-mix(in srgb,var(--accent-soft) 45%,transparent)}
+  .conn-h{display:flex;align-items:center;gap:8px;color:var(--accent-ink)}
+  .conn-t{font-size:15.5px;font-weight:650;color:var(--ink)}
+  .conn-n{font-size:12.5px;font-weight:650;padding:1px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink)}
+  .conn-sub{margin:2px 0 4px;color:var(--muted);font-size:13.5px}
+  .conn-g{margin:14px 0 0}
+  .conn-gt{font-size:12.5px;font-weight:650;letter-spacing:.02em;color:var(--slate);margin-bottom:4px}
+  .conn-r{font-size:14.5px;margin:3px 0;line-height:1.5}
+  .conn-k{color:var(--muted);margin-right:6px}
+  .conn-x{color:var(--faint);font-size:13px}
+  .conn .sector-box{background:var(--card,#fff)}
   /* Linked Ecosystem Intelligence: one collapsed box per sector on a parent's page (8 Dec 2026). */
   .sector-box{margin:8px 0 0;padding:10px 14px;border:1px solid var(--line);border-radius:8px}
   .sector-box>summary{display:flex;justify-content:space-between;align-items:center;gap:12px;list-style:none;cursor:pointer}
@@ -1610,19 +1641,33 @@ function RecordTrail({kind,id,verified=true}){
 const NOT_FOUND_TEXT=/^\s*(not[ _]found|not recorded|not classified|none|n\/a|unknown)\s*\.?\s*$/i;
 const shown=v=>!(isEmpty(v)||(typeof v==="string"&&(!v.trim()||NOT_FOUND_TEXT.test(v))));
 const keep=v=>shown(v)?v:null;
+// Linked records on a Directory page (14 Dec 2026, link, don't copy): a name opens that
+// record's own page, in whichever Directory tab it lives; a name with no record stays text.
+const openRecord=(kind,id)=>{window.dispatchEvent(new CustomEvent(NAVIGATE,{detail:{tab:"browse",record:{kind,id}}}));
+  window.scrollTo(0,0);};
+const linksOf=(items,kind,extra)=>{
+  const list=(items||[]).filter(x=>shown(x.name));
+  return !list.length?null:html`${list.map((x,i)=>html`<span key=${(x.id||"")+":"+x.name}>${i?" · ":""}${x.id
+    ?html`<button class="linkbtn" type="button" onClick=${()=>openRecord(kind,x.id)}>${x.name}</button>`:x.name}${extra?extra(x):""}</span>`)}`;
+};
+const withDate=x=>x.date?` (${usDate(x.date)})`:"";
 const richOf=(v,limit)=>shown(v)?html`<${RichText} text=${v} limit=${limit}/>`:null;
 // A titled part of the card under the facts; null when it has nothing to show.
 function CardSection({title,children}){
   return html`<div class="msec"><div class="mhead">${titleCase(title)}</div>${children}</div>`;
 }
-/* Linked Ecosystem Intelligence (sectors document Part 2.9; meeting of 8 Dec 2026): a
-   parent's units - organizations that are a unit of it or that it operates - in one
-   collapsed box per sector, grouped by category. Names only: each opens the unit's own
-   page, which holds its details and links back here. Nothing is copied from the unit. */
-function LinkedUnits({boxes,onOpen}){
-  if(!boxes||!boxes.length) return null;
-  return html`<${CardSection} title="Linked Ecosystem Intelligence">
-    ${boxes.map(b=>html`<details class="sector-box" key=${b.label}>
+/* Connections (14 Dec 2026): everything this record is linked to, set apart from what
+   the record says about itself, in one framed section at the end of its page: units by
+   sector, organizations, events and people. Each name opens that record's own page;
+   a group with nothing in it is left out, and so is the section when nothing is linked.
+   Units (sectors document Part 2.9; meeting of 8 Dec 2026): a parent's units, the
+   organizations that are a unit of it or that it operates, in one collapsed box per
+   sector, grouped by category. Names only: nothing is copied from the unit. */
+const LINK_ICON=html`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/>
+  <path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/></svg>`;
+function UnitBoxes({boxes,onOpen}){
+  return boxes.map(b=>html`<details class="sector-box" key=${b.label}>
       <summary>
         <span class="sector-box-t">${b.label}${b.suggested?html` <span class="mtag">Suggested</span>`:null}</span>
         <span class="sector-box-n">${b.role?`${b.role} · `:""}${b.sector?`Units in ${b.label}`:"Units with no sector yet"} (${b.count})<span class="mchev" aria-hidden="true"> ▾</span></span>
@@ -1633,8 +1678,25 @@ function LinkedUnits({boxes,onOpen}){
           <button class="linkbtn" type="button" onClick=${()=>onOpen(u.id)}>${u.name}</button>
           ${u.link==="operated by"?html`<span class="hint"> · operated by this organization</span>`:null}</li>`)}</ul>
       </div>`)}
-    </details>`)}
-  </${CardSection}>`;
+    </details>`);
+}
+// One line of a group: what the link is, then the linked records.
+const connRow=(label,items,kind,extra)=>{
+  const list=(items||[]).filter(x=>shown(x.name));
+  const key=label||String(list[0]&&(list[0].id||list[0].name));
+  // The count is of records: a typed name with no record is shown but not counted.
+  return list.length?{key,count:list.filter(x=>x.id).length,node:html`<div class="conn-r" key=${key}>
+    ${label&&html`<span class="conn-k">${label}</span>`}${linksOf(list,kind,extra)}</div>`}:null;
+};
+function Connections({groups}){
+  const kept=groups.map(g=>({...g,rows:(g.rows||[]).filter(Boolean)})).filter(g=>g.rows.length);
+  if(!kept.length) return null;
+  const count=kept.reduce((n,g)=>n+g.rows.reduce((m,r)=>m+r.count,0),0);
+  return html`<section class="conn" aria-label="Connections">
+    <div class="conn-h">${LINK_ICON}<span class="conn-t">Connections</span><span class="conn-n">${count}</span></div>
+    <p class="conn-sub">Other records in the Directory linked to this one. Click a name to open it.</p>
+    ${kept.map(g=>html`<div class="conn-g" key=${g.title}><div class="conn-gt">${g.title}</div>${g.rows.map(r=>r.node)}</div>`)}
+  </section>`;
 }
 function RecordPage({kind,r,onBack,onChanged,onSaved,sections,children,options,tags,strip=[]}){
   const [editing,setEditing]=useState(false);
@@ -1855,8 +1917,6 @@ function Actors({focus,visit}){
   // own page; one not on the Directory (deleted, merged) stays plain text.
   const openActor=id=>{const row=actors.find(a=>String(a.id)===String(id));
     if(row){setSel(row);window.scrollTo(0,0);}};
-  const linked=x=>shown(x.name)&&x.id&&actors.some(a=>String(a.id)===String(x.id))
-    ?html`<button class="linkbtn" type="button" onClick=${()=>openActor(x.id)}>${x.name}</button>`:keep(x.name);
   // The parent's own units are listed by sector below, not one by one in the facts.
   const unitLink=x=>!x.outgoing&&(x.type==="unit_of"||x.type==="operated_by");
   if(sel) return html`<${RecordPage} kind="actor" r=${sel} options=${editOptions} onBack=${()=>setSel(null)} onChanged=${changed}
@@ -1877,14 +1937,26 @@ function Actors({focus,visit}){
         ["Funding",richOf(sel.funding_summary,320)],
         ["Other Names",keep(sel.alt_names)],
         ["Website",shown(sel.website)?extLink(sel.website):null],
-        ...((profile&&profile.relationships)||[]).filter(x=>!(unitLink(x)&&(profile.sector_boxes||[]).length))
-          .map(x=>[(RELATION_LABELS[x.type]||[x.type,x.type])[x.outgoing?0:1],linked(x)]),
-        ["Events It Organizes",profile&&profile.events.length?profile.events.map(e=>e.name+(e.start_date?` (${usDate(e.start_date)})`:"")).join(" · "):null,true],
       ]}/>`,
-      profile&&html`<${LinkedUnits} key="units" boxes=${profile.sector_boxes} onOpen=${openActor}/>`,
-      people&&people.length>0&&html`<${CardSection} key="people" title=${`People (${people.length})`}>
-        <${Facts} items=${people.map(x=>[x.name,keep(x.title)||" "])}/></${CardSection}>`,
-      shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`]}/>`;
+      shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`,
+      // Connections (14 Dec 2026): what this organization is linked to, apart from its own details.
+      (()=>{
+        const boxes=(profile&&profile.sector_boxes)||[];
+        const byLabel={};
+        ((profile&&profile.relationships)||[]).filter(x=>!(unitLink(x)&&boxes.length)).forEach(x=>{
+          const label=(RELATION_LABELS[x.type]||[x.type,x.type])[x.outgoing?0:1];
+          (byLabel[label]=byLabel[label]||[]).push(x);});
+        const roles=(profile&&profile.events_by_role)||{};
+        const staff=profile&&profile.people?profile.people:(people||[]);   // linked, or naming it
+        return html`<${Connections} key="connections" groups=${[
+          {title:"Units, by sector",rows:boxes.length?[{key:"units",count:boxes.reduce((n,b)=>n+(b.count||0),0),
+            node:html`<${UnitBoxes} key="units" boxes=${boxes} onOpen=${openActor}/>`}]:[]},
+          {title:"Organizations",rows:Object.entries(byLabel).map(([label,xs])=>connRow(label,xs,"actor"))},
+          {title:"Events",rows:[connRow("Organizes",roles.organizes,"event",withDate),
+            connRow("Sponsors",roles.sponsors,"event",withDate),
+            connRow("Takes part in",roles.participates,"event",withDate)]},
+          {title:"People",rows:staff.map(x=>connRow("",[x],"person",y=>keep(y.title)?html`<span class="conn-x"> · ${y.title}</span>`:""))},
+        ]}/>`;})()]}/>`;
   return html`${notice&&html`<div class="selnote" role="status">${notice}</div>`}<${Directory} kind="actor" onChanged=${changed} noun="organization" plural="organizations" nameLabel="Organization" rows=${actors} exportName="organizations"
     onOpen=${setSel} empty="No organizations in the database yet."
     search=${{placeholder:"Search name, description, technical focus…",
@@ -2052,11 +2124,19 @@ function Events({focus,visit}){
     sections=${[
       shown(sel.description)&&html`<div class="mdesc" key="about"><${RichText} text=${sel.description}/></div>`,
       html`<${Facts} key="facts" items=${[
-        ["Topic",keep(sel.thematic_focus)],["Organizer",keep(sel.organizer)],
-        ["Scale",keep(sel.expected_attendance)],["Sponsors",keep(sel.sponsoring_orgs)],["Access",keep(sel.access_type)],
+        ["Topic",keep(sel.thematic_focus)],
+        ["Scale",keep(sel.expected_attendance)],["Access",keep(sel.access_type)],
         ["Website",shown(sel.website)?extLink(sel.website):null],
       ]}/>`,
-      shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`]}/>`;
+      shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`,
+      // Connections (14 Dec 2026): who organizes, sponsors and takes part; a typed name with no record stays text.
+      html`<${Connections} key="connections" groups=${[
+        {title:"Organizations",rows:[
+          connRow("Organizer",(sel.organizer_links||[]).length?sel.organizer_links:(shown(sel.organizer)?[{name:sel.organizer}]:[]),"actor"),
+          connRow("Sponsors",(sel.sponsor_links||[]).length?sel.sponsor_links:(shown(sel.sponsoring_orgs)?[{name:sel.sponsoring_orgs}]:[]),"actor"),
+          connRow("Taking part",sel.participant_links,"actor")]},
+        {title:"People",rows:(sel.people_links||[]).map(x=>connRow("",[x],"person",y=>y.role?html`<span class="conn-x"> · ${y.role}</span>`:""))},
+      ]}/>`]}/>`;
   return html`${notice&&html`<div class="selnote" role="status">${notice}</div>`}<${Directory} kind="event" onChanged=${changed} noun="event" plural="events" nameLabel="Event" rows=${events} exportName="events"
     onOpen=${setSel} empty="No events in the database yet."
     note=${`Upcoming events first, then those without a date, then past ones. ${dated} of ${events.length} events have a date.`}
@@ -2108,7 +2188,14 @@ function People({focus,visit}){
       html`<${Facts} key="facts" items=${[
         ["Expertise",keep(sel.research_areas.filter(shown).join(", "))],
       ]}/>`,
-      shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`]}/>`;
+      shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`,
+      // Connections (14 Dec 2026): their organization and the events they take part in or speak at.
+      html`<${Connections} key="connections" groups=${[
+        {title:"Organizations",rows:[connRow("Affiliated with",sel.organization_links,"actor")]},
+        {title:"Events",rows:(sel.event_links||[]).map(x=>connRow("",[x],"event",y=>{
+          const bits=[y.role,y.date&&usDate(y.date)].filter(Boolean);
+          return bits.length?html`<span class="conn-x"> · ${bits.join(", ")}</span>`:"";}))},
+      ]}/>`]}/>`;
   return html`${notice&&html`<div class="selnote" role="status">${notice}</div>`}<${Directory} kind="person" onChanged=${changed} noun="person" plural="people" nameLabel="Person" rows=${people} exportName="people"
     onOpen=${setSel}
     empty="No people in the database yet. People found in Explore and Map appear here once they are verified into the database."
@@ -2653,8 +2740,123 @@ function SavedMaps({maps,value,disabled,onPick,cls}){
   </div>`;
 }
 
-function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onReviewed,reviewDisabled}){
+// The card's sector (11 Dec 2026; confirmed at Verify since 14 Dec). Before Verify the
+// card only shows the platform's suggestion; Verify opens a step on the card where the
+// person confirms it, picks another sector on the list, or picks Other and writes a new
+// sector with its one-line definition (the research's own draft when it named one).
+// Nothing is saved until "Confirm and save".
+const NEW_SECTOR="__other";
+const pickChoice=pick=>pick?(pick.new?NEW_SECTOR:pick.sector||""):"";
+
+// What the platform suggests, shown on the card before Verify.
+function SectorSuggestion({pick}){
+  if(!pick) return null;
+  return html`<div class="hint msector-sugg">
+    ${pick.new&&pick.new.name?html`Suggested sector: <strong>${pick.new.name}</strong> (not on the list yet)`
+      :pick.sector?html`Suggested sector: <strong>${pick.sector}</strong>`
+      :"No sector suggested: you choose one at Verify."}</div>`;
+}
+
+// The sector dropdown: the approved sectors, "No sector for now", and Other, which opens
+// a box for the new sector's name and one for its one-line definition.
+function SectorChoice({sectors,pick,choice,setChoice,newName,setNewName,newDef,setNewDef,disabled,name}){
+  const chosen=sectors.find(s=>s.name===choice);
+  const suggested=!!pick&&choice!==""&&choice===pickChoice(pick)
+    &&(choice!==NEW_SECTOR||newName.trim()===((pick.new&&pick.new.name)||"").trim());
+  return html`<div class="msector-row">
+      <span class="msector-k">Sector</span>
+      <select class="field" value=${choice} disabled=${disabled} aria-label=${"Sector for "+name}
+        onChange=${ev=>setChoice(ev.target.value)}>
+        <option value="">No sector for now</option>
+        ${sectors.map(s=>html`<option key=${s.name} value=${s.name}>${s.name}</option>`)}
+        <option value=${NEW_SECTOR}>Other</option>
+      </select>
+      ${suggested&&html`<span class="chip slate">Suggested by the platform</span>`}
+    </div>
+    ${choice===NEW_SECTOR?html`<div class="msector-new">
+        <label class="msector-lbl">Sector name
+          <input class="field" type="text" maxlength="60" placeholder="e.g. Space Industry"
+            value=${newName} disabled=${disabled} onInput=${ev=>setNewName(ev.target.value)}/></label>
+        <label class="msector-lbl">One-line definition
+          <textarea class="field" rows="2" maxlength="400" placeholder="What belongs in this sector"
+            disabled=${disabled} onInput=${ev=>setNewDef(ev.target.value)} value=${newDef}></textarea></label>
+        <div class="hint" style=${{margin:0}}>Saving adds this sector to the sector list for everyone. A name close to a listed sector uses the listed one.</div>
+      </div>`
+      :chosen&&chosen.definition?html`<div class="hint msector-def">${chosen.definition}</div>`
+      :!choice?html`<div class="hint msector-def">Saved with no sector; it can be added later with Edit sector.</div>`:null}`;
+}
+
+// "Other" needs both boxes; returns the message to show, or null.
+const otherMissing=(choice,newName,newDef)=>choice===NEW_SECTOR&&(!newName.trim()||!newDef.trim())
+  ?"Write the new sector's name and its one-line definition, or pick a sector on the list.":null;
+
+// After Verify (11 Dec 2026): under which sector the card was saved, and, for a record
+// the map added, Edit sector to change it with the same dropdown.
+function SavedSector({e,saved,sectors,jobId,onReviewed,disabled}){
+  const [editing,setEditing]=useState(false);
+  const [value,setValue]=useState(saved.sector||"");
+  const [newName,setNewName]=useState("");
+  const [newDef,setNewDef]=useState("");
   const [busy,setBusy]=useState(false);
+  const [failed,setFailed]=useState(null);
+  const adding=value===NEW_SECTOR;
+  const isNew=saved.saved_as==="new";
+  const added=/New sector added to the list/i.test(saved.reason||"");
+  // A typed name matched to a listed sector, or a sector Edit took off the list (14 Dec 2026).
+  const sectorNotes=(saved.reason||"").match(/[^.]*(is close to|was removed from the sector list)[^.]*\./g)||[];
+  async function save(){
+    const missing=otherMissing(value,newName,newDef);
+    if(missing){ setFailed(missing); return; }
+    setBusy(true);
+    try{
+      const r=await fetch(`/api/map/${jobId}/saved-sector`,{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({name:ename(e),website:e.website||null,kind:e._entity_type||"actor",
+          sector:adding?newName.trim():value,...(adding?{new_sector_definition:newDef.trim()}:{})})});
+      const d=await r.json();
+      if(!r.ok) throw new Error(d.detail||"Could not change the sector.");
+      setFailed(null); setEditing(false); onReviewed(d);
+    }catch(err){ setFailed(err.message); }   // shown on the card, where the person is looking
+    setBusy(false);
+  }
+  if(!("saved_as" in saved)) return null;       // saved before 11 Dec: nothing recorded
+  return html`<div class="msector msaved">
+    ${!editing?html`<div class="msector-row">
+        <span>✓ ${isNew?"Saved to the Directory":"Already in the Directory"}${saved.sector
+          ?html` ${isNew?"under":"; sector added:"} <strong>${saved.sector}</strong>`:isNew?" with no sector":""}.</span>
+        ${isNew&&sectors.length>0&&html`<button class="example" type="button" disabled=${disabled}
+          onClick=${()=>{setValue(saved.sector||"");setNewName("");setNewDef("");setFailed(null);setEditing(true);}}>Edit sector</button>`}
+      </div>
+      ${added&&html`<div class="hint msector-def">${saved.sector} was added to the sector list.</div>`}
+      ${isNew&&sectorNotes.map(t=>html`<div key=${t} class="hint msector-def">${t}</div>`)}
+      ${!isNew&&saved.reason&&html`<div class="hint msector-def">${saved.reason}</div>`}`
+    :html`<${SectorChoice} sectors=${sectors} pick=${null}
+        choice=${value} setChoice=${v=>{setFailed(null);setValue(v);}}
+        newName=${newName} setNewName=${v=>{setFailed(null);setNewName(v);}}
+        newDef=${newDef} setNewDef=${v=>{setFailed(null);setNewDef(v);}}
+        disabled=${busy} name=${ename(e)}/>
+      ${failed&&html`<div class="whynot msector-def" role="alert">${failed}</div>`}
+      <div class="msector-row msector-actions">
+        <button class="example mprimary" type="button" disabled=${busy||(!adding&&value===(saved.sector||""))} onClick=${save}>
+          ${busy?html`<span class="spin"></span>`:"Save"}</button>
+        <button class="example" type="button" disabled=${busy} onClick=${()=>{setFailed(null);setEditing(false);}}>Cancel</button>
+        <span class="hint" style=${{margin:0}}>Changes the record in the Directory.</span>
+      </div>`}
+  </div>`;
+}
+
+function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onReviewed,reviewDisabled,sectors=[]}){
+  const [busy,setBusy]=useState(false);
+  const pick=e._sector_pick||null;
+  const [choice,setChoice]=useState(pickChoice(pick));
+  const [newName,setNewName]=useState((pick&&pick.new&&pick.new.name)||"");
+  const [newDef,setNewDef]=useState((pick&&pick.new&&pick.new.definition)||"");
+  const [confirming,setConfirming]=useState(false);   // Verify's sector step is open
+  const [sectorMsg,setSectorMsg]=useState(null);
+  const pickKey=JSON.stringify(pick);
+  useEffect(()=>{   // the platform's pick arrived or changed (the map reloaded): start from it
+    setChoice(pickChoice(pick));
+    setNewName((pick&&pick.new&&pick.new.name)||""); setNewDef((pick&&pick.new&&pick.new.definition)||"");
+  },[pickKey]);
   const [reviewing,setReviewing]=useState(false);
   // In-card confirmation: browser pop-ups (confirm()) are closed automatically in
   // some browsers, which silently cancelled every Reject.
@@ -2677,24 +2879,39 @@ function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onRevi
     setReviewing(false);
   }
 
-  // Verify is verify (GHUS, 23 Nov 2026): one click saves the card to Compass, with
-  // nothing asked. The server fills the sector and records who verified. A card marked
-  // ready the old way is saved by the same Verify (29 Nov 2026: no separate state).
-  async function verify(){
+  // Verify (GHUS, 23 Nov 2026; sector step 14 Dec 2026): Verify opens a step on the card
+  // to confirm the sector; "Confirm and save" saves the card to Compass and records who
+  // verified. Without a sector list (it could not be read) Verify saves at once and the
+  // server picks the sector, as before. A card marked ready the old way is saved by the
+  // same Verify (29 Nov 2026: no separate state).
+  function verify(){
     if(reviewDisabled||reviewing) return;
     setConfirmReject(false);
+    if(choosing){ setSectorMsg(null); setConfirming(true); return; }
+    save();
+  }
+  async function save(){
+    if(reviewDisabled||reviewing) return;
+    const adding=choosing&&choice===NEW_SECTOR;
+    const missing=choosing&&otherMissing(choice,newName,newDef);
+    if(missing){ setSectorMsg(missing); return; }
+    const sector=!choosing?"":adding?newName.trim():choice;
     setReviewing(true);
     try{
       const r=await fetch(`/api/map/${jobId}/save`,{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({records:[{name:ename(e),website:e.website||null,kind:e._entity_type||"actor",sector:""}],attest:true})});
+        body:JSON.stringify({records:[{name:ename(e),website:e.website||null,kind:e._entity_type||"actor",sector,
+          ...(choosing?{sector_confirmed:true}:{}),
+          ...(adding?{new_sector_definition:newDef.trim()}:{})}],attest:true})});
       const d=await r.json();
       if(!r.ok) throw new Error(d.detail||"Could not save this result.");
+      setConfirming(false); setSectorMsg(null);
       onReviewed(d);
-    }catch(err){ if(onError) onError(err.message); }
+    }catch(err){ if(confirming) setSectorMsg(err.message); else if(onError) onError(err.message); }
     setReviewing(false);
   }
   const ready=e._review==="ready";
   const saved=e._db_save||null, savedDone=!!saved&&saved.outcome!=="not_saved";
+  const choosing=!savedDone&&!!onReviewed&&!!pick&&sectors.length>0;
 
   const badge = j && j.relevance_score!=null
     ? html`<span class=${"chip "+(j.is_relevant?"teal":"violet")}>
@@ -2721,16 +2938,35 @@ function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onRevi
         <${CardTags} e=${e}/>
       </div>
       ${!savedDone&&onReviewed&&html`<div class="mactions" data-needs="review.decide">
-          <button class="example" type="button" disabled=${reviewing||reviewDisabled||confirmReject}
+          <button class="example" type="button" disabled=${reviewing||reviewDisabled||confirmReject||confirming}
             title="Remove from this map for good" onClick=${()=>setConfirmReject(true)}>Reject</button>
-          <button class="example" type="button" disabled=${reviewing||reviewDisabled||confirmReject}
+          <button class="example" type="button" disabled=${reviewing||reviewDisabled||confirmReject||confirming}
             title=${parked?"Back to not reviewed":"Set aside to decide later; Ask can still find it"}
             onClick=${()=>review(parked?"unpark":"park")}>${parked?"Unpark":"Park"}</button>
-        <button class="example mprimary" type="button" disabled=${reviewing||reviewDisabled||confirmReject}
+        <button class="example mprimary" type="button" disabled=${reviewing||reviewDisabled||confirmReject||confirming}
           title="You checked it and its sources: save it to the Ecosystem Directory"
-          onClick=${verify}>${reviewing?html`<span class="spin"></span>`:"Verify"}</button>
+          onClick=${verify}>${reviewing&&!confirming?html`<span class="spin"></span>`:"Verify"}</button>
       </div>`}
     </div>
+    ${choosing&&!confirming&&html`<${SectorSuggestion} pick=${pick}/>`}
+    ${choosing&&confirming&&html`<div class="msector mconfirm" role="group" aria-label=${"Confirm the sector of "+ename(e)}>
+      <div class="msector-title">Confirm the sector before saving</div>
+      <${SectorChoice} sectors=${sectors} pick=${pick}
+        choice=${choice} setChoice=${v=>{setSectorMsg(null);setChoice(v);}}
+        newName=${newName} setNewName=${v=>{setSectorMsg(null);setNewName(v);}}
+        newDef=${newDef} setNewDef=${v=>{setSectorMsg(null);setNewDef(v);}}
+        disabled=${reviewing||reviewDisabled} name=${ename(e)}/>
+      ${sectorMsg&&html`<div class="whynot msector-def" role="alert">${sectorMsg}</div>`}
+      <div class="msector-row msector-actions">
+        <button class="example mprimary" type="button" disabled=${reviewing||reviewDisabled} onClick=${save}>
+          ${reviewing?html`<span class="spin"></span>`:"Confirm and save"}</button>
+        <button class="example" type="button" disabled=${reviewing}
+          onClick=${()=>{setSectorMsg(null);setConfirming(false);}}>Back</button>
+      </div>
+    </div>`}
+    ${saved&&saved.outcome==="directory"&&onReviewed&&html`<${SavedSector} key=${saved.at+":"+(saved.sector||"")}
+      e=${e} saved=${saved} sectors=${sectors} jobId=${jobId} onReviewed=${onReviewed} onError=${onError}
+      disabled=${reviewDisabled}/>`}
     ${saved&&saved.outcome!=="directory"&&html`<div class=${saved.outcome==="not_saved"?"whynot":"hint"} style=${{margin:"0 0 8px"}}>
       ${saved.outcome==="review"?`Sent to Review Results${byWhom(saved.by)}. ${saved.reason||""}`
         :`Not saved. ${saved.reason||""}`}</div>`}
@@ -3299,7 +3535,7 @@ function BuildMap({carried,onCarriedChange,onDiscovery}){
     }).filter(p=>p.items.length||p.again.length);
     const added=parts.reduce((n,p)=>n+p.items.length,0);
     const latest=r===roundCount;
-    const card=(e,i)=>html`<${MapCard} key=${r+"-"+i} e=${e} request=${request}
+    const card=(e,i)=>html`<${MapCard} key=${r+"-"+i} e=${e} request=${request} sectors=${res.sector_list||[]}
         jobId=${jobId} onCost=${setCost} onError=${setErr}
         onBusy=${v=>{setVerifying(v);poll(jobId);}}
         disabled=${busy||verifying||!["done","error"].includes(runStatus)} onUpdate=${updateOne}

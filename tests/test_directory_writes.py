@@ -152,6 +152,22 @@ class ThroughTheRoutesTests(unittest.TestCase):
                        "FROM directory.organization WHERE record_id=%s", rid)
         self.assertEqual(row, (["PWL", "Prairie Lab"], "CA", "Soil sensors", "Field trials", "Met at CES"))
 
+    def test_edit_sets_a_sector_on_the_list_only(self):
+        rid = self.record()
+        out = app.directory_edit("actors", rid, app.DirectoryEdit(changes={"primary_sector": "water"}))
+        self.assertEqual(out["status"], "applied")
+        self.assertEqual(self.get("SELECT primary_sector FROM directory.organization WHERE record_id=%s", rid)[0],
+                         "Water")
+        with self.assertRaises(HTTPException) as raised:
+            app.directory_edit("actors", rid, app.DirectoryEdit(changes={"primary_sector": "Underwater Basket Weaving"}))
+        self.assertIn("not on the sector list", raised.exception.detail)
+        app.directory_edit("actors", rid, app.DirectoryEdit(changes={"primary_sector": ""}))
+        self.assertIsNone(self.get("SELECT primary_sector FROM directory.organization WHERE record_id=%s", rid)[0])
+        person = self.record("person", name=None, full_name="Sector Person")
+        app.directory_edit("people", person, app.DirectoryEdit(changes={"sectors": "Health; Water"}))
+        self.assertEqual(self.get("SELECT sectors FROM directory.person WHERE record_id=%s", person)[0],
+                         ["Health", "Water"])
+
     def test_edit_refusals_come_back_as_sentences(self):
         rid = self.record()
         for changes, status, words in (

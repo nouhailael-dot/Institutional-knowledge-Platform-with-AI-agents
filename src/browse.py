@@ -213,6 +213,75 @@ def _status_code(status: str | None) -> str | None:
     return str(status).strip().lower() if status else None
 
 
+# Linked records on each page (14 Dec 2026, link, don't copy: sectors document Part 2.9):
+# an organization's people and events, a person's organizations and events, an event's
+# organizers, sponsors, participants and speakers. Each comes with its id, so its name
+# opens its own page; a name typed in a field that matches a record on the Directory
+# exactly (case aside) is linked the same way, and one that matches none stays text.
+def _links(cur, record_id: str | None = None) -> dict[str, list[dict]]:
+    """Current links between two records on the Directory, from each side: for each
+    record, {type, outgoing, kind, id, name, role, date}. One record, or all of them."""
+    one = "AND (m.from_record_id = %(r)s::uuid OR m.to_record_id = %(r)s::uuid)" if record_id else ""
+    cur.execute(f"""
+        SELECT m.type, m.role, m.from_record_id::text, fr.record_type, fr.name, fe.start_date,
+               m.to_record_id::text, tr.record_type, tr.name, te.start_date
+          FROM relationship m
+          JOIN record fr ON fr.record_id = m.from_record_id
+          JOIN record tr ON tr.record_id = m.to_record_id
+          LEFT JOIN event fe ON fe.record_id = fr.record_id
+          LEFT JOIN event te ON te.record_id = tr.record_id
+         WHERE m.is_current IS NOT FALSE AND {_live('fr')} AND {_live('tr')} {one}""",
+                {"r": record_id})
+    out: dict[str, list[dict]] = {}
+    for kind, role, a, a_type, a_name, a_date, b, b_type, b_name, b_date in cur.fetchall():
+        out.setdefault(a, []).append({"type": kind, "outgoing": True, "kind": b_type, "id": b,
+                                      "name": b_name, "role": role, "date": b_date})
+        out.setdefault(b, []).append({"type": kind, "outgoing": False, "kind": a_type, "id": a,
+                                      "name": a_name, "role": role, "date": a_date})
+    return out
+
+
+def _organizations_by_name(cur) -> dict[str, dict]:
+    """Organizations on the Directory by their name, case aside: a typed organizer or
+    organization is linked only to an exact match, never guessed (rule 7)."""
+    cur.execute(f"SELECT r.record_id::text, r.name FROM record r WHERE r.record_type = 'organization' "
+                f"AND {_live('r')}")
+    found: dict[str, dict] = {}
+    for rid, name in cur.fetchall():
+        found.setdefault(str(name or "").strip().casefold(), {"id": rid, "name": name})
+    return found
+
+
+def _named(links: list[dict], kind: str, types: tuple[str, ...], outgoing: bool) -> list[dict]:
+    """The linked records of one kind, through the given link types, in one direction."""
+    seen, out = set(), []
+    for x in links:
+        if x["kind"] == kind and x["type"] in types and x["outgoing"] == outgoing and x["id"] not in seen:
+            seen.add(x["id"])
+            out.append({"id": x["id"], "name": x["name"], "role": x["role"],
+                        "date": x["date"].isoformat() if x["date"] else None})
+    return out
+
+
+def _with_typed(linked: list[dict], typed: list[str] | None, orgs: dict[str, dict]) -> list[dict]:
+    """Linked organizations, then each typed name: linked when an organization has
+    exactly that name, else kept as text (no id)."""
+    out, ids = list(linked), {x["id"] for x in linked}
+    names = {str(x["name"] or "").casefold() for x in linked}
+    for name in typed or []:
+        name = str(name or "").strip()
+        if not name or name.casefold() in names:
+            continue
+        hit = orgs.get(name.casefold())
+        if hit and hit["id"] in ids:
+            continue
+        out.append({"id": hit["id"] if hit else None, "name": hit["name"] if hit else name})
+        names.add(name.casefold())
+        if hit:
+            ids.add(hit["id"])
+    return out
+
+
 # What a Directory removal records (decision action); the "Removed" view lists
 # only these, not records rejected in Review.
 REMOVED_REASON_PREFIX = "Remove from directory"
@@ -348,7 +417,8 @@ def load_actor_profile(actor_id: str) -> dict:
     fields, its latest decision, the events it organizes and its links to other
     organizations. Read-only; unknown ids give empty lists."""
     empty = {"sources": [], "verification": None, "events": [], "relationships": [],
-             "origin_source": None, "sector_boxes": []}
+             "origin_source": None, "sector_boxes": [], "people": [],
+             "events_by_role": {"organizes": [], "sponsors": [], "participates": []}}
     try:
         actor_id = str(UUID(str(actor_id)))
     except ValueError:
@@ -383,6 +453,37 @@ def load_actor_profile(actor_id: str) -> dict:
              ORDER BY e.start_date DESC NULLS LAST LIMIT 20""", (actor_id,))
         events = [{"id": i, "name": n, "start_date": d.isoformat() if d else None}
                   for i, n, d in cur.fetchall()]
+        # Its people and its events by role (14 Dec 2026): linked, or naming it exactly.
+        mine = _links(cur, actor_id).get(actor_id, [])
+        cur.execute(f"""
+            SELECT DISTINCT p.record_id::text, p.full_name, p.title
+              FROM person p JOIN record pr ON pr.record_id = p.record_id
+              JOIN record o ON o.record_id = %s::uuid
+             WHERE {_live('pr')} AND lower(btrim(p.organization)) = lower(btrim(o.name))""", (actor_id,))
+        typed_people = [{"id": i, "name": n, "title": t} for i, n, t in cur.fetchall()]
+        people = [{"id": x["id"], "name": x["name"], "title": x["role"]}
+                  for x in _named(mine, "person", ("affiliated with",), False)]
+        people += [p for p in typed_people if p["id"] not in {x["id"] for x in people}]
+        people.sort(key=lambda p: str(p["name"] or "").casefold())
+        cur.execute(f"""
+            SELECT DISTINCT e.record_id::text, e.name, e.start_date
+              FROM event e JOIN record er ON er.record_id = e.record_id
+              JOIN record o ON o.record_id = %s::uuid
+             WHERE {_live('er')} AND lower(o.name) = ANY (SELECT lower(x) FROM unnest(e.sponsors) x)""",
+                    (actor_id,))
+        typed_sponsored = [{"id": i, "name": n, "date": d.isoformat() if d else None}
+                           for i, n, d in cur.fetchall()]
+        by_date = lambda xs: sorted(xs, key=lambda x: x.get("date") or "", reverse=True)
+        def joined(linked, typed):
+            ids = {x["id"] for x in linked}
+            return by_date([{"id": x["id"], "name": x["name"], "date": x["date"]} for x in linked]
+                           + [x for x in typed if x["id"] not in ids])
+        events_by_role = {
+            "organizes": joined(_named(mine, "event", ("organizes",), True),
+                                [{"id": e["id"], "name": e["name"], "date": e["start_date"]} for e in events]),
+            "sponsors": joined(_named(mine, "event", ("sponsors",), True), typed_sponsored),
+            "participates": joined(_named(mine, "event", ("participates in",), True), []),
+        }
         cur.execute(f"""
             SELECT m.type, (m.from_record_id = %s::uuid) AS outgoing, o.name, o.record_id::text
               FROM relationship m
@@ -400,7 +501,7 @@ def load_actor_profile(actor_id: str) -> dict:
         boxes = _load_sector_boxes(cur, actor_id)
     return {"sources": sources, "verification": verification, "events": events,
             "relationships": relationships, "origin_source": origin_source,
-            "sector_boxes": boxes}
+            "sector_boxes": boxes, "people": people, "events_by_role": events_by_role}
 
 
 # Our own US city list (GHUS, 23 Nov 2026: Directory filters use our lists, not the
@@ -500,10 +601,12 @@ def load_events() -> list[dict]:
     out = []
     join = lambda v: "; ".join(v) if v else None
     with _readonly() as conn, conn.cursor() as cur:
+        links, orgs = _links(cur), _organizations_by_name(cur)
         cur.execute(sql)
         cols = [c.name for c in cur.description]
         for row in cur.fetchall():
             r = dict(zip(cols, row))
+            mine = links.get(str(r["record_id"]), [])
             place = ", ".join(p for p in (r["venue"], r["city"], r["state"], r["country"]) if p)
             out.append({
                 "id": str(r["record_id"]),
@@ -532,6 +635,15 @@ def load_events() -> list[dict]:
                 "venue": r["venue"], "city": r["city"], "state": r["state_name"] or r["state"],
                 "country": r["country"], "registration_url": r["registration_url"],
                 "audience": r["audience"], "sectors": r["sectors"] or [],
+                # Linked records (14 Dec 2026): each opens its own page.
+                "organizer_links": _with_typed(_named(mine, "organization", ("organizes",), False),
+                                               r["organizers"], orgs),
+                "sponsor_links": _with_typed(_named(mine, "organization", ("sponsors",), False),
+                                             r["sponsors"], orgs),
+                "participant_links": _named(mine, "organization", ("participates in",), False),
+                "people_links": [{**x, "role": x["role"] or ("Speaker" if t == "speaks at" else None)}
+                                 for t in ("speaks at", "participates in")
+                                 for x in _named(mine, "person", (t,), False)],
             })
     return out
 
@@ -558,10 +670,12 @@ def load_people() -> list[dict]:
     """
     out = []
     with _readonly() as conn, conn.cursor() as cur:
+        links, orgs = _links(cur), _organizations_by_name(cur)
         cur.execute(sql)
         cols = [c.name for c in cur.description]
         for row in cur.fetchall():
             r = dict(zip(cols, row))
+            mine = links.get(str(r["record_id"]), [])
             organizations = list(r["linked_organizations"] or [])
             if r["organization"] and r["organization"] not in organizations:
                 organizations.append(r["organization"])
@@ -578,6 +692,13 @@ def load_people() -> list[dict]:
                 "ghus_notes": r["ghus_notes"],
                 "origin": origin_label(r["origin"]),
                 "owner": OWNER_NOT_RECORDED,
+                # Linked records (14 Dec 2026): each opens its own page.
+                "organization_links": _with_typed(
+                    _named(mine, "organization", ("affiliated with",), True),
+                    [r["organization"]] if r["organization"] else [], orgs),
+                "event_links": [{**x, "role": "Speaker" if t == "speaks at" else "Takes part"}
+                                for t in ("speaks at", "participates in")
+                                for x in _named(mine, "event", (t,), True)],
             })
     return out
 
