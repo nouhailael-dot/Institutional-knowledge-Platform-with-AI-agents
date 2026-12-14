@@ -1628,6 +1628,16 @@ function RecordTrail({kind,id,verified=true}){
 const NOT_FOUND_TEXT=/^\s*(not[ _]found|not recorded|not classified|none|n\/a|unknown)\s*\.?\s*$/i;
 const shown=v=>!(isEmpty(v)||(typeof v==="string"&&(!v.trim()||NOT_FOUND_TEXT.test(v))));
 const keep=v=>shown(v)?v:null;
+// Linked records on a Directory page (14 Dec 2026, link, don't copy): a name opens that
+// record's own page, in whichever Directory tab it lives; a name with no record stays text.
+const openRecord=(kind,id)=>{window.dispatchEvent(new CustomEvent(NAVIGATE,{detail:{tab:"browse",record:{kind,id}}}));
+  window.scrollTo(0,0);};
+const linksOf=(items,kind,extra)=>{
+  const list=(items||[]).filter(x=>shown(x.name));
+  return !list.length?null:html`${list.map((x,i)=>html`<span key=${(x.id||"")+":"+x.name}>${i?" · ":""}${x.id
+    ?html`<button class="linkbtn" type="button" onClick=${()=>openRecord(kind,x.id)}>${x.name}</button>`:x.name}${extra?extra(x):""}</span>`)}`;
+};
+const withDate=x=>x.date?` (${usDate(x.date)})`:"";
 const richOf=(v,limit)=>shown(v)?html`<${RichText} text=${v} limit=${limit}/>`:null;
 // A titled part of the card under the facts; null when it has nothing to show.
 function CardSection({title,children}){
@@ -1897,11 +1907,15 @@ function Actors({focus,visit}){
         ["Website",shown(sel.website)?extLink(sel.website):null],
         ...((profile&&profile.relationships)||[]).filter(x=>!(unitLink(x)&&(profile.sector_boxes||[]).length))
           .map(x=>[(RELATION_LABELS[x.type]||[x.type,x.type])[x.outgoing?0:1],linked(x)]),
-        ["Events It Organizes",profile&&profile.events.length?profile.events.map(e=>e.name+(e.start_date?` (${usDate(e.start_date)})`:"")).join(" · "):null,true],
+        ["Events It Organizes",linksOf(profile&&profile.events_by_role&&profile.events_by_role.organizes,"event",withDate),true],
+        ["Events It Sponsors",linksOf(profile&&profile.events_by_role&&profile.events_by_role.sponsors,"event",withDate),true],
+        ["Events It Takes Part In",linksOf(profile&&profile.events_by_role&&profile.events_by_role.participates,"event",withDate),true],
       ]}/>`,
       profile&&html`<${LinkedUnits} key="units" boxes=${profile.sector_boxes} onOpen=${openActor}/>`,
-      people&&people.length>0&&html`<${CardSection} key="people" title=${`People (${people.length})`}>
-        <${Facts} items=${people.map(x=>[x.name,keep(x.title)||" "])}/></${CardSection}>`,
+      (()=>{const list=profile&&profile.people?profile.people:(people||[]);   // linked or naming it
+        return list.length>0&&html`<${CardSection} key="people" title=${`People (${list.length})`}>
+          <${Facts} items=${list.map(x=>[x.id?html`<button class="linkbtn" type="button" onClick=${()=>openRecord("person",x.id)}>${x.name}</button>`:x.name,
+            keep(x.title)||" "])}/></${CardSection}>`;})(),
       shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`]}/>`;
   return html`${notice&&html`<div class="selnote" role="status">${notice}</div>`}<${Directory} kind="actor" onChanged=${changed} noun="organization" plural="organizations" nameLabel="Organization" rows=${actors} exportName="organizations"
     onOpen=${setSel} empty="No organizations in the database yet."
@@ -2070,8 +2084,12 @@ function Events({focus,visit}){
     sections=${[
       shown(sel.description)&&html`<div class="mdesc" key="about"><${RichText} text=${sel.description}/></div>`,
       html`<${Facts} key="facts" items=${[
-        ["Topic",keep(sel.thematic_focus)],["Organizer",keep(sel.organizer)],
-        ["Scale",keep(sel.expected_attendance)],["Sponsors",keep(sel.sponsoring_orgs)],["Access",keep(sel.access_type)],
+        ["Topic",keep(sel.thematic_focus)],
+        ["Organizer",linksOf(sel.organizer_links,"actor")||keep(sel.organizer)],
+        ["Scale",keep(sel.expected_attendance)],
+        ["Sponsors",linksOf(sel.sponsor_links,"actor")||keep(sel.sponsoring_orgs)],["Access",keep(sel.access_type)],
+        ["Organizations Taking Part",linksOf(sel.participant_links,"actor"),true],
+        ["People",linksOf(sel.people_links,"person",x=>x.role?` (${x.role})`:""),true],
         ["Website",shown(sel.website)?extLink(sel.website):null],
       ]}/>`,
       shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`]}/>`;
@@ -2118,13 +2136,15 @@ function People({focus,visit}){
     tags=${sel.topics.length>0&&html`<div class="mtags">${sel.topics.map(x=>html`<span class="mtag" key=${x}>${x}</span>`)}</div>`}
     strip=${[
       ["Title",sel.title],
-      ["Organization",sel.organizations.filter(shown).join(", ")],
+      ["Organization",linksOf(sel.organization_links,"actor")||sel.organizations.filter(shown).join(", ")],
       ["Location",sel.states.filter(shown).join(", ")],
       [/linkedin\.com/i.test(sel.profile_url||"")?"LinkedIn":"Profile",shown(sel.profile_url)?extLink(sel.profile_url):null],
     ]}
     sections=${[
       html`<${Facts} key="facts" items=${[
         ["Expertise",keep(sel.research_areas.filter(shown).join(", "))],
+        ["Events",linksOf(sel.event_links,"event",x=>{const bits=[x.role,x.date&&usDate(x.date)].filter(Boolean);
+          return bits.length?` (${bits.join(", ")})`:"";}),true],
       ]}/>`,
       shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`]}/>`;
   return html`${notice&&html`<div class="selnote" role="status">${notice}</div>`}<${Directory} kind="person" onChanged=${changed} noun="person" plural="people" nameLabel="Person" rows=${people} exportName="people"

@@ -668,3 +668,8 @@ or only part of one:
 - [x] **14 Dec 2026** - On a map card, "No sector yet" (11 Dec) did not save the record with no sector: the server
       filled the empty sector with its own pick (`_save_picks`, `auto_sector`), so the card said "with no sector"
       while the record got one. N *Fixed 14 Dec: a sector confirmed at Verify is kept as chosen, empty included.*
+- [ ] **14 Dec 2026** - An organization with no Category did not appear in the Directory's list on the test
+      database (found by searching for one by name; it opened directly by its id). Real saves always give a
+      category, but the load or a hand-made record might not: check whether the list hides records with no
+      category, and show them as "No Category Yet" if so. N
+
