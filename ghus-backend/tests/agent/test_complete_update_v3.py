@@ -398,3 +398,60 @@ def test_the_early_bird_exception_is_gone_everywhere():
     document = {d.doc_key: d.definition for d in fd.not_stored("event")}
     assert re.search(r"even the only one", cu.applied_definitions("event", document)[
         "registration_deadline"])
+
+
+# 14 Dec 2026 (agent optimization 10 and 11)
+
+def test_a_position_keeps_its_unit_and_years_only_when_the_quote_states_them():
+    url = "https://www.arizona.edu/ana"
+    _done, report = _person_read({
+        "role": {**stated("Associate Professor", url,
+                          "Ana Ruiz, Associate Professor, University of Arizona, Tucson."),
+                 "time_status": "current"},
+        "positions": [
+            {"organization": "University of Arizona", "role": "Associate Professor",
+             "unit": "Department of Hydrology", "start_year": "2021",
+             "time_status": "current", "source_url": url,
+             "quote": "Ana Ruiz, Associate Professor, University of Arizona, Tucson."},
+            {"organization": "Bayer Crop Science", "role": "scientist", "time_status": "current",
+             "start_year": "2015", "end_year": "2019", "source_url": url,
+             "quote": "She was previously a scientist at Bayer Crop Science (2015-2019)."}]},
+        PROFILE)
+    first, second = report["positions"]
+    assert "unit" not in first and "start_year" not in first      # not in its quote
+    assert (second["start_year"], second["end_year"], second["time_status"]) == (
+        "2015", "2019", "past")                                    # an end year: not current
+    assert second["confidence"] == "low"
+
+
+def test_an_orcid_profile_connects_through_the_id_its_own_profile_links():
+    judged = {"status": "confirmed",
+              "pages": ["https://www.arizona.edu/ana", "https://orcid.org/0000-0002-1825-0097"]}
+    texts = {"https://www.arizona.edu/ana":
+             "Ana Ruiz, Associate Professor, University of Arizona, Tucson. "
+             "ORCID: https://orcid.org/0000-0002-1825-0097",
+             "https://orcid.org/0000-0002-1825-0097": "Ana Ruiz. Works: soil moisture."}
+    payload = {"name": "Ana Ruiz", "last_name": "Ruiz", "affiliation": "University of Arizona",
+               "role": "Associate Professor", "city": "Tucson"}
+    out = cu._connect("person", payload, judged, texts, frozenset())
+    assert "https://orcid.org/0000-0002-1825-0097" in out["pages"]
+    other = cu._connect("person", payload, {**judged, "pages": [
+        "https://orcid.org/0000-0002-1825-0097"]}, texts, frozenset())
+    assert other["pages"] == []                  # alone, an ORCID page connects nothing
+
+
+def test_the_edition_is_settled_once_and_told_to_every_group():
+    about = ["https://summit.example/2027"]
+    edition = cu.settled_edition({"edition": {"status": "next_announced", "year": "2027",
+                                              "start_date": "2027-03-02",
+                                              "page": about[0]}}, about)
+    assert edition["start_date"] == "2027-03-02"
+    elsewhere = cu.settled_edition({"edition": {"status": "next_announced", "year": "2027",
+                                                "start_date": "2027-03-02",
+                                                "page": "https://other.example"}}, about)
+    assert "start_date" not in elsewhere and elsewhere["note"]
+    text = cu.group_message("event", {"name": "Water Summit"}, ["venue"], {"venue": "Where."},
+                            {}, [], group="place", edition=edition)
+    assert "Edition described" in text and "2027-03-02" in text
+    assert "edition" in cu.EVENT_IDENTITY_SCHEMA["properties"]
+    assert "edition" not in cu.IDENTITY_SCHEMA["properties"]

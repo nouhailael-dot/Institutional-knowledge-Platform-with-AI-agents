@@ -26,6 +26,15 @@ CACHE_WRITE_MULTIPLIER = 1.25
 CACHE_READ_MULTIPLIER = 0.10
 
 
+# What a server-side fallback model costs, USD per million tokens (Anthropic price list,
+# 3 Nov 2026): the models Sonnet 5.5 and Opus 5.5 fall back to on a refusal.
+FALLBACK_PRICES: dict[str, dict[str, float]] = {
+    "claude-sonnet-5": {"input": 2.0, "output": 10.0},
+    "claude-opus-5": {"input": 5.0, "output": 25.0},
+    "claude-opus-4-8": {"input": 5.0, "output": 25.0},
+}
+
+
 @dataclass
 class LLMUsage:
     calls: int = 0
@@ -34,6 +43,12 @@ class LLMUsage:
     cache_write_tokens: int = 0
     cache_read_tokens: int = 0
     cost_usd: float = 0.0
+    # 14 Dec 2026 (agent optimization 15): calls asked again (the tool was not called)
+    # and calls answered by a fallback model, each priced and counted against the
+    # ceilings like any other. Thinking tokens are billed as output tokens and are in
+    # output_tokens.
+    retries: int = 0
+    fallbacks: int = 0
 
     def snapshot(self) -> dict[str, object]:
         cached_total = self.cache_write_tokens + self.cache_read_tokens
@@ -47,6 +62,8 @@ class LLMUsage:
                 round(self.cache_read_tokens / cached_total, 3) if cached_total else 0.0
             ),
             "cost_usd": round(self.cost_usd, 6),
+            "retries": self.retries,
+            "fallbacks": self.fallbacks,
         }
 
 
@@ -179,7 +196,7 @@ class ClaudeToolClient:
         if (kwargs.get("tool_choice", {}).get("type") == "auto" and not called_tool(response, tool_name)
                 and getattr(response, "stop_reason", None) not in ("max_tokens", "refusal")):
             response = self._get_client().messages.create(**kwargs)
-            self._record_usage(response)
+            self._record_usage(response, retry=True)
         # Why the model stopped ("end_turn", "tool_use", "max_tokens", "refusal"): lets a
         # caller tell a truncated answer from a malformed or declined one.
         self.last_stop_reason = getattr(response, "stop_reason", None)
@@ -192,15 +209,29 @@ class ClaudeToolClient:
                 return unwrap_tool_input(dict(block.input), input_schema)
         raise RuntimeError(f"Claude did not call required tool {tool_name!r}")
 
-    def _record_usage(self, response) -> None:
+    def _record_usage(self, response, *, retry: bool = False) -> None:
+        from agents.common.claude_models import price
+
         usage_obj = getattr(response, "usage", None)
         has_cache_tokens = bool(
             int(getattr(usage_obj, "cache_creation_input_tokens", 0) or 0)
             or int(getattr(usage_obj, "cache_read_input_tokens", 0) or 0)
         )
+        answered = getattr(response, "model", None)
+        # The answering model's own name, not its successor's: a fallback to an older model
+        # is exactly a model that ``current`` would map back to this one.
+        fallback = (isinstance(answered, str) and bool(answered)
+                    and not answered.startswith(self.model))
+        if retry:
+            self.usage.retries += 1
+        if fallback:
+            self.usage.fallbacks += 1
+        label = f"claude:{answered if fallback else self.model}" + (
+            ":retry" if retry else "") + (":fallback" if fallback else "")
         # UsageTracker predates prompt caching and does not price cached tokens,
-        # so fall through to the manual path whenever caching is in play.
-        if self.usage_tracker is not None and not has_cache_tokens:
+        # so fall through to the manual path whenever caching is in play (and for a
+        # fallback model, priced at its own rates).
+        if self.usage_tracker is not None and not has_cache_tokens and not fallback:
             before_cost = self.usage_tracker.cost_estimate()
             self.usage_tracker.record(response)
             after_cost = self.usage_tracker.cost_estimate()
@@ -209,7 +240,7 @@ class ClaudeToolClient:
             self.usage.output_tokens = self.usage_tracker.output_tokens
             self.usage.cost_usd = after_cost
             if self.cost_meter is not None:
-                self.cost_meter.add(after_cost - before_cost, label=f"claude:{self.model}")
+                self.cost_meter.add(after_cost - before_cost, label=label)
             return
 
         usage = getattr(response, "usage", None)
@@ -217,11 +248,20 @@ class ClaudeToolClient:
         output_tokens = int(getattr(usage, "output_tokens", 0) or 0)
         cache_write = int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
         cache_read = int(getattr(usage, "cache_read_input_tokens", 0) or 0)
+        rates = {}
+        if fallback:
+            from agents.common.claude_models import PRICES
+
+            own = PRICES.get(answered) or FALLBACK_PRICES.get(answered)
+            rates = ({"input": own["input"], "output": own["output"]} if own
+                     else price(answered, input_tokens + cache_write + cache_read))
+        in_rate = rates.get("input", self.input_usd_per_million)
+        out_rate = rates.get("output", self.output_usd_per_million)
         cost = (
-            input_tokens * self.input_usd_per_million
-            + cache_write * self.input_usd_per_million * CACHE_WRITE_MULTIPLIER
-            + cache_read * self.input_usd_per_million * CACHE_READ_MULTIPLIER
-            + output_tokens * self.output_usd_per_million
+            input_tokens * in_rate
+            + cache_write * in_rate * CACHE_WRITE_MULTIPLIER
+            + cache_read * in_rate * CACHE_READ_MULTIPLIER
+            + output_tokens * out_rate
         ) / 1_000_000
         self.usage.calls += 1
         self.usage.input_tokens += input_tokens
@@ -230,7 +270,7 @@ class ClaudeToolClient:
         self.usage.cache_read_tokens += cache_read
         self.usage.cost_usd += cost
         if self.cost_meter is not None:
-            self.cost_meter.add(cost, label=f"claude:{self.model}")
+            self.cost_meter.add(cost, label=label)
 
 
 class BatchPending(RuntimeError):

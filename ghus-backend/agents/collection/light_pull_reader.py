@@ -1251,6 +1251,9 @@ class LightPullReader:
         self._search_evidence(result, wanted, name=name, website=website, partial=partial,
                               read_at=read_at, actor_category=actor_category,
                               category_type=category_type)
+        # Boxes the approved definitions build from the checked funding entries (9.6).
+        from agents.collection.funding_derivations import derive as derive_funding
+        derive_funding(result.evidence, wanted)
         result.completeness = completeness_of(result.evidence, actor_category, wanted)
         # A weak value a later page or register replaced is no longer reported.
         result.weak = {k: v for k, v in result.weak.items()
