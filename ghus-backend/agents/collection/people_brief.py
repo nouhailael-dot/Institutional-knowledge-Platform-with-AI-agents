@@ -22,8 +22,8 @@ from __future__ import annotations
 
 import re
 
-MODEL = "claude-haiku-4-5"
-PRICING = {"input_usd_per_million": 1.0, "output_usd_per_million": 5.0}
+MODEL = "claude-haiku-5-5"
+PRICING = {"input_usd_per_million": 0.1, "output_usd_per_million": 0.5}
 MAX_BRIEF = 2000
 MAX_THEMES = 3
 

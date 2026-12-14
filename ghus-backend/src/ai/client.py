@@ -24,15 +24,19 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 logger = logging.getLogger(__name__)
 
-# Pinned to current, active model IDs (verified 2026-06).
-HAIKU = "claude-haiku-4-5"
-SONNET = "claude-sonnet-5"
-OPUS = "claude-opus-4-8"
+# The current models (30 Nov 2026); agents/common/claude_models.py has what each needs.
+HAIKU = "claude-haiku-5-5"
+SONNET = "claude-sonnet-5-5"
+OPUS = "claude-opus-5-5"
 
 PRICING = {
-    HAIKU: {"input": 1.00, "output": 5.00},
-    SONNET: {"input": 3.00, "output": 15.00},
-    OPUS: {"input": 5.00, "output": 25.00},
+    HAIKU: {"input": 0.10, "output": 0.50},
+    SONNET: {"input": 2.00, "output": 10.00},
+    OPUS: {"input": 4.00, "output": 20.00},
+    # the models before 30 Nov 2026, for costs recorded under their names
+    "claude-haiku-4-5": {"input": 1.00, "output": 5.00},
+    "claude-sonnet-5": {"input": 2.00, "output": 10.00},
+    "claude-opus-4-8": {"input": 5.00, "output": 25.00},
 }
 
 _client: Optional[Anthropic] = None
@@ -82,14 +86,22 @@ def call_claude(model: str, system: str, user: str, max_tokens: int = 500,
     """Call Claude with typed-exception retries. Returns text, or None on failure."""
     for attempt in range(max_retries):
         try:
-            response = get_client().messages.create(
+            from agents.common.claude_models import apply_model_rules, declined
+
+            response = get_client().messages.create(**apply_model_rules(dict(
                 model=model,
                 max_tokens=max_tokens,
                 system=system,
                 messages=[{"role": "user", "content": user}],
-            )
+            )))
             if tracker:
                 tracker.record(response)
+            refusal = declined(response)
+            if refusal:
+                logger.warning(refusal)
+                if tracker:
+                    tracker.failures += 1
+                return None
             return "".join(b.text for b in response.content if b.type == "text").strip()
 
         except APIStatusError as e:

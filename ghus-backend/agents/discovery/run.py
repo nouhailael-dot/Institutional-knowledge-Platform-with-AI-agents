@@ -152,7 +152,7 @@ def build_extractor(
     else:
         pricing = dict(source_config.get("llm_pricing", {}))
         llm_client = ClaudeToolClient(
-            str(source_config.get("claude_model", "claude-haiku-4-5")),
+            str(source_config.get("claude_model", "claude-haiku-5-5")),
             cost_meter=cost_meter,
             input_usd_per_million=float(pricing.get("input_usd_per_million", 0.0)),
             output_usd_per_million=float(pricing.get("output_usd_per_million", 0.0)),
@@ -1174,7 +1174,7 @@ def _open_web_replay_config(config: dict[str, object]) -> dict[str, object]:
     if not source_config:
         raise RuntimeError("open-web replay requires open_web_discovery configuration")
     source_config["claude_model"] = source_config.get("extraction_model") or source_config.get(
-        "triage_model", "claude-sonnet-5"
+        "triage_model", "claude-sonnet-5-5"
     )
     source_config["llm_pricing"] = source_config.get("extraction_llm_pricing") or source_config.get(
         "triage_llm_pricing", {}

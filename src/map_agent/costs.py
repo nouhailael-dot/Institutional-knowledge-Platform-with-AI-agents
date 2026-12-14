@@ -12,13 +12,26 @@ from types import SimpleNamespace
 
 from src.map_agent.run_store import BudgetStopped
 
-PRICING_DATE = "2026-09-13"
+PRICING_DATE = "2026-11-30"
 PRICES = {
-    # Ask Compass's model (29 Nov 2026: missing, so every answer read "not priced").
+    # The current models (30 Nov 2026). Haiku 5.5 has a second rate card for prompts
+    # over 100K tokens.
+    "claude-opus-5-5": {"input": 4, "output": 20},
+    "claude-sonnet-5-5": {"input": 2, "output": 10},
+    "claude-haiku-5-5": {"input": 0.1, "output": 0.5, "long_input": 0.5, "long_output": 2.5,
+                         "long_above": 100_000},
+    # The models before 30 Nov 2026, for costs recorded under their names.
     "claude-opus-4-8": {"input": 5, "output": 25},
     "claude-sonnet-5": {"input": 2, "output": 10},
     "claude-haiku-4-5-20251001": {"input": 1, "output": 5},
 }
+
+
+def _rate(rate, prompt_tokens):
+    """The rate card for this prompt size (Haiku 5.5 bills prompts over 100K higher)."""
+    if rate.get("long_above") and prompt_tokens > rate["long_above"]:
+        return {"input": rate["long_input"], "output": rate["long_output"]}
+    return rate
 
 
 def refused_status(exc) -> int | None:
@@ -76,6 +89,8 @@ def usage_cost(model, usage):
     rate = PRICES[model]
     if not isinstance(usage, dict) or any(usage.get(k) is None for k in ("input_tokens", "output_tokens")):
         raise ValueError("Token usage unavailable")
+    rate = _rate(rate, sum(int(usage.get(k) or 0) for k in (
+        "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")))
     def amount(key, source=usage):
         value = source.get(key) or 0
         if not isinstance(value, int) or value < 0:
@@ -107,6 +122,11 @@ def paid_message(client, run, stage, operation_key=None, **kwargs):
         if saved is not None:
             return SimpleNamespace(id=saved.get("id"), stop_reason=saved.get("stop_reason"),
                                    content=[SimpleNamespace(**b) for b in saved["content"]])
+    # 30 Nov 2026: the current model and what it needs (effort, no forced tool call on
+    # Sonnet 5.5, room for thinking). No server-side fallback here: a fallback runs on
+    # another model at another price than the one reserved below.
+    from src.claude_models import apply_model_rules
+    kwargs = apply_model_rules(kwargs, fallback=False)
     model = kwargs["model"]
     if model not in PRICES:
         raise BudgetStopped("This model has no configured price; no API call was made.")
@@ -144,7 +164,7 @@ def paid_message(client, run, stage, operation_key=None, **kwargs):
     # conservative 20k-token result allowance; actual provider-reported usage is
     # settled afterward and an overrun blocks subsequent work.
     max_input = math.ceil(request_tokens * 1.2) + 1024 + (20_000 if bounded_search else 0)
-    rate = PRICES[model]
+    rate = _rate(PRICES[model], max_input)
     reservation = math.ceil(max_input * rate["input"] * 2 + kwargs["max_tokens"] * rate["output"]
                               + (10_000 if bounded_search else 0))
     pricing = {**rate, "date": PRICING_DATE, "web_search_usd": .01,

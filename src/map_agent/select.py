@@ -30,7 +30,7 @@ from src.map_agent.search_backend import operation_key
 
 load_dotenv()
 
-MODEL = "claude-sonnet-5"     # judgment against nuanced intent — worth the tier
+MODEL = "claude-sonnet-5-5"     # judgment against nuanced intent — worth the tier
 # Thinking shares this budget. At 1024 the model spent all of it reasoning over
 # ~14+ candidates and never answered, so the filters silently went unapplied.
 MAX_TOKENS = 8000
