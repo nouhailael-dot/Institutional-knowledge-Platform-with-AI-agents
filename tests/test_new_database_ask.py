@@ -1,6 +1,7 @@
 """Ask on the new database (branch new-database, 4 Dec 2026): connection setting,
 the index text and the counting-question instructions."""
 import datetime
+import hashlib
 
 from src import assemble, db, router
 
@@ -98,8 +99,8 @@ class _FakeIndex:
         self.last = sql
         if not sql.lstrip().startswith("SELECT"):
             self.written.append((sql.split()[0], params))
-    def fetchall(self):
-        return list(self.rows.items())
+    def fetchall(self):                      # record_id, doc_text, content_sha256
+        return [(rid, text, sha) for rid, (text, sha) in self.rows.items()]
     def commit(self):
         self.committed = True
 
@@ -112,8 +113,10 @@ def test_the_free_refresh_updates_the_text_and_never_calls_voyage(monkeypatch):
             {"entity_id": "b", "doc_text": "Primary sector: Water"},       # unchanged
             {"entity_id": "c", "doc_text": "Primary sector: Energy"}]      # not indexed yet
     monkeypatch.setattr(embed, "assemble_all", lambda: docs)
-    index = _FakeIndex({"a": "Primary sector: Healthcare", "b": "Primary sector: Water",
-                        "gone": "a rejected record"})
+    sha = lambda text: hashlib.sha256(text.encode("utf-8")).hexdigest()
+    index = _FakeIndex({"a": ("Primary sector: Healthcare", sha("Primary sector: Healthcare")),
+                        "b": ("Primary sector: Water", sha("Primary sector: Water")),
+                        "gone": ("a rejected record", sha("a rejected record"))})
     monkeypatch.setattr(embed, "get_connection", lambda: index)
 
     dry = embed.refresh_text()
@@ -128,3 +131,12 @@ def test_the_free_refresh_updates_the_text_and_never_calls_voyage(monkeypatch):
     # The vector and its fingerprint are left alone, so the next paid build re-embeds "a" and "c".
     for kind, params in index.written[:2]:
         assert len(params) == 3
+
+    # A second dry run after the free refresh: no text left to change, but the paid build
+    # still has "a" (its old vector) and "c" (no vector) to embed.
+    after = _FakeIndex({"a": ("Primary sector: Health", sha("Primary sector: Healthcare")),
+                        "b": ("Primary sector: Water", sha("Primary sector: Water")),
+                        "c": ("Primary sector: Energy", None)})
+    monkeypatch.setattr(embed, "get_connection", lambda: after)
+    assert embed.refresh_text() == {"apply": False, "records": 3, "text_changed": 0, "added_without_vector": 0,
+                                    "dropped": 0, "still_to_embed": 2}
