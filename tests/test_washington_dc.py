@@ -31,3 +31,23 @@ def test_the_data_feed_and_map_save_pass_washington_dc_on_for_the_database():
         def execute(self, *a):
             raise AssertionError("looked up")
     assert map_writes._state_code(NoLookup(), "District of Columbia") == "DC"
+
+
+def test_the_data_feed_takes_washington_dc_however_it_is_written():
+    # Found testing on a copy of the new database (14 Dec 2026): "District of Columbia" was
+    # refused as "not a US state" in an import.
+    from src.datafeed import contract, reference, validate
+    assert taxonomy.state_code("District of Columbia") == "DC" == taxonomy.state_code("Washington, D.C.")
+    assert taxonomy.state_code("Puerto Rico") == ""
+    vocab = {**reference.vocabularies(None), "topics": []}           # the new database: no topic list
+    values = {h: "" for h in (f.template_header for f in contract.fields("actor"))}
+    row = {"Official name": "Capital Water Lab", "Website": "https://capital-water-lab.example.org",
+           "Organization Category": "Research Center / Institute / Laboratory", "Description": "A lab.",
+           "Sector": "Water", "City": "Washington, D.C.", "State": "District of Columbia"}
+    for header, value in row.items():
+        values[next(h for h in values if contract.header_key(h) == contract.header_key(header))] = value
+    result = validate.RowChecker("actor", vocab).check(2, values)
+    assert not result["errors"], result["errors"]
+    assert result["payload"]["state_code"] == "DC"
+    # No old-database warning about thematic sectors where there is no topic list.
+    assert not [w for w in result["warnings"] if "thematic sectors" in w], result["warnings"]
