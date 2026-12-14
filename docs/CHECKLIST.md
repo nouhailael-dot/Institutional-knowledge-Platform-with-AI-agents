@@ -663,6 +663,7 @@ or only part of one:
 - [ ] **14 Dec 2026** - Migration 017 (Washington DC) is written and merged into `new-database` but not applied.
       The test database already has it (18 migrations); the new project does not. It needs a yes, a backup, and
       an agreement on who applies it (after the double apply of 013). N + I
+      What 017 does, line by line, and how it was tested: `docs/NOTE_MIGRATION_017.md` (Ismail, 14 Dec).
 - [ ] **14 Dec 2026** - Ismail refreshed Ask's index text on the new project on 14 Dec without telling Nouhaila
       first (search text only, no records). N + I
 - [x] **14 Dec 2026** - On a map card, "No sector yet" (11 Dec) did not save the record with no sector: the server
