@@ -40,7 +40,7 @@ class Model:
     def extract_with_tool(self, **kw):
         self.calls.append(kw)
         self.cost_meter.spent_usd += 0.01
-        urls = re.findall(r"^PAGE (\S+)", kw["user"], re.M)
+        urls = re.findall(r"^PAGE (\S+)", (kw.get("cached_user") or "") + "\n" + kw["user"], re.M)
         if kw["tool_name"] == "identity":
             return {"status": self.status, "pages": urls, "reason": "same name and organizer"}
         asked = re.findall(r"^- (\w+): ", kw["user"].split("Current values")[0], re.M)
@@ -170,7 +170,15 @@ def test_an_event_is_read_group_by_group_and_checked_against_its_definitions():
     assert tools.count("record_fields") == 4
     for call in model.calls:
         assert call.get("cache_prefix") is True
-        assert len(re.findall(r"^PAGE ", call["user"], re.M)) <= cu.GROUP_PAGES
+        seen = (call.get("cached_user") or "") + "\n" + call["user"]
+        assert len(re.findall(r"^PAGE ", seen, re.M)) <= cu.GROUP_PAGES
+    # 14 Dec 2026: the pages every group reads are sent once, in the same block, first.
+    groups = [c for c in model.calls if c["tool_name"] == "record_fields"]
+    blocks = {c.get("cached_user") for c in groups}
+    assert len(blocks) == 1
+    shared = re.findall(r"^PAGE (\S+)", next(iter(blocks)) or "", re.M)
+    for call in groups:
+        assert not set(re.findall(r"^PAGE (\S+)", call["user"], re.M)) & set(shared)
     # The group tool is the same for every group, so its prompt is cached.
     schemas = {json.dumps(c["input_schema"], sort_keys=True) for c in model.calls
                if c["tool_name"] == "record_fields"}
@@ -289,3 +297,43 @@ def test_menus_repeated_across_a_sites_pages_are_read_once():
     assert first.text == a.text
     assert second.text == "Hosted by ARPA-E."
     assert third.text == c.text            # another site keeps its own menu
+
+
+# ------------------------------------------------------------ pages read once (14 Dec 2026)
+
+def _page(url):
+    return SimpleNamespace(url=url, kind="search", title="", text=f"Text of {url}.",
+                           archived_at="")
+
+
+def test_only_the_pages_every_group_reads_are_shared():
+    a, b, c, d = (_page(f"https://x.org/{n}") for n in "abcd")
+    assert cu.common_pages([[a, b, c], [b, a, d], [d, a, b]]) == [a, b]
+    assert cu.common_pages([[a, b]]) == []                 # one group: nothing to share
+    assert cu.common_pages([[a], [b]]) == []
+
+
+def test_each_group_still_reads_exactly_its_own_pages():
+    a, b, c = (_page(f"https://x.org/{n}") for n in "abc")
+
+    class Calls:
+        last_stop_reason = "end_turn"
+
+        def __init__(self):
+            self.calls = []
+
+        def extract_with_tool(self, **kw):
+            self.calls.append(kw)
+            return {}
+
+    model = Calls()
+    reader = cu.PlannedRecordReader(model, lambda url: None)
+    reader._common = [a, b]
+    reader._read_group("event", {"name": "Water Summit"}, ["venue"], {"venue": "Where."}, {},
+                       [b, a, c], "place", all_fields=["venue"])
+    reader._read_group("event", {"name": "Water Summit"}, ["venue"], {"venue": "Where."}, {},
+                       [a, c], "place", all_fields=["venue"])   # lacks b: no shared block
+    first, second = model.calls
+    pages = lambda text: re.findall(r"^PAGE (\S+)", text or "", re.M)
+    assert pages(first["cached_user"]) == [a.url, b.url] and pages(first["user"]) == [c.url]
+    assert "cached_user" not in second and pages(second["user"]) == [a.url, c.url]

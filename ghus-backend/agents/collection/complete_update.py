@@ -1442,7 +1442,7 @@ def identity_message(record_type: str, payload: Mapping[str, Any], pages, *,
 def group_message(record_type: str, payload: Mapping[str, Any], keys: Sequence[str],
                   criteria: Mapping[str, str], current: Mapping[str, Any], pages, *,
                   group: str = "", today: datetime | None = None,
-                  edition: Mapping[str, Any] | None = None) -> str:
+                  edition: Mapping[str, Any] | None = None, shared: bool = False) -> str:
     today = today or datetime.now(UTC)
     kind = "person" if record_type == "person" else "event"
     context = _context(record_type, payload)
@@ -1450,7 +1450,9 @@ def group_message(record_type: str, payload: Mapping[str, Any], keys: Sequence[s
         f" ({context})" if context else "")
     mine = {k: v for k, v in current.items() if k in keys}
     parts = [f"Today's date: {today.strftime('%Y-%m-%d')}", head,
-             f"Field group: {group}. The pages below were chosen for these fields.",
+             (f"Field group: {group}. The pages above (read for every field group) and any "
+              f"pages below were chosen for these fields." if shared else
+              f"Field group: {group}. The pages below were chosen for these fields."),
              *([("Edition described (settled before this step; describe only this edition, "
                  "and report another edition's values as other_edition): "
                  + json.dumps(dict(edition), ensure_ascii=False))] if edition else []),
@@ -1461,11 +1463,23 @@ def group_message(record_type: str, payload: Mapping[str, Any], keys: Sequence[s
     if record_type == "person" and ("role" in keys or "affiliation" in keys):
         parts.append("Also give positions: every professional position the pages state, "
                      "each with its own quote (section 2).")
-    for p in pages:
-        source = PAGE_SOURCES.get(p.kind, p.kind) + (
-            f", copied {p.archived_at}" if getattr(p, "archived_at", "") else "")
-        parts.append(f"PAGE {p.url}\nSource: {source}\n{p.text[:GROUP_CHARS]}")
+    parts += [_group_page(p) for p in pages]
     return "\n\n".join(parts)
+
+
+def _group_page(p) -> str:
+    source = PAGE_SOURCES.get(p.kind, p.kind) + (
+        f", copied {p.archived_at}" if getattr(p, "archived_at", "") else "")
+    return f"PAGE {p.url}\nSource: {source}\n{p.text[:GROUP_CHARS]}"
+
+
+def shared_pages_message(pages) -> str:
+    """The pages every field group of a record reads, sent once and reused (14 Dec 2026).
+
+    They come first, before the field group's own text, so the same block opens every
+    group's request and is read from the prompt cache at a tenth of the price."""
+    return "\n\n".join(["Pages about this record, read for every field group:",
+                         *[_group_page(p) for p in pages]])
 
 
 class PlannedRecordReader(RecordReader):
@@ -1514,10 +1528,16 @@ class PlannedRecordReader(RecordReader):
         kind = "person" if record_type == "person" else "event"
         schema = _group_schema(kind, all_fields)
         self._within_budget()
+        # The pages every group reads are sent once and reused (agent optimization, 14 Dec
+        # 2026): each group still reads exactly the pages chosen for it, nothing more.
+        common = list(getattr(self, "_common", None) or [])
+        shared = bool(common) and all(any(p is c for p in pages) for c in common)
+        own = [p for p in pages if not any(p is c for c in common)] if shared else list(pages)
         answer = self.client.extract_with_tool(
             system=self._group_system(record_type),
-            user=group_message(record_type, payload, keys, criteria, current, pages, group=group,
-                               edition=getattr(self, "_edition", None)),
+            user=group_message(record_type, payload, keys, criteria, current, own, group=group,
+                               edition=getattr(self, "_edition", None), shared=shared),
+            **({"cached_user": shared_pages_message(common)} if shared else {}),
             tool_name="record_fields",
             tool_description="What the pages state about each field listed, with its evidence.",
             input_schema=schema, max_tokens=MAX_TOKENS, cache_prefix=True) or {}
@@ -1601,6 +1621,7 @@ class PlannedRecordReader(RecordReader):
         self._record_start = self._spent()
         self._payload = payload
         self._edition = None
+        self._common = []
         title = _title(record_type, payload)
         short = search_title(record_type, payload)
         year = _record_year(payload)
@@ -1652,8 +1673,10 @@ class PlannedRecordReader(RecordReader):
         ctx = fs.GradeContext(title=title, employer_domains=frozenset(employer))
         read_groups = []
         planned = fs.groups(record_type, fields)
+        routes = [self._route(record_type, keys, about) for _group, keys in planned]
+        self._common = common_pages(routes)
         for number, (group, keys) in enumerate(planned):
-            pages = self._route(record_type, keys, about)
+            pages = routes[number]
             try:
                 answer = self._read_group(record_type, payload, keys, criteria, current, pages,
                                           group, all_fields=fields)
@@ -1736,6 +1759,16 @@ class PlannedRecordReader(RecordReader):
                 result.weak.setdefault(key, value)
         result.identity["pages"] = result.identity["pages"] + identity["pages"]
         result.followup["found"] = sorted(k for k in wanted if k in result.evidence)
+
+
+def common_pages(routes: Sequence[Sequence]) -> list:
+    """The pages every field group reads, in the first group's order. Only these are sent
+    once and reused: with two or more groups, a page every group reads costs 1.25 times
+    once and a tenth after, never more than reading it in each group. A page only some
+    groups read stays in those groups' own requests."""
+    if len(routes) < 2:
+        return []
+    return [p for p in routes[0] if all(any(p is q for q in r) for r in routes[1:])]
 
 
 def _is_budget(exc: BaseException) -> bool:

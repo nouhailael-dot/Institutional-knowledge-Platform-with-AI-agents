@@ -48,7 +48,7 @@ class Model:
     def extract_with_tool(self, **kw):
         self.calls.append(kw)
         self.cost_meter.spent_usd += 0.01
-        urls = re.findall(r"^PAGE (\S+)", kw["user"], re.M)
+        urls = re.findall(r"^PAGE (\S+)", (kw.get("cached_user") or "") + "\n" + kw["user"], re.M)
         if kw["tool_name"] == "identity":
             return {"status": self.status, "pages": urls, "reason": "same name and organizer"}
         asked = re.findall(r"^- (\w+): ", kw["user"].split("Current values")[0], re.M)
