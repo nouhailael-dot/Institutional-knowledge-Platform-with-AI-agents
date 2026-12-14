@@ -77,3 +77,54 @@ def test_event_and_people_leads_are_kept_unverified_and_never_fetched():
                             triage_verdict="accepted", triage_reason="own profile")]
     leads = unverified_leads(rows)
     assert [(l["kind"], l["url"]) for l in leads] == [("lead", "https://summit.org/speakers/ana")]
+
+
+def test_each_speaker_and_organisation_keeps_its_own_quote():
+    from datetime import UTC, datetime
+
+    from agents.discovery.page_facts import EVENT_FACT_FIELDS, verify_facts
+
+    html = ("<p>Welcome to the 2027 Water Summit.</p><p>Speakers include Ana Ruiz of the "
+            "University of Arizona.</p><p>Bo Li, DOE, closes the day.</p>"
+            "<p>Sponsored by Xylem.</p>")
+    facts = verify_facts({"speakers": ["Ana Ruiz, University of Arizona", "Bo Li, DOE"],
+                          "participating_organizations": ["Xylem", "Invented Corp"],
+                          "evidence": {}},
+                         html=html, source_url="https://summit.org", read_at=datetime.now(UTC),
+                         fields=EVENT_FACT_FIELDS)
+    speakers = facts["evidence"]["speakers"]["items"]
+    assert [s["item"] for s in speakers] == ["Ana Ruiz, University of Arizona", "Bo Li, DOE"]
+    assert "Ana Ruiz" in speakers[0]["quote"] and "Bo Li" in speakers[1]["quote"]
+    assert "Ana Ruiz" not in speakers[1]["quote"]
+    orgs = facts["evidence"]["participating_organizations"]
+    assert [o["item"] for o in orgs["items"]] == ["Xylem"] and orgs["items_dropped"] == 1
+
+
+def test_a_named_organisation_keeps_the_results_words_and_a_suggested_site_stays_unverified():
+    from agents.discovery.search.actor_official import harvest_leads
+
+    results = [{"url": "https://news.example/water-grants", "title": "Water grants announced",
+                "snippet": "AquaTech Labs (aquatechlabs.com) and Desert Reuse Co. won awards."}]
+
+    class Model:
+        def extract_with_tool(self, **kw):
+            return {"organisations": [
+                {"name": "AquaTech Labs", "website": "https://aquatechlabs.com",
+                 "source_url": results[0]["url"], "why": "grant winner",
+                 "snippet": "AquaTech Labs (aquatechlabs.com)", "website_status": "shown_in_result"},
+                {"name": "Desert Reuse Co.", "website": "https://desertreuse.org",
+                 "source_url": results[0]["url"], "why": "grant winner",
+                 "snippet": "Desert Reuse Co. won awards", "website_status": "shown_in_result"},
+                {"name": "Invented Water Group", "website": None,
+                 "source_url": results[0]["url"], "why": "x", "snippet": "",
+                 "website_status": "none"}]}
+
+    leads = {lead.name: lead for lead in harvest_leads(Model(), results, topic="water",
+                                                         area="Arizona")}
+    assert set(leads) == {"AquaTech Labs", "Desert Reuse Co."}     # not in the result: dropped
+    assert leads["AquaTech Labs"].website == "https://aquatechlabs.com/"
+    assert leads["AquaTech Labs"].website_status == "shown_in_result"
+    desert = leads["Desert Reuse Co."]                  # its site is not in the result
+    assert desert.website is None and desert.website_status == "suggested"
+    assert desert.suggested_website == "https://desertreuse.org/"
+    assert desert.snippet == "Desert Reuse Co. won awards"
