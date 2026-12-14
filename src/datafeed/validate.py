@@ -296,9 +296,6 @@ class RowChecker:
         if topic:
             payload["topic_id"] = topic["topic_id"]
             payload["topic_code"] = topic["code"]
-        elif sector and not cells.get("topic"):
-            warnings.append(f"Sector {sector['label']} is not one of the thematic sectors: Light "
-                            "Pull facts are recorded only once a thematic sector is chosen in Review.")
         state, country = self._place(cells, payload, errors, warnings)
         city = cells.get("city")
         payload.update(city=city, location_city=city, state=state or None,

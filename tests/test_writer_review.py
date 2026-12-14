@@ -94,6 +94,27 @@ class ReviewWriterTest(unittest.TestCase):
         with self.assertRaises(WriterError):              # decided once only
             r.add_new(self.conn, who, iid)
 
+    def test_a_card_state_written_in_full_is_saved_as_its_code(self):
+        # Found testing on a copy of the new database (14 Dec 2026): an agent's card with the
+        # state "Washington, D.C." (or "California") failed in Review without saying why.
+        who = self.account()
+        for written, code, region in (("California", "CA", "West Coast / Pacific"), ("az", "AZ", "Mountain West / Rocky Mountain"),
+                                      ("Washington, D.C.", "DC", "Mid-Atlantic")):
+            name = f"State Lab {uuid.uuid4().hex[:6]}"
+            iid = self.card(name=name, columns={"name": name, "city": "Somewhere", "state": written})
+            out = r.add_new(self.conn, who, iid)
+            state, got_region = self.one("SELECT state, region FROM directory.organization WHERE record_id=%s",
+                                         out["record_id"])
+            self.assertEqual(state, code, written)
+            if region:
+                self.assertEqual(got_region, region)
+        name = f"Island Lab {uuid.uuid4().hex[:6]}"
+        iid = self.card(name=name, columns={"name": name, "state": "Puerto Rico"})
+        with self.assertRaises(WriterError) as refused:
+            r.add_new(self.conn, who, iid)
+        self.assertIn("not one of the 50 US states", str(refused.exception))
+        self.assertEqual(self.item(iid), ("Waiting", False))        # nothing half-saved
+
     def test_same_as_fills_only_empty_fields_of_the_chosen_record(self):
         who = self.account()
         existing = self.record("Center X", website="https://center-x.org")

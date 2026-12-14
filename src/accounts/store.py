@@ -21,7 +21,7 @@ from threading import Lock
 
 import psycopg
 
-from src.db import psycopg_database_url
+from src.db import connect_resilient, psycopg_database_url
 
 
 class AccountError(Exception):
@@ -91,7 +91,7 @@ class AccountsStore:
                 else:
                     candidate.close()
         if conn is None:
-            conn = psycopg.connect(self.conninfo, connect_timeout=10)
+            conn = connect_resilient(self.conninfo, connect_timeout=10)   # through a DNS blip (14 Dec 2026)
         try:
             yield conn
             conn.commit()

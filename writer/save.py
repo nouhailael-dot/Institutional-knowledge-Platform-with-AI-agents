@@ -17,12 +17,14 @@ for links, records already found (``Link``). Nothing here searches or guesses.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from ._core import Who, WriterError, add_decision, change, clean_text, lock_record, require_permission
+from ._core import (Who, WriterError, add_decision, change, clean_text, lock_record, require_permission,
+                    washington_dc)
 
 # 014 (11 Dec 2026): Monitor and Update and Hub detection; Updating agent stays for older rows.
 ORIGINS = ("Explore and Map", "Data Feed", "Monitor and Update", "Hub detection", "Updating agent",
@@ -100,7 +102,24 @@ def _clean_columns(cur, card: Card) -> dict:
         if _empty(value):
             continue
         out[name] = Jsonb(value) if types[name] == "jsonb" else value
+    if "state" in out:
+        out["state"] = _state(cur, out["state"])
     return out
+
+
+def _state(cur, value) -> str:
+    """A state as its two-letter code, however a card wrote it ("California", "CA",
+    "Washington, D.C."). Found testing on a copy of the new database (14 Dec 2026): a full
+    name reached the two-letter column and Review failed without saying why."""
+    if washington_dc(value):
+        return "DC"
+    cur.execute("SELECT state_code FROM directory.state WHERE state_code = upper(%s) "
+                "OR lower(name) = lower(%s) OR lower(%s) = ANY(other_spellings) LIMIT 1",
+                (value, value, re.sub(r"[^a-z0-9]+", " ", str(value).lower()).strip()))
+    row = cur.fetchone()
+    if row is None:
+        raise WriterError(f"The state '{value}' is not one of the 50 US states.")
+    return row["state_code"]
 
 
 def _sector_known(cur, sector: str | None) -> str | None:

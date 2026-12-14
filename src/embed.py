@@ -104,8 +104,10 @@ def refresh_text(*, apply: bool = False) -> dict:
     if not docs:
         raise RuntimeError("No documents assembled; search index was left unchanged.")
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute("SELECT record_id::text, doc_text FROM search_doc")
-        indexed = dict(cur.fetchall())
+        cur.execute("SELECT record_id::text, doc_text, content_sha256 FROM search_doc")
+        rows = cur.fetchall()
+        indexed = {r[0]: r[1] for r in rows}
+        embedded = {r[0]: r[2] for r in rows}
         live = {str(d["entity_id"]) for d in docs}
         changed = [d for d in docs if str(d["entity_id"]) in indexed
                    and indexed[str(d["entity_id"])] != d["doc_text"]]
@@ -113,7 +115,10 @@ def refresh_text(*, apply: bool = False) -> dict:
         dropped = [rid for rid in indexed if rid not in live]
         report = {"apply": apply, "records": len(docs), "text_changed": len(changed),
                   "added_without_vector": len(added), "dropped": len(dropped),
-                  "still_to_embed": len(changed) + len(added)}
+                  # What the next paid build sends to Voyage (its own rule, content_sha256),
+                  # counting texts refreshed by an earlier free run as well.
+                  "still_to_embed": sum(embedded.get(str(d["entity_id"])) != hashlib.sha256(
+                      d["doc_text"].encode("utf-8")).hexdigest() for d in docs)}
         if apply:
             for d in changed:
                 cur.execute("""UPDATE search_doc SET doc_text = %s, doc_tsv = to_tsvector('english', %s),

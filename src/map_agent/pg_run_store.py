@@ -32,6 +32,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from src.db import connect_resilient
 from src.map_agent.review import PARKED
 from src.map_agent.run_store import (ACTIVE, DEFAULT_BUDGET, MAX_BUDGET, MICRO, UNKNOWN_CHARGE,
                                      BudgetStopped, MapStopped, RunStore)
@@ -94,7 +95,9 @@ class PgRunStore:
                 c = self._idle.pop()
                 conn = c if not c.closed and not c.broken else None
         if conn is None:
-            conn = psycopg.connect(self.conninfo, connect_timeout=15, row_factory=dict_row)
+            # Through a DNS blip or a pooler's slow start, like every platform connection
+            # (Saved Maps timed out once from this computer, 14 Dec 2026).
+            conn = connect_resilient(self.conninfo, connect_timeout=15, row_factory=dict_row)
         try:
             with conn.transaction():
                 yield conn.cursor()

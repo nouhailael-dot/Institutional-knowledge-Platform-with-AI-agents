@@ -349,6 +349,9 @@ def state_code(value: Any) -> str:
     raw = str(value or "").strip()
     if not raw:
         return ""
+    from writer import washington_dc
+    if washington_dc(raw):
+        return "DC"          # Washington DC however written: the district DC (migration 017)
     if raw.upper() in STATE_NAMES:
         return raw.upper()
     return _NAME_TO_STATE.get(raw.casefold(), "")

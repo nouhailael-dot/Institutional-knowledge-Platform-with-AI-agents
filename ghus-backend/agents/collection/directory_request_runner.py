@@ -51,6 +51,8 @@ from agents.collection import directory_found as found
 from agents.collection import directory_request_store as store
 from agents.collection import directory_updates as du
 
+_state_code = found.state_code      # _organization has its own local `found`
+
 logger = logging.getLogger(__name__)
 USAGE_KIND = "Update request"
 AGENT = du.AGENT
@@ -351,7 +353,9 @@ def _organization(cur, candidate, row: dict) -> tuple[dict, dict]:
                     ([c.upper() for c in codes], [c.upper() for c in codes]))
         found = cur.fetchone()
         sector = found["name"] if found else None
-    state = preview.get("state") or preview.get("state_code")
+    # Its two-letter code, as for events and people (14 Dec 2026: a full name such as
+    # "California" reached Review and failed there when approved).
+    state = _state_code(cur, preview.get("state") or preview.get("state_code"))
     columns = {"name": name, "website": website, "description": preview.get("description"),
                "city": preview.get("location_city") or preview.get("city"),
                "state": state, "country": preview.get("country"), "category": category,
