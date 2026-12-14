@@ -413,6 +413,9 @@ class QueryGenerator:
                 metadata=metadata,
             )
 
+        # 14 Dec 2026 (agent optimization 2.2): the writer sees the searches already
+        # planned and fills what they would miss, instead of rewording them.
+        prompt_context = {**prompt_context, "already_planned": list(deterministic)}
         llm_queries = self._llm_queries(prompt_context)
         if entity_type == "event":
             from agents.discovery.search.us_scope import us_queries
@@ -492,7 +495,11 @@ class QueryGenerator:
             ),
             user=(
                 "Create distinct high-signal search queries from this JSON context. "
-                "Avoid configured source domains and social networks.\n\n"
+                "Avoid configured source domains and social networks. The searches in "
+                "already_planned will run anyway: write only searches that reach what they "
+                "would miss (another kind of event, title term, organiser or place), never "
+                "one of them again in other words. Fewer, better searches are preferred to "
+                "a full list.\n\n"
                 f"{json.dumps(context, ensure_ascii=False, sort_keys=True, default=str)}"
             ),
             tool_name="generate_open_web_queries",
@@ -1623,15 +1630,25 @@ def _is_sector_name_repeat(token: str, sector_tokens: set[str]) -> bool:
     return False
 
 
+_QUERY_FILLER = frozenset({"the", "a", "an", "and", "in", "of", "for", "on", "at", "to"})
+
+
+def query_key(query: str) -> tuple[str, ...]:
+    """Two searches with the same words, in any order or punctuation, are one search
+    (agent optimization 2.2, 14 Dec 2026)."""
+    words = re.findall(r"[a-z0-9]+", str(query or "").casefold())
+    return tuple(sorted({w for w in words if w not in _QUERY_FILLER}))
+
+
 def _distinct_queries(queries) -> list[str]:
-    seen: set[str] = set()
+    seen: set = set()
     distinct: list[str] = []
     for raw in queries:
         query = " ".join(str(raw or "").split())
         if _query_has_street_address_or_postcode(query):
             logger.warning("dropping open-web query with street address or postcode: %s", query)
             continue
-        key = query.lower()
+        key = query_key(query) or query.lower()
         if not query or key in seen:
             continue
         seen.add(key)

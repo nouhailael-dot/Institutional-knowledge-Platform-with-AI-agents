@@ -1,0 +1,40 @@
+"""Searches and queries (agent optimization 2.2, 2.3; 14 Dec 2026)."""
+
+from agents.discovery.search.providers import same_page_key, search_status
+from agents.discovery.search.query_generation import _distinct_queries, query_key
+
+
+class Response:
+    def __init__(self, content, searches):
+        self.content = content
+        self.usage = {"server_tool_use": {"web_search_requests": searches}}
+
+
+def test_no_results_not_searched_and_errors_are_told_apart():
+    used = {"type": "server_tool_use", "name": "web_search", "input": {"query": "q"}}
+    assert search_status(Response([used], 1), query="q", results=3)["status"] == "results"
+    assert search_status(Response([used], 1), query="q", results=0)["status"] == "no_results"
+    assert search_status(Response([], 0), query="q", results=0)["status"] == "not_searched"
+    error = {"type": "web_search_tool_result",
+             "content": {"type": "web_search_tool_result_error", "error_code": "unavailable"}}
+    got = search_status(Response([used, error], 1), query="q", results=0)
+    assert got["status"] == "search_error" and got["errors"] == ["unavailable"]
+
+
+def test_a_rewritten_query_is_recorded():
+    used = {"type": "server_tool_use", "name": "web_search",
+            "input": {"query": "water reuse arizona 2027"}}
+    got = search_status(Response([used], 1), query="water reuse Arizona", results=1)
+    assert got["searched_as"] == "water reuse arizona 2027"
+
+
+def test_one_page_with_tracking_or_a_slash_is_one_result():
+    assert same_page_key("https://www.x.org/a/?utm_source=n#top") == same_page_key("https://x.org/a")
+    assert same_page_key("https://x.org/a?id=2") != same_page_key("https://x.org/a?id=3")
+
+
+def test_the_same_words_in_another_order_are_one_search():
+    assert query_key("Water reuse conference Arizona") == query_key("Arizona, water-reuse conference")
+    assert _distinct_queries(["Water reuse conference Arizona",
+                              "arizona water reuse conference", "desalination summit"]) == [
+        "Water reuse conference Arizona", "desalination summit"]

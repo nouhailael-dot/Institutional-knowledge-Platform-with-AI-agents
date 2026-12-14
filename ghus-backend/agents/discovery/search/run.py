@@ -328,6 +328,15 @@ def run_search_triage(
                        else search_provider.search(query, count=count))
             cost_meter.enforce()
             search_results.extend(results)
+            status = getattr(search_provider, "last_status", None)
+            if isinstance(status, dict):
+                # 14 Dec 2026 (agent optimization 2.3): no results, not searched and a
+                # search error are counted apart, never all as "nothing found".
+                key = f"searches_{status.get('status')}"
+                stats[key] = int(stats.get(key, 0) or 0) + 1
+                if status.get("status") in ("not_searched", "search_error") \
+                        or status.get("searched_as"):
+                    stats.setdefault("search_problems", []).append(status)
         stats["search_results"] = len(search_results)
         # What was searched, so the next run of the same request searches anew.
         stats["queries_executed"] = list(queries)

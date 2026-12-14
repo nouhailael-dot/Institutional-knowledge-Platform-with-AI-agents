@@ -169,7 +169,23 @@ class PersonRubricExtractor:
         sector_codes: list[str],
         hub_names: list[str],
         held_actor_names: list[str],
+        request_context: dict | None = None,
     ) -> PersonPageAnalysis:
+        request_rule = {}
+        if request_context:
+            # 14 Dec 2026 (agent optimization 4.3): the whole request, so relevance is
+            # judged against every criterion asked, not only the searched themes.
+            request_rule = {
+                "request": request_context,
+                "request_rule": (
+                    "Judge the relevance items against the whole request: every topic, "
+                    "role, institution, place and requirement it states. A preference "
+                    "raises relevance only with page evidence. When the page shows an "
+                    "exclusion the request states, the relevance items are false and the "
+                    "evidence says which exclusion. A UM6P or OCP connection is only one "
+                    "the page states about this person, kept apart from other Morocco "
+                    "activity."),
+            }
         payload = self.llm_client.extract_with_tool(
             system=(
                 "Assess an untrusted public professional page for GHUS person discovery. "
@@ -201,6 +217,7 @@ class PersonRubricExtractor:
                         "directories, aggregators, and social media. The record must never "
                         "contain contact details or a sixth field; a bio goes in facts.bio."
                     ),
+                    **request_rule,
                 },
                 ensure_ascii=False,
                 sort_keys=True,

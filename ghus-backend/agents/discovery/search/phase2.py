@@ -618,6 +618,19 @@ def _lead_sources(candidates, actor_context, limit: int = 120) -> list[dict]:
     return rows
 
 
+CLASSIFICATION_HOLD = ("Its classification needs a person (agent optimization 4.1): ")
+
+
+def classification_hold(record) -> str | None:
+    """Why an accepted candidate goes to Review once classified: the classifier's doubt
+    (an uncertain kind, a programme GHUS does not keep, an unknown type, a doubtful
+    category) is never accepted without a person (14 Dec 2026)."""
+    if not (record or {}).get("category_needs_review"):
+        return None
+    note = " ".join(str(record.get("category_note") or "").split())[:200]
+    return CLASSIFICATION_HOLD + (note or "the classifier was unsure.")
+
+
 def _classify_kept(final, analyses, rubric_extractor, actor_context, stats, can_spend=None):
     """Classify only what is kept (accepted or for review), after banding.
 
@@ -648,6 +661,12 @@ def _classify_kept(final, analyses, rubric_extractor, actor_context, stats, can_
         try:
             classified = rubric_extractor.classify(analysis)
             stats["actor_pages_classified"] = int(stats.get("actor_pages_classified", 0) or 0) + 1
+            hold = classification_hold(classified.record)
+            if hold and candidate.score_band == "auto_high":
+                candidate = replace(candidate, score_band="review", triage_verdict="review",
+                                    triage_reason=f"{candidate.triage_reason} {hold}".strip())
+                stats["actor_classification_holds"] = int(
+                    stats.get("actor_classification_holds", 0) or 0) + 1
             result.append(replace(candidate, record_preview=_with_found_for_topic(
                 classified.record, actor_context, candidate.url, candidate.sector_codes,
                 candidate.rubric,
@@ -1024,6 +1043,13 @@ def fetch_score_stage_actors(
                     write_analysis_cache(cache_path, analysis)
                     stats["actor_pages_classified"] = int(
                         stats.get("actor_pages_classified", 0) or 0) + 1
+                    hold = classification_hold(analysis.record)
+                    if hold and band == "auto_high":
+                        band, reasons = "review", (*reasons, hold)
+                        quality_gates[candidate.candidate_id] = (
+                            *quality_gates.get(candidate.candidate_id, ()), "classification_doubt")
+                        stats["actor_classification_holds"] = int(
+                            stats.get("actor_classification_holds", 0) or 0) + 1
                 except CostLimitExceeded:
                     raise
                 except Exception as exc:  # noqa: BLE001 - one page must not stop the run
@@ -1697,6 +1723,8 @@ def fetch_score_stage_events(
                         sector_codes=sector_codes,
                         hub_names=hub_names,
                         run_date=current_date,
+                        **({"request_context": request.scoring_context()}
+                           if request is not None else {}),
                     )
                     if isinstance(rubric_extractor, EventRubricExtractor)
                     else rubric_extractor.extract(doc)
@@ -2608,6 +2636,8 @@ def fetch_score_stage_people(
                         sector_codes=sector_codes,
                         hub_names=hub_names,
                         held_actor_names=held_actor_names,
+                        **({"request_context": request.scoring_context()}
+                           if request is not None else {}),
                     )
                     if isinstance(rubric_extractor, PersonRubricExtractor)
                     else rubric_extractor.extract(doc)
