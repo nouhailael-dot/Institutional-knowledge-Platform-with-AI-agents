@@ -49,5 +49,5 @@ def test_the_data_feed_takes_washington_dc_however_it_is_written():
     result = validate.RowChecker("actor", vocab).check(2, values)
     assert not result["errors"], result["errors"]
     assert result["payload"]["state_code"] == "DC"
-    # No old-database warning about thematic sectors where there is no topic list.
+    # The old "not one of the thematic sectors" warning is gone (14 Dec 2026).
     assert not [w for w in result["warnings"] if "thematic sectors" in w], result["warnings"]
