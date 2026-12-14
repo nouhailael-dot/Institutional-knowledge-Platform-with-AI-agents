@@ -1951,7 +1951,8 @@ function Actors({focus,visit}){
         return html`<${Connections} key="connections" groups=${[
           {title:"Units, by sector",rows:boxes.length?[{key:"units",count:boxes.reduce((n,b)=>n+(b.count||0),0),
             node:html`<${UnitBoxes} key="units" boxes=${boxes} onOpen=${openActor}/>`}]:[]},
-          {title:"Organizations",rows:Object.entries(byLabel).map(([label,xs])=>connRow(label,xs,"actor"))},
+          {title:"Organizations",rows:Object.entries(byLabel).map(([label,xs])=>connRow(label,xs,"actor",
+            y=>y.id?"":html`<span class="conn-x"> · not in the Directory yet</span>`))},
           {title:"Events",rows:[connRow("Organizes",roles.organizes,"event",withDate),
             connRow("Sponsors",roles.sponsors,"event",withDate),
             connRow("Takes part in",roles.participates,"event",withDate)]},

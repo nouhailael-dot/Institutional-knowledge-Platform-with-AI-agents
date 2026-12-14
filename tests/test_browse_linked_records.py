@@ -99,6 +99,23 @@ class LinkedRecordTests(unittest.TestCase):
         # a typed organization is linked to the record with exactly that name
         self.assertEqual([o["id"] for o in people[r["typed"]]["organization_links"]], [r["org"]])
 
+    def test_a_parent_not_in_the_directory_is_shown_as_text(self):
+        t = self.tag
+        unit = self.record("organization", f"Farm Center {t}", parent_organization=f"Desert University {t}",
+                           operated_by=f"Desert University {t}")
+        rels = browse.load_actor_profile(unit)["relationships"]
+        self.assertEqual(sorted((x["type"], x["name"], x["id"]) for x in rels),
+                         [("operated_by", f"Desert University {t}", None),
+                          ("unit_of", f"Desert University {t}", None)])
+
+    def test_a_linked_parent_is_not_repeated_as_text(self):
+        t = self.tag
+        parent = self.record("organization", f"Desert University {t}")
+        unit = self.record("organization", f"Farm Center {t}", parent_organization=f"Desert Univ. {t}")
+        self.link(unit, "unit of", parent)
+        rels = browse.load_actor_profile(unit)["relationships"]
+        self.assertEqual([(x["type"], x["id"]) for x in rels], [("unit_of", parent)])
+
     def test_a_removed_record_is_not_linked(self):
         r = self.build()
         self.db.execute("UPDATE directory.record SET status = 'Rejected' WHERE record_id = %s", (r["linked"],))

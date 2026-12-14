@@ -700,9 +700,11 @@ or only part of one:
       in the other (two words at least for the record, three for the person's); the one sharing the most
       words is linked, and a tie leaves the name as text. State and bio: still open (the people map's
       research does not ask for them).*
-- [ ] **14 Dec 2026** - Same test: a parent that is not in the Directory ("University of Arizona") is kept only as
+- [x] **14 Dec 2026** - Same test: a parent that is not in the Directory ("University of Arizona") is kept only as
       text in `parent_organization` and shown nowhere on the Directory page (Connections lists linked records
-      only). Show it as text under Connections, or in the record's details. N
+      only). Show it as text under Connections, or in the record's details. N *Fixed 14 Dec: Connections shows it under
+      Organizations as "Unit of University of Arizona · not in the Directory yet" (or "Operated by"), as text that
+      opens nothing and is not counted; once a parent of that kind is linked, only the link shows.*
 - [ ] **14 Dec 2026** - Same test: some person profile links are third-party pages (a contractor listing site,
       another university's expert page, Wikipedia); "San Luis Valley" (a region) saved as a city; two water
       districts excluded as "no agricultural efficiency work shown" although the request named water districts. N
