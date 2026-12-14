@@ -20,7 +20,7 @@ from src.map_agent.run_store import MapStopped
 
 load_dotenv()
 
-MODEL = "claude-haiku-4-5-20251001"   # cheap; the judge is a light filter
+MODEL = "claude-haiku-5-5"   # cheap; the judge is a light filter
 MAX_TOKENS = 512
 MAX_WORKERS = 6
 

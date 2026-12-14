@@ -86,6 +86,8 @@ STATUS_LABELS = {
     "invalid": "Needs correction", "new": "New record", "existing": "Matches an existing record",
     "possible": "Possible duplicate", "waiting": "Already waiting in Review",
     "deleted": "Matches a deleted record",
+    # The same record as an earlier row of the file: merged into it (8 Dec 2026).
+    "merged": "Merged into another row",
 }
 
 
@@ -109,6 +111,9 @@ def pending_deletion_note(match: dict[str, Any]) -> str:
 
 # The block Explore and Map adds to a record: card fields with no template column.
 MAP_FACTS = "map_facts"
+# Explore and Map: each primary sector of an organization merged from cards found under
+# different sectors (8 Dec 2026), as sector names.
+MAP_PRIMARY_SECTORS = "map_primary_sectors"
 
 
 class DataFeedError(ValueError):
@@ -127,6 +132,17 @@ def readonly_connector(url: str | None = None) -> Callable[[], Any] | None:
         return connect_resilient(conninfo, options="-c default_transaction_read_only=on",
                                  connect_timeout=15)
     return connect
+
+
+def _merged_primaries(payload: dict[str, Any], names: list[str], vocab) -> None:
+    """A map card merged from copies found under different sectors: each copy's
+    primary sector stays primary (8 Dec 2026), when every one is a GHUS sector of the
+    record and the one saved as its sector is among them."""
+    found = [reference.lookup(vocab.get("sectors") or [], name) for name in names]
+    codes = list(dict.fromkeys(item["code"] for item in found if item))
+    if (len(codes) > 1 and all(found) and payload.get("primary_sector") in codes
+            and set(codes) <= set(payload.get("sector_codes") or [])):
+        payload["primary_sector_codes"] = codes
 
 
 class DataFeedService:
@@ -201,7 +217,7 @@ class DataFeedService:
             raise DataFeedError(f"At most {MAX_MANUAL_ROWS} records at a time by hand; "
                                 "use a spreadsheet for more.")
         by_key = {f.key: f for f in contract.fields(record_type)}
-        rows, extras = [], {}
+        rows, extras, primaries = [], {}, {}
         for index, record in enumerate(records, 1):
             record = dict(record)
             # Explore and Map only: the card fields the template has no column for,
@@ -209,23 +225,31 @@ class DataFeedService:
             facts = record.pop(MAP_FACTS, None) if method == "map" else None
             if isinstance(facts, dict) and facts:
                 extras[index] = facts
+            named = record.pop(MAP_PRIMARY_SECTORS, None) if method == "map" else None
+            if isinstance(named, list) and named:
+                primaries[index] = [str(n) for n in named]
             unknown = sorted(set(record) - set(by_key))
             if unknown:
                 raise DataFeedError("Unknown fields: " + ", ".join(unknown))
             values = {by_key[k].header: str(v if v is not None else "") for k, v in record.items()}
             rows.append((index, values))
-        return self._preview(record_type, method, rows, extras=extras)
+        return self._preview(record_type, method, rows, extras=extras, primaries=primaries)
 
-    def _preview(self, record_type, method, rows, *, file_info=None, notes=None, extras=None):
+    def _preview(self, record_type, method, rows, *, file_info=None, notes=None, extras=None,
+                 primaries=None):
         vocab = self.vocabularies()
         checker = validate.RowChecker(record_type, vocab)
         results = [checker.check(number, values) for number, values in rows]
         for result in results:
             if (extras or {}).get(result["row_number"]) and isinstance(result.get("payload"), dict):
                 result["payload"][MAP_FACTS] = extras[result["row_number"]]
+            if (primaries or {}).get(result["row_number"]) and isinstance(result.get("payload"), dict):
+                _merged_primaries(result["payload"], primaries[result["row_number"]], vocab)
         matcher_notes: list[str] = list(notes or [])
-        self._match(record_type, results, matcher_notes)
+        # Rows of the file that are one record become one first, so the Directory is
+        # checked once, with everything the copies said (the one duplicate rule).
         validate.file_duplicates(record_type, results)
+        self._match(record_type, results, matcher_notes)
         backend = self._backend_check(record_type, method, results, file_info)
         if backend.get("message"):
             matcher_notes.append(backend["message"])
@@ -241,7 +265,7 @@ class DataFeedService:
             with self.connect() as conn:
                 matcher = matching.Matcher(conn)
                 for result in results:
-                    if result["errors"]:
+                    if result["errors"] or result.get("merged_into"):
                         continue
                     payload = result["payload"]
                     if record_type == "actor" and payload.get("parent_name"):
@@ -286,7 +310,7 @@ class DataFeedService:
         }
 
     def _backend_check(self, record_type, method, results, file_info) -> dict[str, Any]:
-        valid = [r for r in results if not r["errors"]]
+        valid = [r for r in results if not r["errors"] and not r.get("merged_into")]
         if not valid:
             return {"checked": False}
         if not self.bridge.configured:
@@ -315,6 +339,8 @@ class DataFeedService:
             match = result.get("match") or {"kind": "new"}
             if result["errors"]:
                 status = "invalid"
+            elif result.get("merged_into"):
+                status = "merged"
             elif result.get("backend_outcome") == "already_awaiting_review":
                 status = "waiting"
             elif match.get("pending_deletion"):
@@ -328,17 +354,20 @@ class DataFeedService:
             rows.append({"row_number": result["row_number"], "status": status,
                          "errors": result["errors"], "warnings": result["warnings"],
                          "missing": result["missing"], "match": match,
+                         "merged_into": result.get("merged_into"),
                          "payload": result["payload"], "values": result["values"]})
         counts = {
             "total": len(rows),
-            "valid": sum(r["status"] != "invalid" for r in rows),
+            "valid": sum(r["status"] not in ("invalid", "merged") for r in rows),
+            "merged": sum(r["status"] == "merged" for r in rows),
             "needs_correction": sum(r["status"] == "invalid" for r in rows),
             "possible_duplicates": sum(r["status"] == "possible" for r in rows),
             "existing_matches": sum(r["status"] == "existing" for r in rows),
             "new": sum(r["status"] == "new" for r in rows),
             "already_waiting": sum(r["status"] == "waiting" for r in rows),
             "deleted_matches": sum(r["status"] == "deleted" for r in rows),
-            "missing_optional": sum(bool(r["missing"]) for r in rows if r["status"] != "invalid"),
+            "missing_optional": sum(bool(r["missing"]) for r in rows
+                                    if r["status"] not in ("invalid", "merged")),
         }
         backend = backend or {}
         stageable = counts["valid"] - counts["already_waiting"] - counts["deleted_matches"]
@@ -532,7 +561,7 @@ class DataFeedService:
         held_deleted = [{"row_number": r["row_number"], "outcome": "not_stored",
                          "reason": pending_deletion_note(r["match"])}
                         for r in preview["rows"] if r["status"] == "deleted"]
-        send = [r for r in preview["rows"] if r["status"] not in ("invalid", "deleted")]
+        send = [r for r in preview["rows"] if r["status"] not in ("invalid", "deleted", "merged")]
         results = [{"row_number": r["row_number"], "payload": r["payload"], "values": r["values"],
                     "match": r["match"], "warnings": r["warnings"]} for r in send]
         batch = self._batch(

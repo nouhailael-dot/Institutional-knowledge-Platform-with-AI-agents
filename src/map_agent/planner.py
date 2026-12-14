@@ -15,7 +15,7 @@ from src.map_agent.run_store import MapStopped
 
 load_dotenv()
 
-MODEL = "claude-haiku-4-5-20251001"
+MODEL = "claude-haiku-5-5"
 MAX_TOKENS = 1024
 MAX_QUESTION_ROUNDS = 2      # after this many agent turns, it must commit to a plan
 

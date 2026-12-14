@@ -263,7 +263,7 @@ def main(argv: list[str] | None = None) -> int:
     http = RobotsAwareHttp(web)
     pricing = dict(web.get("extraction_llm_pricing") or {})
     client = ClaudeToolClient(
-        str(web.get("extraction_model", "claude-sonnet-5")),
+        str(web.get("extraction_model", "claude-sonnet-5-5")),
         input_usd_per_million=float(pricing.get("input_usd_per_million", 0.0)),
         output_usd_per_million=float(pricing.get("output_usd_per_million", 0.0)),
     )

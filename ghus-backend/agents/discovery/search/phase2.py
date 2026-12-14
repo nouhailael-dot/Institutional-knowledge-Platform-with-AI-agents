@@ -14,6 +14,7 @@ from pathlib import Path
 from sqlalchemy import text
 
 from agents.common.cost import CostLimitExceeded
+from agents.common import same_record
 from agents.common.llm import llm_usage_delta, llm_usage_snapshot
 from agents.common.raw_storage import RawContentStore
 from agents.common.resolve_route import (
@@ -429,7 +430,8 @@ def _collapse_candidates_by_registrable_domain(
         if candidate.entity_type != "event" or candidate.triage_verdict != "accepted":
             survivors.append(candidate)
             continue
-        domain = registrable_domain(candidate.domain or candidate.url)
+        # The whole host, as the one duplicate rule reads a website (8 Dec 2026).
+        domain = same_record.site(candidate.domain or candidate.url)
         if not domain or domain not in positions:
             positions[domain] = len(survivors)
             survivors.append(candidate)
@@ -1156,7 +1158,7 @@ def fetch_score_stage_actors(
     # organisation's own page get one read of its homepage + About page.
     stage_start = cost_meter.spent_usd
     read_domains = {
-        registrable_domain(c.url) for c in by_id.values() if c.page_fetched
+        same_record.site(c.url) for c in by_id.values() if c.page_fetched
     }
     followups: list[tuple[CandidateRecord, CandidateRecord]] = []
     read_official_domains: set[str | None] = set()
@@ -1178,7 +1180,7 @@ def fetch_score_stage_actors(
             continue
         record = candidate.record_preview or {}
         target = homepage(record.get("website") or "") or homepage(candidate.url)
-        if not target or registrable_domain(target) in read_official_domains:
+        if not target or same_record.site(target) in read_official_domains:
             continue
         if not unreadable and target.rstrip("/") == candidate.url.rstrip("/"):
             continue
@@ -1191,8 +1193,8 @@ def fetch_score_stage_actors(
         )
         by_id[followup.candidate_id] = followup
         analyse(followup, official_name=name)
-        read_domains.add(registrable_domain(target))
-        read_official_domains.add(registrable_domain(target))
+        read_domains.add(same_record.site(target))
+        read_official_domains.add(same_record.site(target))
         followups.append((candidate, followup))
     for original, followup in followups:
         result = by_id[followup.candidate_id]
@@ -1237,8 +1239,8 @@ def fetch_score_stage_actors(
         read = 0
         for lead in leads:
             key = _name_key(lead.name)
-            domain = registrable_domain(lead.website)
-            if domain and domain == registrable_domain(lead.source_url):
+            domain = same_record.site(lead.website)
+            if domain and registrable_domain(lead.website) == registrable_domain(lead.source_url):
                 outcome = ("is the publisher of the article it was named in, not an "
                            "organisation the article is about")
             elif key in existing_names or (domain and domain in existing_domains):
@@ -1469,21 +1471,18 @@ def collapse_same_events(candidates):
         own = registrable_domain(str(record.get("website") or "")) == registrable_domain(c.url)
         return (own, c.score_band == "auto_high", float(c.fit_score or 0.0))
 
+    def reading(c):
+        record = c.record_preview or {}
+        return {"name": record.get("title") or record.get("name") or c.title,
+                "start_date": record.get("start_date"), "end_date": record.get("end_date"),
+                "website": record.get("website"), "source_url": c.url}
+
+    # The one duplicate rule (agents.common.same_record, 8 Dec 2026): only the same
+    # edition is collapsed; dates a few days apart wait for a person in Review.
     winner_of: dict[str, object] = {}
     for c in sorted(kept, key=strength, reverse=True):
-        record = c.record_preview or {}
-        start, words = str(record.get("start_date") or ""), _event_words(
-            record.get("title") or record.get("name") or c.title)
         for w in winner_of.values():
-            other = w.record_preview or {}
-            other_words = _event_words(other.get("title") or other.get("name") or w.title)
-            other_start = str(other.get("start_date") or "")
-            share = (len(words & other_words) / min(len(words), len(other_words))
-                     if words and other_words else 0.0)
-            # 6 Nov 2026: also one edition read with dates a day apart, or with the
-            # day missing on one page - same year, nearly the same name.
-            same_edition = (start and start[:4] == other_start[:4] and share >= 0.85)
-            if (start and start == other_start and share >= 0.7) or same_edition:
+            if same_record.event(reading(c), reading(w)).outcome == same_record.SAME:
                 winner_of[c.candidate_id] = w
                 break
         else:
@@ -3208,7 +3207,7 @@ def _extraction_client(config: dict[str, object], cost_meter):
 
     pricing = dict(config.get("extraction_llm_pricing") or config.get("triage_llm_pricing", {}))
     return ClaudeToolClient(
-        str(config.get("extraction_model") or config.get("triage_model", "claude-sonnet-5")),
+        str(config.get("extraction_model") or config.get("triage_model", "claude-sonnet-5-5")),
         cost_meter=cost_meter,
         input_usd_per_million=float(pricing.get("input_usd_per_million", 0.0)),
         output_usd_per_million=float(pricing.get("output_usd_per_million", 0.0)),

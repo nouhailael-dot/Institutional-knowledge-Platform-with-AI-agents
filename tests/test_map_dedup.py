@@ -73,10 +73,37 @@ class OrganizationDuplicateTests(unittest.TestCase):
         again = deduplicate(first)
         self.assertEqual(again[0]["_possible_duplicates"], ["Oak Ridge National Lab"])
 
-    def test_people_keep_the_fuzzy_name_rule(self):
-        people = [{"_entity_type": "person", "full_name": "Timothy Townsend"},
-                  {"_entity_type": "person", "full_name": "Timothy Townsend Jr"}]
-        self.assertEqual(len(deduplicate(people)), 1)
+    def test_people_follow_the_one_duplicate_rule(self):
+        # 8 Dec 2026: a name alone never merges two people; a person decides.
+        def person(name, org=""):
+            return {"_entity_type": "person", "full_name": name, "organization_name": org}
+
+        same = deduplicate([person("Sarah Porter", "Kyl Center for Water Policy"),
+                            person("Dr. Sarah J. Porter", "Kyl Center for Water Policy")])
+        self.assertEqual(len(same), 1)
+        for pair in ([person("Timothy Townsend", "UF"), person("Timothy Townsend Jr", "UF")],
+                     [person("Ana Ruiz"), person("Ana Ruiz", "Rice University")]):
+            with self.subTest(pair=pair):
+                cards = deduplicate(pair)
+                self.assertEqual(len(cards), 2)
+                self.assertEqual(cards[0]["_possible_duplicates"], [pair[1]["full_name"]])
+
+    def test_a_card_found_under_two_sectors_keeps_both(self):
+        # 8 Dec 2026: sectors never decide identity; the merged card gains the other one.
+        cards = deduplicate([
+            {"_entity_type": "actor", "name": "Water Research Foundation", "sector": "Water"},
+            {"_entity_type": "actor", "name": "Water Research Foundation", "sector": "Energy; Water"}])
+        self.assertEqual(len(cards), 1)
+        self.assertEqual(cards[0]["sector"], "Water; Energy")
+        # Each card's own primary (its first sector) stays primary: "both become primary".
+        self.assertEqual(cards[0]["_primary_sectors"], ["Water", "Energy"])
+
+    def test_cards_with_the_same_primary_sector_bring_one_primary(self):
+        cards = deduplicate([
+            {"_entity_type": "actor", "name": "Water Research Foundation", "sector": "Water"},
+            {"_entity_type": "actor", "name": "Water Research Foundation", "sector": "Water; Energy"}])
+        self.assertEqual(cards[0]["sector"], "Water; Energy")
+        self.assertNotIn("_primary_sectors", cards[0])
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ from sqlalchemy import text
 
 from agents.common.topics import topic_rows
 
+from agents.common import same_record
 from agents.common.config import load_sources_config
 from agents.common.cost import CostLimitExceeded, CostMeter
 from agents.common.llm import ClaudeToolClient, llm_usage_delta, llm_usage_snapshot
@@ -757,10 +758,12 @@ def _report_progress(cost_meter: CostMeter, run_log, run_id: str) -> None:
 def _build_llm_client(config: dict[str, object], cost_meter: CostMeter) -> ClaudeToolClient:
     pricing = dict(config.get("triage_llm_pricing") or config.get("llm_pricing", {}))
     return ClaudeToolClient(
-        str(config.get("triage_model") or config.get("claude_model", "claude-haiku-4-5")),
+        str(config.get("triage_model") or config.get("claude_model", "claude-haiku-5-5")),
         cost_meter=cost_meter,
         input_usd_per_million=float(pricing.get("input_usd_per_million", 0.0)),
         output_usd_per_million=float(pricing.get("output_usd_per_million", 0.0)),
+        effort=config.get("triage_effort"),
+        think_first=bool(config.get("triage_think_first")),
     )
 
 
@@ -993,7 +996,9 @@ def _collapse_accepted_actor_domains(candidate_rows: list[CandidateRecord]) -> i
     for index, candidate in enumerate(candidate_rows):
         if candidate.entity_type != "actor" or candidate.triage_verdict != "accepted":
             continue
-        domain = registrable_domain(candidate.domain)
+        # One organization per website in a run - the whole host, as everywhere
+        # (two ASU units on their own subdomains are two organizations).
+        domain = same_record.site(candidate.domain or candidate.url)
         if domain:
             grouped.setdefault(domain, []).append((index, candidate))
 
@@ -1291,7 +1296,7 @@ def _lead_context(config, cost_meter, *, session, sectors, request) -> dict[str,
         return {}
     pricing = dict(config.get("actor_lead_llm_pricing") or config.get("search_llm_pricing") or {})
     client = ClaudeToolClient(
-        str(config.get("actor_lead_model", "claude-haiku-4-5")),
+        str(config.get("actor_lead_model", "claude-haiku-5-5")),
         cost_meter=cost_meter,
         input_usd_per_million=float(pricing.get("input_usd_per_million", 0.0)),
         output_usd_per_million=float(pricing.get("output_usd_per_million", 0.0)),
@@ -1317,7 +1322,7 @@ def _lead_context(config, cost_meter, *, session, sectors, request) -> dict[str,
         "lead_topic": topic,
         "lead_area": area,
         "existing_actor_domains": [
-            d for d in (registrable_domain(x) for x in load_existing_actor_domains(session)) if d
+            d for d in (same_record.site(x) for x in load_existing_actor_domains(session)) if d
         ] if session is not None else [],
         "existing_actor_names": existing_names,
     }

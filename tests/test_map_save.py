@@ -122,6 +122,41 @@ class AutoSectorTests(unittest.TestCase):
         self.assertEqual(save.auto_sector({}, {}, "water and energy start-ups", SECTORS), "")
 
 
+class OtherSectorTests(unittest.TestCase):
+    """8 Dec 2026, the one duplicate rule: a card found under several sectors keeps them."""
+
+    def test_every_sector_the_card_names_is_saved_the_primary_first(self):
+        self.assertEqual(save.named_sectors("Water; Energy; Education; Water", SECTORS),
+                         ["Water", "Energy Transition"])
+        org = {**ORG, "_other_sectors": ["Water", "Mining"]}
+        self.assertEqual(save.to_record("actor", org, "Mining")["additional_sectors"], "Water")
+        self.assertNotIn("additional_sectors", save.to_record("actor", ORG, "Mining"))
+        event = {**EVENT, "_other_sectors": ["Water"]}
+        self.assertEqual(save.to_record("event", event, "Mining")["sectors"], "Mining; Water")
+
+    def test_an_organization_merged_from_copies_sends_each_copys_primary_sector(self):
+        org = {**ORG, "_other_sectors": ["Water"], "_primary_sectors": ["Mining", "Water"]}
+        self.assertEqual(save.to_record("actor", org, "Mining")["map_primary_sectors"],
+                         ["Mining", "Water"])
+        # Saved under a sector neither copy had as its primary: one primary, as chosen.
+        self.assertNotIn("map_primary_sectors", save.to_record("actor", org, "Energy Transition"))
+        self.assertNotIn("map_primary_sectors", save.to_record("actor", ORG, "Mining"))
+
+    def test_two_cards_saved_as_one_record_both_say_where_it_went(self):
+        class Merging(FakeService):
+            def validate_manual(self, record_type, records, method="manual"):
+                preview = super().validate_manual(record_type, records, method)
+                if record_type == "actor":
+                    preview["rows"][1].update(status="merged", merged_into=1)
+                return preview
+
+        service = Merging()
+        out = save.save(service, [("actor", ORG, "Mining"), ("actor", {**ORG, "name": "FIPR"}, "Mining")],
+                        uploader="N", map_name="m")
+        self.assertEqual([r["outcome"] for r in out], [DIRECTORY, DIRECTORY])
+        self.assertIn("saved as one", out[1]["reason"])
+
+
 class EventPlaceTests(unittest.TestCase):
     """25 Nov 2026: the venue was dropped and "…, New York, NY" read 1301 6th Ave as the city."""
 
