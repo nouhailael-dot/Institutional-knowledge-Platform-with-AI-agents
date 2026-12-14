@@ -40,7 +40,7 @@ from src.datafeed.matching import Matcher, domain
 from src.datafeed.service import (DataFeedError, DataFeedService, WITHDRAWN_REASON, _UUID)
 from src.db import get_connection, get_readonly_connection
 from writer.boxes import BOX_COLUMNS, shape_value, split_items as _split, text_of as _text
-from writer import WriterError
+from writer import WriterError, washington_dc
 from writer import review as review_writer
 from writer import save as w
 
@@ -89,6 +89,8 @@ class Lists:
 
     def state(self, code) -> str | None:
         code = str(code or "").strip().upper()
+        if washington_dc(code):
+            return "DC"                   # saved as the city Washington, DC (migration 017)
         return code if code in self.states else None
 
     def shaped(self, column: str, value) -> Any:

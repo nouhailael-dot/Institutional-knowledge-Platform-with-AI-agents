@@ -527,7 +527,10 @@ def _location_columns(cur, value) -> dict:
     city, state, country = au.location_parts(value)
     out = {"city": " ".join(str(city or "").split()) or None, "country": _country(country)}
     state = str(state or "").strip().upper()
-    if state:
+    from writer import washington_dc
+    if washington_dc(state):
+        out["state"] = "DC"               # saved as the city Washington, DC (migration 017)
+    elif state:
         cur.execute("SELECT state_code FROM directory.state WHERE state_code = %s "
                     "OR upper(name) = %s LIMIT 1", (state[:2] if len(state) == 2 else "", state))
         row = cur.fetchone()

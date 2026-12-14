@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 
 from src.db import get_connection
 from src.identity import current_user_id
-from writer import NotAllowed, NotFound, Who, WriterError
+from writer import NotAllowed, NotFound, Who, WriterError, washington_dc
 from writer import directory as buttons
 
 # The page's tab -> the new database's record type.
@@ -120,6 +120,8 @@ def _state_code(cur, value: str) -> str | None:
     value = " ".join(str(value or "").split())
     if not value:
         return None
+    if washington_dc(value):
+        return "DC"                       # saved as the city Washington, DC (migration 017)
     cur.execute("SELECT state_code FROM directory.state WHERE state_code = upper(%s) "
                 "OR lower(name) = lower(%s) LIMIT 1", (value, value))
     row = cur.fetchone()
@@ -184,6 +186,15 @@ def columns_for(cur, record_type: str, changes: dict, ghus_notes: str | None) ->
             raise WriterError(f"{key.replace('_', ' ').capitalize()} can't be edited here.")
         column, how = fields[key]
         out[column] = _value(cur, how, value)
+    if record_type == "organization" and "state" in out:
+        # The region follows the state, never typed in (field definitions; 14 Dec 2026).
+        # No state: no region, except Washington, DC, which the database makes Mid-Atlantic.
+        region = None
+        if out["state"]:
+            cur.execute("SELECT region FROM directory.state WHERE state_code = %s", (out["state"],))
+            row = cur.fetchone()
+            region = row["region"] if row else None
+        out["region"] = region
     return out
 
 
@@ -196,7 +207,20 @@ def _edit(conn, who, record_id, record_type, changes, ghus_notes):
             raise NotFound("Unknown record.")
         columns = columns_for(cur, record_type, changes, ghus_notes)
     conn.commit()                                  # end the read before the writer's change
-    return buttons.edit(conn, who, record_id, columns)
+    result = buttons.edit(conn, who, record_id, columns)
+    if record_type == "organization" and {"city", "state"} & set(columns):
+        # What the database made of the place (a region from the state; Washington, DC as
+        # a city with no state, migration 017), so the page shows it at once (14 Dec 2026).
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT o.city, o.state, s.name AS state_name, o.region "
+                        "FROM directory.organization o LEFT JOIN directory.state s ON s.state_code = o.state "
+                        "WHERE o.record_id = %s", (_uuid(record_id),))
+            row = cur.fetchone()
+        conn.commit()
+        if row:
+            result = {**result, "saved": {"city": row["city"], "state": row["state_name"] or row["state"],
+                                          "region": row["region"]}}
+    return result
 
 
 def edit(kind: str, record_id: str, changes: dict, ghus_notes: str | None) -> dict:

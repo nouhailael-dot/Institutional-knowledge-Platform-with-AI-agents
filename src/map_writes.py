@@ -33,7 +33,7 @@ from src.db import get_connection
 from src.directory_writes import acting
 from src.map_agent.actor_profile import LEGACY_CATEGORIES, region_for
 from src.map_agent.save import DIRECTORY, NOT_SAVED, _place_parts
-from writer import WriterError
+from writer import WriterError, washington_dc
 from writer import save as w
 
 KIND_TYPE = {"actor": "organization", "event": "event", "person": "person"}
@@ -111,6 +111,8 @@ def _state_code(cur, value) -> str | None:
     text = _text(value)
     if not text:
         return None
+    if washington_dc(text):
+        return "DC"                       # saved as the city Washington, DC (migration 017)
     cur.execute("SELECT state_code FROM directory.state WHERE state_code = upper(%s) "
                 "OR lower(name) = lower(%s) LIMIT 1", (text, text))
     row = cur.fetchone()

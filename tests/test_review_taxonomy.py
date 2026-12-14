@@ -261,7 +261,7 @@ def test_javascript_catalog_matches_python_exactly():
 def test_served_catalog_payload_is_complete():
     payload = catalog_payload()
     assert [row["code"] for row in payload["categories"]] == [code for code, _l, _t in CATEGORIES]
-    assert len(payload["states"]) == 51, "50 states plus DC"
+    assert len(payload["states"]) == 50, "the 50 states; Washington DC is a city (017)"
     assert payload["missing"] == MISSING
     assert payload["trl_category"] == "startup"
     assert payload["ranking_category"] == "university_academic"

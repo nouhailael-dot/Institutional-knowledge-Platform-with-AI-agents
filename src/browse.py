@@ -68,6 +68,10 @@ ORIGIN_LABELS = {
 OWNER_NOT_RECORDED = None
 
 
+# Washington DC is a city with no state (migration 017, 14 Dec 2026); its region is
+# Mid-Atlantic. An organization keeps its region in its own row.
+DC_CITY = "Washington, DC"
+
 def origin_label(origin: str | None) -> str | None:
     return ORIGIN_LABELS.get(str(origin or "").strip()) if origin else None
 
@@ -463,8 +467,9 @@ def load_hubs() -> list[dict]:
                     hub[k] = str(v)
             hub.update({
                 "hub_id": str(r["record_id"]), "primary_city": r["city"], "center_city": r["city"],
-                "center_state_code": r["state"], "state": r["state_name"] or r["state"],
-                "region": r["state_region"], "sector": sectors[0] if sectors else None,
+                "center_state_code": r["state"],
+                "state": r["state_name"] or r["state"] or (DC_CITY if r["city"] == DC_CITY else None),
+                "region": r["state_region"] or ("Mid-Atlantic" if r["city"] == DC_CITY else None), "sector": sectors[0] if sectors else None,
                 # The page knows Verified, not Approved: an approved hub shows as Verified,
                 # as the Phase 1 hubs did.
                 "status": "verified" if r["status"] == "Approved" else _status_code(r["status"]),
@@ -542,7 +547,7 @@ def load_people() -> list[dict]:
     Read-only. Email and phone are never selected: the Directory is a directory,
     and the people-privacy rules keep contact details out of general views."""
     sql = f"""
-        SELECT p.record_id, p.full_name, p.title, p.organization, p.state, s.name AS state_name,
+        SELECT p.record_id, p.full_name, p.title, p.organization, p.state, s.name AS state_name, p.city,
                p.sectors, p.topics, p.public_profile_url, p.linkedin_url, r.status, r.origin,
                to_jsonb(p)->>'ghus_notes' AS ghus_notes,         -- migration 015; empty before it
                (SELECT array_agg(o.name ORDER BY o.name) FROM relationship m
@@ -571,7 +576,8 @@ def load_people() -> list[dict]:
                 "title": r["title"],
                 "status": _status_code(r["status"]),
                 "organizations": organizations,
-                "states": [r["state_name"] or r["state"]] if r["state"] else [],
+                "states": ([r["state_name"] or r["state"]] if r["state"]
+                           else [DC_CITY] if r["city"] == DC_CITY else []),
                 "topics": list(r["topics"] or []),
                 "research_areas": list(r["sectors"] or []),
                 "profile_url": r["public_profile_url"] or r["linkedin_url"],

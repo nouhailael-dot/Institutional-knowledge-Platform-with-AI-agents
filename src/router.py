@@ -57,7 +57,8 @@ organization(record_id uuid, name text, category text, category_type text,
     is its primary_sector OR in other_sectors (s = ANY(other_sectors)). A question
     may name a sector another way ("healthcare", "AI", "energy transition"): use the
     sector on this list that means the same.
-  - state is the two-letter code ('TX', 'CA', 'DC'), never a full name.
+  - state is the two-letter code of one of the 50 states ('TX', 'CA'), never a full name.
+    Washington DC is a city, not a state: city = 'Washington, DC' with state NULL.
   - region is one of: 'Northeast', 'Mid-Atlantic', 'Southeast',
     'Midwest / Great Lakes', 'South Central / Texas Gulf',
     'Mountain West / Rocky Mountain', 'West Coast / Pacific'.

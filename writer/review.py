@@ -32,7 +32,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from . import save
-from ._core import (NotFound, Who, WriterError, add_decision, change, clean_text, lock_record,
+from ._core import (NotFound, Who, WriterError, add_decision, change, clean_text, lock_record, washington_dc,
                     require_permission)
 
 OPEN = ("Waiting", "Parked")
@@ -421,13 +421,17 @@ def decide_proposal(conn, who: Who, review_item_id: str, *, approve: bool,
             if approve:
                 city = clean_text(values.get("city"), 120)
                 state = clean_text(values.get("state"), 80)
-                if not (city and state):
-                    raise WriterError("Enter the city and state.")
-                cur.execute("SELECT state_code FROM directory.state WHERE state_code = upper(%s) "
-                            "OR lower(name) = lower(%s)", (state, state))
-                row = cur.fetchone()
-                if row is None:
-                    raise WriterError("That state is not on the list.")
+                if washington_dc(state) or washington_dc(city):
+                    # Washington DC is a city with no state (migration 017).
+                    city, row = city or "Washington, DC", {"state_code": "DC"}
+                else:
+                    if not (city and state):
+                        raise WriterError("Enter the city and state.")
+                    cur.execute("SELECT state_code FROM directory.state WHERE state_code = upper(%s) "
+                                "OR lower(name) = lower(%s)", (state, state))
+                    row = cur.fetchone()
+                    if row is None:
+                        raise WriterError("That state is not on the list.")
                 cur.execute(sql.SQL("UPDATE directory.{} SET city = %s, state = %s, country = %s "
                                     "WHERE record_id = %s").format(sql.Identifier(record["record_type"])),
                             (city, row["state_code"],

@@ -101,8 +101,10 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 11 Dec | **Two more origins** (decided by Ismail): a record a Monitor and Update request found is "Monitor and Update", a hub the hub detection proposed is "Hub detection"; "Updating agent" stays allowed for older rows, nothing relabelled | Until now both were written as Updating agent | 014 | Done (applied 11 Dec) |
 | 11 Dec | **GHUS Notes for people and events too** (decided by Ismail): one GHUS Notes field on person and event, beside an event's Attended, Who attended, Presented and Recommend. Edited in the Directory, kept from Review and from a Data Feed row; written by people only - the writer refuses it from any agent (fill, proposal or held card) | Replaces the 9 Dec "organizations only" | 015 | Done (applied 11 Dec) |
 | 11 Dec | **Data Feed originals in Supabase Storage** (decision 7, decided by Ismail): a private bucket `datafeed-originals`, files up to 5 MB, read and written by the server only (`src/datafeed/originals.py`, settings DATAFEED_STORAGE_URL / _KEY / _BUCKET) | A hosted server's disk is emptied on every deploy | 016 | Done (applied 11 Dec) |
-| 14 Dec | **No US territories** (decided by Ismail): Puerto Rico, Guam and the other territories are not in the state list or anywhere else; the list stays the 50 states (Washington DC is in it today, see Open) | Replaces the 3 Dec question | - (003 already has no territory) | Done |
+| 14 Dec | **No US territories** (decided by Ismail): Puerto Rico, Guam and the other territories are not in the state list or anywhere else; the list is the 50 states | Replaces the 3 Dec question | - (003 already has no territory) | Done |
 | 14 Dec | Migrations 014, 015 and 016 named the wrong rollback file in their header (Nouhaila's checklist, 11 Dec): corrected; the SQL is unchanged, and `apply_migrations.py` accepts these three comment corrections only when the SQL without its comments matches what was applied | - | 014-016 (comments) | Done |
+| 14 Dec | **Washington DC is a city, not a state** (decided by Ismail): the state list is the 50 states; DC's one city stays as "Washington, DC", the only city with no state. A record given the state DC, or no state and the city Washington DC / Washington, D.C. / District of Columbia, is saved by the database itself with no state, the city Washington, DC and (an organization) the region Mid-Atlantic, whichever writer saves it; the pages offer the 50 states (Directory, Review, Monitor) and show Washington, DC as Mid-Atlantic. 1 organization on the new project is in DC today | Washington DC is not one of the 50 states | 017 | Written and tested locally (apply, rollback, re-apply); not applied yet |
+| 14 Dec | The Directory's Edit form offers every state and region (it offered only those other records used, and no way to clear a state), and an organization's region now follows its state when the state is edited (it kept the old region); the page shows the saved place at once | Found testing the page | - | Done |
 
 ## 2. On hold
 
@@ -133,7 +135,6 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 7 Dec | When a parent organization is added later, are its existing children linked to it? |
 | 8 Dec | Chemistry's definition, and its line with Specialty Chemicals (Zahra) |
 | 8 Dec | Parent links: migration 011 links units as the data is loaded. A dry run of the 528 spreadsheet organizations gives 143 links to 59 parents; 99 values name an organization not in the sheet (Northwestern, Rice, BASF...), and 14 organizations are in the sheet twice (Columbia, Duke, Texas A&M...) and should be merged at the load. The sheet's category "Company / Corporate Actor" is "Company / Corporate Organization" here (93 rows) |
-| 14 Dec | Washington DC: the state list has the 50 states and DC (003, with its cities and spellings). Keep DC, or the 50 states only? |
 
 ## 4. Changes made
 

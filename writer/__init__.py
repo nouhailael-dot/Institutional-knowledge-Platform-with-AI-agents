@@ -9,7 +9,7 @@ Today: the Ecosystem Directory's buttons (``writer.directory``), Explore and Map
 (``writer.save``) and Review Results' decisions (``writer.review``). Data Feed and the
 agents come next.
 """
-from ._core import NotAllowed, NotFound, Who, WriterError, change
+from ._core import NotAllowed, NotFound, Who, WriterError, change, washington_dc
 from . import agent, directory, review, save
 
-__all__ = ["Who", "WriterError", "NotFound", "NotAllowed", "change", "agent", "directory", "review", "save"]
+__all__ = ["Who", "WriterError", "NotFound", "NotAllowed", "change", "washington_dc", "agent", "directory", "review", "save"]
