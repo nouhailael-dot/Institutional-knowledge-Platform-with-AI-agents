@@ -203,9 +203,16 @@ def columns(cur, kind: str, entity: dict) -> dict:
             "um6p_ocp_status": _um6p(entity),
             "um6p_ocp_connection": _text(entity.get("um6p_ocp_detail")),
         }
+    # Where they work, their bio, their work and the year last seen there (14 Dec 2026:
+    # people were saved with none of them, though the people map collects them).
+    _, city, state, country = _place_parts(entity.get("organization_location"))
+    year = str(entity.get("affiliation_evidence_year") or "").strip()
     return {
         "full_name": _text(entity.get("full_name")), "title": _text(entity.get("title")),
         "organization": _text(entity.get("organization_name")), "bio": _text(entity.get("bio")),
+        "city": city or None, "state": _state_code(cur, state), "country": _country(country),
+        "relevant_work": _list(entity.get("work_evidence")),
+        "last_confirmed_year": int(year) if re.fullmatch(r"(19|20)\d{2}", year) else None,
         "public_profile_url": _text(entity.get("profile_url")),
         "linkedin_url": _text(entity.get("linkedin_url")),
         "topics": _list(entity.get("expertise")),

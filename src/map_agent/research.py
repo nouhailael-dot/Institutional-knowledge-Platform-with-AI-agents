@@ -475,16 +475,36 @@ _PROFILE_HINTS = ("/people", "/person", "/faculty", "/staff", "/profile", "/dire
                   "linkedin.com/in/", "orcid.org/", "scholar.google.")
 
 
-def _profile_ok(url, name):
+def _profile_ok(url, name, org=None):
     """Keep a profile link only when it looks like a page about this person:
     a profile-style path, or their surname in the address. Publications and news
-    stories mention people but are not profiles."""
+    stories mention people but are not profiles. With their organization, the page
+    must also be on its own site (14 Dec 2026: a contractor listing, another
+    university's expert page and Wikipedia were kept)."""
     try:
         url = canonical_url(url).casefold()
     except (ValueError, TypeError):
         return False
     surname = (name.split() or [""])[-1].strip(".,").casefold()
-    return any(hint in url for hint in _PROFILE_HINTS) or (len(surname) >= 3 and surname in url)
+    looks = any(hint in url for hint in _PROFILE_HINTS) or (len(surname) >= 3 and surname in url)
+    return looks and (org is None or "linkedin.com/in/" in url or on_their_site(url, org))
+
+
+def on_their_site(url, org):
+    """True when the page's web address carries a distinctive word of the organization's
+    name ("agrilife.tamu.edu" for Texas A&M AgriLife, "arizona.edu" for the University of
+    Arizona) or its initials as one part of the address ("usda.gov"). An organization with
+    no distinctive word cannot be checked, and its page is kept."""
+    host = (urlsplit(url if "://" in str(url) else f"https://{url}").hostname or "").casefold()
+    labels = host.split(".")
+    words = _org_words(org)
+    initials = "".join(w[0] for w in re.findall(r"[a-z0-9]+", _plain(org)) if w not in ("of", "the", "and", "at", "for"))
+    if not words and len(initials) < 2:
+        return True
+    # Initials as one part of the address, or nearly, as organizations' own sites
+    # write them ("ufl.edu" for the University of Florida; actor_profile does the same).
+    return any(w in host for w in words) or (len(initials) >= 2 and any(
+        l.startswith(initials) and len(l) <= len(initials) + 2 for l in labels[:-1]))
 
 
 # --- People: profile at their organization, then LinkedIn (asked for on 20 Oct 2026)
@@ -528,7 +548,7 @@ def profile_links(hits, name, org):
             continue
         if "linkedin.com/in/" in url.casefold():
             linkedin = linkedin or url
-        elif profile is None and _profile_ok(url, name):
+        elif profile is None and _profile_ok(url, name, org):
             profile = url
     return profile, linkedin
 
@@ -796,7 +816,8 @@ def extract(run, request, task, evidence, client=None, target=None):
                 _um6p_ocp_check(entity, available)
             if people_map:
                 _affiliation_note(entity)
-                if entity.get("profile_url") and not _profile_ok(entity["profile_url"], name):
+                if entity.get("profile_url") and not _profile_ok(entity["profile_url"], name,
+                                                                 entity.get("organization_name") or None):
                     entity.pop("profile_url")
             if et == "event":
                 if _only_listed(entity):

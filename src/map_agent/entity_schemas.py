@@ -65,7 +65,9 @@ _ACTOR_ITEM = {
             "The organization's own homepage on its own domain, as shown in the sources. Never a "
             "news article, blog post, directory or database page (Crunchbase, CB Insights, LinkedIn, "
             "Wikipedia, Built In...) or another organization's site. Omit if the sources do not show it."},
-        "location_city":           {"type": "string", "description": "City name."},
+        "location_city":           {"type": "string", "description": "The city or town of its main office, as "
+                                    "its address gives it. Never a region, valley, county or metro area; leave "
+                                    "empty when the sources give only those."},
         "state":                   {"type": "string", "description": "US state (full name or abbreviation)."},
         "country":                 {"type": "string", "description": "Always 'USA'."},
         "primary_technical_focus": {"type": "string", "description": "Main technical domain."},
@@ -121,9 +123,14 @@ _MAP_PERSON_ITEM = {
                                       "empty if the source is undated."},
         "expertise":         {"type": "string", "description": "Their expertise relevant to the request, "
                               "in a few words."},
-        "profile_url":       {"type": "string", "description": "A page about this person — a staff, faculty or "
-                              "academic profile, preferring the official organization page. Leave empty "
-                              "if none is among the sources; a publication or news story is not a profile."},
+        "profile_url":       {"type": "string", "description": "Their profile page on their organization's own "
+                              "site (a staff, faculty or researcher page). Leave empty if none is among the "
+                              "sources: a publication, a news story, Wikipedia, a directory or listing site, or "
+                              "another organization's page is not their profile."},
+        "bio":               {"type": "string", "description": "A professional summary of up to three sentences: "
+                              "their role, background and focus, from their official biography when there is "
+                              "one, otherwise only from what the sources state. Never family, age, personal "
+                              "life or contact details."},
         "work_evidence":     {"type": "string", "description": "Brief evidence of relevant work (a project, "
                               "publication, grant or role), supported by the cited sources."},
         **_UM6P_OCP_FIELDS,

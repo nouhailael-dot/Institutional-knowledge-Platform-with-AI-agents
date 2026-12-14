@@ -289,6 +289,17 @@ class MapSaveTests(unittest.TestCase):
         center = self.org(f"Yuma Desert Farming Center {self.tag}", None)
         self.assertEqual(self.person(f"Desert Farming Center {self.tag}")[0], center)
 
+    def test_a_person_keeps_where_they_work_their_bio_work_and_year(self):
+        person = {"full_name": f"Rosa Diaz {self.tag}", "title": "Agent", "organization_name": f"Pinal Extension {self.tag}",
+                  "organization_location": "Casa Grande, Arizona", "bio": "Extension agent for irrigation.",
+                  "work_evidence": "Drip irrigation trials (2025); Water budget tool (2024)",
+                  "affiliation_evidence_year": "2026"}
+        rid = mw.save([("person", person, "Water")], map_id="m16", map_name="x")[0]["record_id"]
+        self.assertEqual(self.get("SELECT city, state, country, bio, relevant_work, last_confirmed_year "
+                                  "FROM directory.person WHERE record_id=%s", rid),
+                         ("Casa Grande", "AZ", "United States", "Extension agent for irrigation.",
+                          ["Drip irrigation trials (2025)", "Water budget tool (2024)"], 2026))
+
     def test_two_records_that_fit_equally_leave_the_name_as_text(self):
         t = self.tag
         self.org(f"North Water Lab {t}", None)

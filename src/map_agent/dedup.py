@@ -135,6 +135,35 @@ def _both_have_own_words(a, b) -> bool:
     return bool(own(wa, wb)) and bool(own(wb, wa))
 
 
+def _unit_name(name) -> tuple[str, str]:
+    """(the unit's own name, what names its parent) for names written "Unit, Parent",
+    "Unit - Parent" or "PARENT/ACRONYM Unit" (14 Dec 2026): "Everglades Research and
+    Education Center, University of Florida" and "UF/IFAS Everglades Research and
+    Education Center" are one center written two ways."""
+    text = re.sub(r"\([^)]*\)", " ", str(name or ""))
+    unit, parent = text, ""
+    for sep in (",", " - ", " – ", " — "):
+        if sep in unit:
+            unit, parent = unit.split(sep, 1)
+            break
+    lead = re.match(r"^\s*((?:[A-Z][A-Z&]{1,7}(?:/[A-Z][A-Z&]{1,7})*\s+)+)", unit)
+    if lead and len(unit[lead.end():].split()) >= 2:
+        parent = (parent + " " + lead.group(1)).strip()
+        unit = unit[lead.end():]
+    return _core(unit), _norm(parent)
+
+
+def _same_unit_written_twice(a, b) -> bool:
+    """The same unit's name with its parent written differently, or only once. Two
+    different parents written out ("..., University of Arizona" and "..., Oregon State
+    University") are two places."""
+    (unit_a, parent_a), (unit_b, parent_b) = _unit_name(a), _unit_name(b)
+    if not unit_a or unit_a != unit_b or len(unit_a.split()) < 3 or (not parent_a and not parent_b):
+        return False
+    both_spelled = len(parent_a) > 8 and len(parent_b) > 8 and " " in parent_a and " " in parent_b
+    return not (both_spelled and parent_a != parent_b)
+
+
 def _actor_match(a: dict, b: dict):
     """MERGE, FLAG or None for two organization records."""
     name_a, name_b = _norm(a.get("name")), _norm(b.get("name"))
@@ -171,6 +200,10 @@ def _actor_match(a: dict, b: dict):
     # One record lists the other's full name as its own alternate name. The
     # model sometimes puts a parent there (a department naming its school).
     if name_b in alts_a or name_a in alts_b:
+        return FLAG
+    # Shown on both cards as a possible duplicate, never merged: one name may give
+    # the parent as initials, the other in full.
+    if _same_unit_written_twice(a.get("name"), b.get("name")):
         return FLAG
     return FLAG if same_home else None
 

@@ -587,13 +587,19 @@ or only part of one:
       ifas.ufl.edu) added SWES, then merged UF/IFAS (its own parent) and Everglades REC into it
       (local test database only). Fixed 8 Dec with the new matching rules: rerun, the 5 UF cards
       gave 4 separate records and 1 possible, none merged. N
-- [ ] **8 Dec 2026** - Several map cards give a blog page as the website (blogs.ifas.ufl.edu,
+- [x] **8 Dec 2026** - Several map cards give a blog page as the website (blogs.ifas.ufl.edu,
       mosaicfloridaphosphate.com for FIPR): the 29 Nov "website must be its own" rule does not
       catch them. N
-- [ ] **8 Dec 2026** - A map can hold the same organization twice under two names
+      *Fixed 14 Dec for blogs, news and press pages (blogs.ifas.ufl.edu, .../news/...): never kept as a
+      website. Another organization's site sharing a word of the name (mosaicfloridaphosphate.com for FIPR,
+      through "phosphate") is still accepted.*
+- [x] **8 Dec 2026** - A map can hold the same organization twice under two names
       ("Everglades Research and Education Center, University of Florida" and "UF/IFAS
       Everglades Research and Education Center"): their names are under 90% similar, so both
       are saved. Catching it belongs to the map's own de-duplication (src/map_agent/dedup). N
+      *Fixed 14 Dec: a unit whose own name is the same and whose parent is written once as initials and once
+      in full ("..., University of Florida" / "UF/IFAS ...") is marked as a possible duplicate on both cards,
+      never merged; two parents both written out stay two places.*
 - [x] **8 Dec 2026** - On the new database, Review Results' background sync
       (`retire_map_copies` in src/review/store.py) still opens the SQLite map file; it fails
       (logged, caught) until Review Results moves. N *Fixed 9 Dec: no sync on the new database.*
@@ -698,8 +704,7 @@ or only part of one:
       "University of Arizona Maricopa Agricultural Center". People also came without state or bio. N
       *Fixed 14 Dec (the link): when no name matches exactly, a record counts if every word of one name is
       in the other (two words at least for the record, three for the person's); the one sharing the most
-      words is linked, and a tie leaves the name as text. State and bio: still open (the people map's
-      research does not ask for them).*
+      words is linked, and a tie leaves the name as text. State and bio: fixed 14 Dec too (city, state, country, bio, relevant work and the year last seen there are now saved).*
 - [x] **14 Dec 2026** - Same test: a parent that is not in the Directory ("University of Arizona") is kept only as
       text in `parent_organization` and shown nowhere on the Directory page (Connections lists linked records
       only). Show it as text under Connections, or in the record's details. N *Fixed 14 Dec: Connections shows it under
@@ -708,4 +713,8 @@ or only part of one:
 - [ ] **14 Dec 2026** - Same test: some person profile links are third-party pages (a contractor listing site,
       another university's expert page, Wikipedia); "San Luis Valley" (a region) saved as a city; two water
       districts excluded as "no agricultural efficiency work shown" although the request named water districts. N
+      *Fixed 14 Dec: a profile link must be on the person's organization's own site (a distinctive word of its
+      name, or its initials, in the address; LinkedIn kept apart), and the research is told a city is never a
+      region, valley, county or metro area. Still open: the water districts (the selection's judgment of the
+      request; needs a look at how requirements are enforced).*
 
