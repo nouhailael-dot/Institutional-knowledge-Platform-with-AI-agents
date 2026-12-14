@@ -7,21 +7,19 @@ and checked. New points are added at the end of their section.
 Owners: **N** Nouhaila (Explore and Map, platform), **I** Ismail (Data Feed, web
 agent, backend), **G** a GHUS decision.
 
-**Status on 14 Dec 2026.** 33 done, 149 open. Since 11 Dec:
+**Status on 14 Dec 2026.** 34 done, 151 open. Since 11 Dec:
 
 - **Done:** migrations 011 to 016 on the new database (sector list, parent links, review
-  kinds, origin labels, GHUS Notes for people and events, Data Feed storage); 13 items
-  ticked below.
+  kinds, origin labels, GHUS Notes for people and events, Data Feed storage); the sector on
+  map cards (shown before Verify, Edit sector afterwards, new sectors added to the list;
+  committed 14 Dec); 014 to 016's rollback file names (Ismail); the Mehdi hosting email (sent).
 - **In progress:**
-  - the sector on map cards, built 11 Dec and not committed: shown before Verify, Edit
-    sector afterwards, new sectors added to the list
-  - Ask's document index rebuild
+  - Ask's index: text refreshed 14 Dec (Ismail), embeddings still to rebuild
   - the origin labels on the page
   - the Data Feed storage key on the server
-  - the Mehdi hosting email
-- **Still open from 11 Dec:** 014 to 016's rollback file names, and the writer tests'
-  leftover sectors in the test database.
-
+- **New 14 Dec:** Washington DC (migration 017, Ismail) merged but not applied, and decided
+  without Nouhaila; who applies migrations to the new project is still to agree.
+- **Still open from 11 Dec:** the writer tests' leftover sectors in the test database.
 ---
 
 ## Database
@@ -639,7 +637,8 @@ or only part of one:
 - [x] **11 Dec 2026** - Ask's router (`src/router.py`) lists the old sector names; after migration
       010 (sector list) Energy / Health / AI & Data questions would find nothing. Fixed 11 Dec:
       it reads `directory.sector`. Ask's document index still needs a rebuild once 011 is applied. N
-      *In progress: 011 was applied 11 Dec; Ask's document index has not been rebuilt yet.*
+      *In progress: Ismail refreshed the index text on the new database on 14 Dec (`src.embed --text-only`,
+      45 texts with the renamed sectors, 3 records added); the embeddings still need the paid rebuild.*
 - [x] **11 Dec 2026** - The decision log said our 010 (run_item outcomes) was "waiting for your yes";
       the new project's ledger shows it applied on 9 Dec. N
       *Done 11 Dec: the decision log now says 010 was applied 9 Dec.*
@@ -659,3 +658,10 @@ or only part of one:
       its suggestion (e.g. "Water" for "Map water and space organizations"): the old automatic pick.
       Now visible on the card before Verify, so the person can change it. N
       *In progress: visible and changeable on the card (not committed); a better default is still to decide.*
+- [ ] **14 Dec 2026** - Washington DC was decided by Ismail alone, twice in one day (13:22 "a city with no
+      state", 14:46 "keeps the state DC"), on the new database, which is Nouhaila's build. To agree together. N + I
+- [ ] **14 Dec 2026** - Migration 017 (Washington DC) is written and merged into `new-database` but not applied.
+      The test database already has it (18 migrations); the new project does not. It needs a yes, a backup, and
+      an agreement on who applies it (after the double apply of 013). N + I
+- [ ] **14 Dec 2026** - Ismail refreshed Ask's index text on the new project on 14 Dec without telling Nouhaila
+      first (search text only, no records). N + I
