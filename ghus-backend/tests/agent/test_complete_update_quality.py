@@ -545,3 +545,23 @@ def test_the_import_report_says_why_an_organization_was_held(monkeypatch):
     assert held["identity"] == "uncertain" and held["website"] == "does_not_name"
     assert updated["status"] == "updated" and updated["category_proposal"]["category"] == \
         "university_academic"
+
+
+def test_a_corrected_categorys_boxes_ride_in_the_one_own_site_follow_up():
+    """14 Dec 2026: no second paid read for a corrected category's boxes."""
+    from agents.collection.light_pull_reader import LightPullReader
+    from agents.collection.update_reader import DefinitionsUpdateReader
+
+    class Probe(DefinitionsUpdateReader):
+        def __init__(self):
+            self._hold, self._category_boxes = False, ["rankings", "institution_control"]
+            self._proposal = {"category": "university_academic", "category_type": "university"}
+            self.criteria = {"rankings": "r", "institution_control": "c", "location": "l"}
+
+    probe = Probe()
+    assert probe._extra_followup_boxes() == ["rankings", "institution_control"]
+    assert probe._box_category("rankings", "company", "") == ("university_academic", "university")
+    assert probe._box_category("location", "company", "") == ("company", "")
+    probe._hold = True
+    assert probe._extra_followup_boxes() == []
+    assert LightPullReader._extra_followup_boxes(probe) == []

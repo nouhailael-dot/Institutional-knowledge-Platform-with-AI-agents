@@ -212,6 +212,7 @@ class DefinitionsUpdateReader(UpdateReader):
                           "category_type": str(kwargs.get("category_type") or ""),
                           "website": website or ""}
         self._category_boxes: list[str] = []
+        self._proposal = None
         result = super().read(name=name, website=website, actor_category=actor_category, **kwargs)
         if self.check_record and hasattr(result, "record_check"):
             result.record_check = check_record(result, name=name, website=website,
@@ -313,23 +314,34 @@ class DefinitionsUpdateReader(UpdateReader):
                             read_at, actor_category, category_type) -> None:
         if getattr(self, "_hold", False):
             return
+        boxes = self._extra_followup_boxes()
         super()._follow_up_own_site(result, wanted, home, name=name, partial=partial,
                                     topic_terms=topic_terms, read_at=read_at,
                                     actor_category=actor_category, category_type=category_type)
-        boxes = [k for k in getattr(self, "_category_boxes", []) if k in self.criteria]
-        if not boxes or home is None:
-            return
-        # The proposed category's own boxes: one own-site read, judged by that
-        # category's rules; no register or web search is added for them.
+        if boxes and home is not None:
+            result.record_check["category_boxes"] = {"category": self._proposal["category"],
+                                                     "boxes": boxes}
+
+    def _extra_followup_boxes(self) -> list[str]:
+        """A corrected category's own boxes, asked in the own-site follow-up that runs
+        anyway (14 Dec 2026): one call, never a second paid read; no register or web
+        search is added for them."""
+        if getattr(self, "_hold", False) or not getattr(self, "_proposal", None):
+            return []
+        return [k for k in getattr(self, "_category_boxes", []) if k in self.criteria]
+
+    def _box_category(self, key, actor_category, category_type):
+        """A corrected category's box is judged by that category's rules."""
+        proposal = getattr(self, "_proposal", None)
+        if proposal and key in getattr(self, "_category_boxes", []):
+            return proposal["category"], proposal.get("category_type") or ""
+        return actor_category, category_type
+
+    def _extra_boxes_read(self, result, boxes) -> None:
         proposal = self._proposal
-        super()._follow_up_own_site(result, boxes, home, name=name, partial=partial,
-                                    topic_terms=topic_terms, read_at=read_at,
-                                    actor_category=proposal["category"],
-                                    category_type=proposal.get("category_type") or "")
         if result.followups:
             result.followups[-1]["for_category"] = proposal["category"]
-        result.record_check["category_boxes"] = {"category": proposal["category"],
-                                                 "boxes": boxes}
+            result.followups[-1]["category_boxes"] = list(boxes)
 
 
 def category_status(answer) -> str:

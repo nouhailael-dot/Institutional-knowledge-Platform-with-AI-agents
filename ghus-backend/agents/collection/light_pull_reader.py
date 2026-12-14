@@ -1318,6 +1318,12 @@ class LightPullReader:
         one call, and every answer is judged exactly as the first read's.
         """
         missing = self._missing(result, wanted, actor_category)
+        # Boxes of a corrected category ride in this same call (14 Dec 2026): never a
+        # second paid read. Empty for every reader but the update reader.
+        extra = [k for k in self._extra_followup_boxes()
+                 if k not in missing and (result.evidence.get(k) or {}).get(
+                     "collection_state") != "found"]
+        missing = [*missing, *extra]
         if not missing or home is None:
             return
         if not self._can_spend():
@@ -1326,13 +1332,15 @@ class LightPullReader:
             return
         site = registrable_domain(home.url)
         seen = {u.rstrip("/") for u in result.pages} | {home.url.rstrip("/")}
-        targets = followup_targets(home, site, seen, missing, limit=self.followup_pages,
+        # The pages the two rounds read before, in one call: no more text than then.
+        pages = self.followup_pages * (2 if extra else 1)
+        targets = followup_targets(home, site, seen, missing, limit=pages,
                                    hints=self.box_page_hints)
-        fetch = BoundedFetch(self.fetch, self.followup_pages + 2)
-        if self.seek_all_missing and len(targets) < self.followup_pages:
+        fetch = BoundedFetch(self.fetch, pages + 2)
+        if self.seek_all_missing and len(targets) < pages:
             # Pages its home page does not link to, from its sitemap (29 Nov 2026).
             targets += sitemap_targets(fetch, home.url, site, seen | {t.rstrip("/") for t in targets},
-                                       missing, limit=self.followup_pages - len(targets),
+                                       missing, limit=pages - len(targets),
                                        hints=self.box_page_hints)
         docs = []
         for target in targets:
@@ -1371,15 +1379,30 @@ class LightPullReader:
         for key in missing:
             answer = answers.get(key) if isinstance(answers.get(key), Mapping) else {}
             before = result.rejected.pop(key, None)
+            judged_as = self._box_category(key, actor_category, category_type)
             self._judge(result, key, answer, {u: result.texts[u] for u in urls}, partial,
                         first=result.pages[0], read_at=read_at,
-                        actor_category=actor_category, category_type=category_type)
+                        actor_category=judged_as[0], category_type=judged_as[1])
             if (result.evidence.get(key) or {}).get("collection_state") == "found":
                 found.append(key)
             elif before and key not in result.rejected:
                 result.rejected[key] = before
         result.followups.append({"step": "own_site", "boxes": missing, "pages": urls,
                                  "found": found})
+        if extra:
+            self._extra_boxes_read(result, extra)
+
+    def _extra_followup_boxes(self) -> list[str]:
+        """Boxes asked in the own-site follow-up besides the missing ones (none here)."""
+        return []
+
+    def _box_category(self, key: str, actor_category: str | None,
+                      category_type: str) -> tuple[str | None, str]:
+        """The category a box is judged by: the record's, unless a reader says otherwise."""
+        return actor_category, category_type
+
+    def _extra_boxes_read(self, result: LightRead, boxes: list[str]) -> None:
+        """Called after the follow-up read the extra boxes."""
 
     def _current_site(self, name: str, website: str, fallback) -> list | None:
         """The organisation's current site when its recorded address is dead.
