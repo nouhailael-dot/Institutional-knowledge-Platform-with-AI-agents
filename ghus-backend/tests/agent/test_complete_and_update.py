@@ -327,17 +327,11 @@ def test_the_organization_reader_reads_the_document_wording():
 
     seen = {}
 
-    def fake_read(self, **kwargs):
-        seen.update(self.criteria)
-        return "read"
+    from agents.collection.light_pull_reader import approved_criteria
 
-    original = UpdateReader.read
-    UpdateReader.read = fake_read
-    try:
-        reader = DefinitionsUpdateReader.__new__(DefinitionsUpdateReader)
-        assert reader.read(name="X", website="https://x.org", actor_category="startup") == "read"
-    finally:
-        UpdateReader.read = original
+    # 14 Dec 2026: every reader applies the approved wording (approved_criteria).
+    seen.update(approved_criteria(DefinitionsUpdateReader.criteria, "startup"))
+    assert UpdateReader.criteria is FIELD_CRITERIA
     approved = fd.criteria("actor", category="startup")
     assert seen["funding_stage"] == approved["funding_stage"]
     assert set(seen) == set(FIELD_CRITERIA)                   # no box lost, none invented

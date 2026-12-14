@@ -1002,6 +1002,17 @@ def type_proposal(client, actor: dict, read) -> dict | None:
             "main_job": result.evidence.main_job[:300], "source_url": official[0]}
 
 
+def recorded_context(actor: dict, current: dict[str, dict]) -> dict:
+    """What the record holds now, for the reader as context - never as evidence
+    (agent optimization 8.1): its place, its type, and each box it already holds."""
+    out = {key: actor.get(key) for key in ("city", "state", "country", "category_type")
+           if actor.get(key)}
+    for key, fact in (current or {}).items():
+        if (fact or {}).get("collection_state") == "found" and fact.get("fact_value"):
+            out[key] = fact["fact_value"]
+    return out
+
+
 def check_update(session, *, actor_id: str, topic_code: str | None = None,
                  scope: str = "general", depth: str = "light", fields=(), categories=(),
                  focus: str = "", max_usd: float | None = None, config: dict | None = None,
@@ -1039,11 +1050,15 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
     if reader_factory is None:
         from agents.collection.deep_pull_reader import DeepPullReader
         from agents.collection.light_pull_candidates import _reader
-        from agents.collection.update_reader import UpdateReader
+        from agents.collection.update_reader import DefinitionsUpdateReader
 
-        # An update reads wider than discovery's Light Pull (update_reader).
+        # An update reads wider than discovery's Light Pull (update_reader), with
+        # Complete and Update's reader: the approved definitions, and the record
+        # check - who the pages are about, and whether its category fits
+        # (agent optimization 7 and 8.6, 14 Dec 2026).
         reader, meter, model = _reader(
-            config, cap, reader_class=DeepPullReader if depth == "deep" else UpdateReader)
+            config, cap,
+            reader_class=DeepPullReader if depth == "deep" else DefinitionsUpdateReader)
     else:
         reader, meter, model = reader_factory(cap)
 
@@ -1060,8 +1075,11 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
         extra = {}
         import inspect
 
-        if "state" in inspect.signature(reader.read).parameters:
+        accepted = inspect.signature(reader.read).parameters
+        if "state" in accepted:
             extra["state"] = str(actor.get("state") or "")   # for the registers' exact-name match
+        if "recorded" in accepted:
+            extra["recorded"] = recorded_context(actor, before)
         read = reader.read(name=actor["name"], website=actor["website"],
                            actor_category=actor["actor_category"],
                            category_type=str(actor.get("category_type") or ""),
@@ -1137,8 +1155,16 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
     unread = [classify(f, None, None, None, read_at=read_at, topic_name=topic["name"])
               for f in schema if f not in plan["fields"] and f not in others]
     check_id = uuid.uuid4().hex
+    from agents.common.outcomes import update_outcome
+
+    identity_hold = (record_check.get("identity") or {}) if not writable else {}
+    outcome = update_outcome(
+        (GROUPS.get(f.get("outcome"), "") for f in findings), pages_read=len(read.pages),
+        held=(None if writable else "eligibility"
+              if identity_hold.get("compass_eligibility") == "not_eligible" else "identity"))
     record = {
         "check_id": check_id, "created_at": read_at.isoformat(), "read_at": read_at.isoformat(),
+        "outcome": outcome,
         "actor_id": actor["actor_id"], "actor_name": actor["name"],
         "actor_category": actor["actor_category"], "topic_id": topic["topic_id"], "topic_code": topic["code"], "topic_name": topic["name"],
         "scope": scope, "depth": depth, "categories": plan["categories"], "focus": plan["focus"],
@@ -1175,6 +1201,7 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
             "findings": [public(f) for f in findings], "unread": [public(f) for f in unread],
             "tried": record["tried"],
             "counts": counts_of(findings), "cost_usd": spent, "model": model,
+            "outcome": outcome,
             "related": related, "related_error": related_error,
             "type_proposal": proposed_type, "type_error": type_error,
             "record_check": record_check, "category_proposal": category_proposal,

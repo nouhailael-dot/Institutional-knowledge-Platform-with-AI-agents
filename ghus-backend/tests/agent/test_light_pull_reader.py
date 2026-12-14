@@ -558,3 +558,36 @@ def test_entry_items_in_the_answer_schema_may_carry_their_own_evidence():
     item = schema["properties"]["funding_signal"]["properties"]["value"]["items"]
     assert {"page", "quotes"} <= set(item["properties"])
     assert "page" not in item.get("required", [])
+
+
+# 14 Dec 2026 (agent optimization 7, 8.1, 12): one organisation standard for every reader.
+
+def test_every_organisation_reader_reads_with_the_same_rules():
+    from agents.collection.deep_pull_reader import DeepPullReader
+    from agents.collection.org_rules import ORG_SYSTEM
+    from agents.collection.update_reader import DefinitionsUpdateReader, UpdateReader
+
+    assert LightPullReader.system is ORG_SYSTEM and UpdateReader.system is ORG_SYSTEM
+    assert DeepPullReader.system.startswith(ORG_SYSTEM)
+    assert DefinitionsUpdateReader.system.startswith(ORG_SYSTEM)
+    assert "never the newest by date alone" in LightPullReader.registers_note
+
+
+def test_the_light_pull_reads_the_approved_wording():
+    from agents.collection import field_definitions as fd
+
+    model = Model({})
+    reader = LightPullReader(model, _fetch)
+    reader.read(name="The Water Council", website="https://thewatercouncil.com",
+                actor_category="company", read_at=NOW, fields=["recent_activity"])
+    assert reader.criteria["recent_activity"] == fd.criteria(
+        "actor", category="company")["recent_activity"]
+
+
+def test_the_record_held_now_is_context_never_evidence():
+    from agents.collection.light_pull_reader import _recorded_context
+
+    context = _recorded_context({"city": "Milwaukee", "empty": "", "x": {"a": 1}})
+    assert context["note"].endswith("context, not evidence")
+    assert context["city"] == "Milwaukee" and "empty" not in context
+    assert _recorded_context(None) == {}

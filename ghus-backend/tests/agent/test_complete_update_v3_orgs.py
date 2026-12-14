@@ -145,7 +145,7 @@ def test_kind_and_eligibility_are_reported_apart():
 
 # ------------------------------------------------------------ pages that disagree
 
-def test_a_disagreement_is_asked_only_by_complete_and_update():
+def test_a_disagreement_is_asked_by_every_organisation_reader():
     asked = ur.DefinitionsUpdateReader._schema(
         SimpleNamespace(criteria=lpr.FIELD_CRITERIA, report_disagreement=True,
                         consortium_roles=True), ["location", "funding_signal"], [])
@@ -153,7 +153,9 @@ def test_a_disagreement_is_asked_only_by_complete_and_update():
     assert "disagreement" not in asked["properties"]["funding_signal"]["properties"]
     plain = lpr._answer_schema(["location"], [])
     assert "disagreement" not in plain["properties"]["location"]["properties"]
-    assert lpr.LightPullReader.report_disagreement is False
+    # 14 Dec 2026 (agent optimization 7): every organisation reader reports it.
+    assert lpr.LightPullReader.report_disagreement is True
+    assert lpr._SYSTEM is ur.ORG_SYSTEM
     assert "never choose by date alone" in ur.ORG_SYSTEM.casefold()
     assert "give the most recent dated value" not in ur.ORG_SYSTEM
     assert "then the most recently dated" not in ur.ORG_REGISTERS
