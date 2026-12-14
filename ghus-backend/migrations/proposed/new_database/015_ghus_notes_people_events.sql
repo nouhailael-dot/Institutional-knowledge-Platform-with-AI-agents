@@ -4,7 +4,7 @@
 -- which stay as they are.
 -- Written by people only, never by an agent (the writer refuses it: writer/agent.py).
 -- Applied after a fresh backup, then recorded in directory.migration_ledger.
--- Rollback: rollback/014_ghus_notes_people_events.sql.
+-- Rollback: rollback/015_ghus_notes_people_events.sql.
 BEGIN;
 
 DO $$

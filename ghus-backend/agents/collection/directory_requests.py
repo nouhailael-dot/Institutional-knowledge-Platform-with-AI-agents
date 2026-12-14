@@ -45,8 +45,9 @@ def options(cur) -> dict:
         "topics": topics,
         "regions": [{"code": code, "name": dr.REGION_NAMES.get(code, code), "states": list(states)}
                     for code, states in dr.REGION_STATES.items()],
+        # The 50 states to choose from; Washington DC (the district) is not offered (migration 017).
         "states": [{"code": code, "name": name}
-                   for code, name in sorted(dr.STATE_NAMES.items(), key=lambda item: item[1])],
+                   for code, name in sorted(dr.STATE_NAMES.items(), key=lambda item: item[1]) if code != "DC"],
         "cadences": list(dr.CADENCE_DAYS),
         "max_focus_terms": dr.MAX_FOCUS_TERMS,
         "max_new_actors_per_run": dr.MAX_NEW_ACTORS_PER_RUN,

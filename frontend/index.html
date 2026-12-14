@@ -1695,7 +1695,7 @@ function RecordPage({kind,r,onBack,onChanged,onSaved,sections,children,options,t
             onSaved=${(values,outcome)=>{setEditing(false);
               setSaved(outcome&&outcome.status==="unchanged"?"Nothing changed: the record already had these values."
                 :"Saved. The record is updated in the Ecosystem Directory.");
-              onSaved&&onSaved(values);}}/>`
+              onSaved&&onSaved(values,outcome);}}/>`
         : html`<${CardStrip} items=${strip.map(([k,v])=>[k,keep(v)])}/>
             ${body}${children}
             <details class="mwhy-box">
@@ -1795,7 +1795,7 @@ function RecordEditor({kind,record,options,onClose,onSaved}){
       const list=choices[opts]||[];
       return html`<select class="field" aria-label=${label} value=${draft[k]} disabled=${saving} onChange=${e=>set(k,e.target.value)}>
         ${!list.includes(draft[k])&&html`<option value=${draft[k]}>${draft[k]||"Not recorded"}</option>`}
-        ${list.map(o=>html`<option key=${o} value=${o}>${o}</option>`)}</select>`;
+        ${list.map(o=>html`<option key=${o} value=${o}>${o||"No state"}</option>`)}</select>`;
     }
     return html`<input class="field" type="text" aria-label=${label} value=${draft[k]} disabled=${saving}
       onInput=${e=>set(k,e.target.value)}/>`;
@@ -1853,7 +1853,9 @@ function Actors({focus,visit}){
   const actors=data.actors.filter(a=>statusOf(a)!=="Deleted");
   const changed=msg=>{setSel(null);setNotice(msg);setVersion(v=>v+1);};
   const typeOf=a=>a.actor_category||a.actor_type||"";
-  const editOptions={types:options.types,states:options.states,regions:distinct(actors.map(a=>a.region))};
+  // The Edit form offers every state and region (14 Dec 2026), not only those records
+  // already use; "" clears the state. A record in Washington DC keeps showing its state (017).
+  const editOptions={types:options.types,states:["",...US_STATE_OPTIONS()],regions:US_REGION_OPTIONS()};
   const key=v=>String(v||"").trim().toLowerCase();
   const peopleAt=a=>!peopleData||peopleData.__error?null:(peopleData.people||[]).filter(p=>(p.organizations||[]).some(o=>key(o)===key(a.name)));
   // The organization page in the Explore and Map card's design (3 Nov, 28 Nov 2026):
@@ -1870,7 +1872,7 @@ function Actors({focus,visit}){
   // The parent's own units are listed by sector below, not one by one in the facts.
   const unitLink=x=>!x.outgoing&&(x.type==="unit_of"||x.type==="operated_by");
   if(sel) return html`<${RecordPage} kind="actor" r=${sel} options=${editOptions} onBack=${()=>setSel(null)} onChanged=${changed}
-    onSaved=${v=>{setSel(x=>({...x,...v}));setVersion(n=>n+1);}}
+    onSaved=${(v,d)=>{setSel(x=>({...x,...v,...((d&&d.saved)||{})}));setVersion(n=>n+1);}}
     tags=${(typeOf(sel)||(sel.sectors||[]).length>0)&&html`<div class="mtags">${typeOf(sel)&&html`<span class="mtag">${typeOf(sel)}</span>`}
       ${(sel.sectors||[]).map(x=>html`<span class="mtag" key=${x}>${x}</span>`)}</div>`}
     strip=${[
@@ -2153,8 +2155,9 @@ function usCities(stateName){
 }
 // "New York City" and "New York" are the same city for a filter.
 const cityKey=x=>String(x||"").toLowerCase().replace(/\s+city$/,"").trim();
-// The 50 states and DC, and the 7 GHUS regions: our lists, not the records' values.
-const US_STATE_OPTIONS=()=>STATE_NAMES;
+// The 50 states (Washington DC, the district, is not offered: 017, 14 Dec 2026) and the 7
+// GHUS regions: our lists, not the records' values. DC stays known to stateName for its region.
+const US_STATE_OPTIONS=()=>STATE_NAMES.filter(n=>n!=="District of Columbia");
 const US_REGION_OPTIONS=()=>Object.keys(US_REGIONS);
 function Loading(){ return html`<div class="empty"><span class="spin"></span> Loading…</div>`; }
 
@@ -2254,7 +2257,7 @@ const STATE_NAMES="Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connectic
 const STATE_CODES="AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" ");
 function stateName(value){
   let t=String(value||"").replace(/\./g,"").trim();
-  if(/^(washington )?dc$/i.test(t)) t="DC";
+  if(/^(washington,? )?dc$/i.test(t)) t="DC";   // Washington, DC: the district (017)
   if(/^new york city$/i.test(t)) t="New York";
   const i=/^[A-Za-z]{2}$/.test(t)?STATE_CODES.indexOf(t.toUpperCase()):STATE_NAMES.findIndex(n=>n.toLowerCase()===t.toLowerCase());
   return i<0?null:STATE_NAMES[i];

@@ -6,6 +6,7 @@ field by field. The writer never writes change_log itself.
 """
 from __future__ import annotations
 
+import re
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Iterator
@@ -114,6 +115,16 @@ def add_decision(cur, *, record_id: str, action: str, who: Who, reason: str | No
         (record_id, review_item_id, action, who.user_id, reason or None, notes or None,
          Jsonb(snapshot) if snapshot is not None else None))
     return str(cur.fetchone()["decision_id"])
+
+
+# Washington DC belongs to no state; it is the district DC (migration 017, 14 Dec 2026). A
+# value naming it is passed on as "DC": the database saves the state DC, city "Washington, DC".
+_DC = {"dc", "washingtondc", "districtofcolumbia", "washingtondistrictofcolumbia"}
+
+
+def washington_dc(value) -> bool:
+    """True for DC, D.C., Washington DC, Washington, D.C. or District of Columbia."""
+    return re.sub(r"[^a-z]", "", str(value or "").lower()) in _DC
 
 
 def clean_text(value: str | None, limit: int = 500) -> str:

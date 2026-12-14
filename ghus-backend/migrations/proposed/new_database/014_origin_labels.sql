@@ -6,7 +6,7 @@
 -- Until now both were written as 'Updating agent'. 'Updating agent' stays allowed for
 -- rows already written that way; nothing is relabelled.
 -- Applied after a fresh backup, then recorded in directory.migration_ledger.
--- Rollback: rollback/013_origin_labels.sql.
+-- Rollback: rollback/014_origin_labels.sql.
 BEGIN;
 
 DO $$

@@ -79,7 +79,10 @@ test('Directory Edit saves through the backend writer; Delete: every type with a
   // Only changed boxes are sent; read-only boxes never are.
   assert.match(page, /editable\.filter\(\(\[k\]\)=>draft\[k\]!==start\[k\]\)/);
   // Every tab keeps the saved values on screen and reads its list again.
-  assert.equal((page.match(/onSaved=\$\{v=>\{setSel\(x=>\(\{\.\.\.x,\.\.\.v\}\)\);setVersion\(n=>n\+1\);\}\}/g) || []).length, 4);
+  assert.equal((page.match(/onSaved=\$\{v=>\{setSel\(x=>\(\{\.\.\.x,\.\.\.v\}\)\);setVersion\(n=>n\+1\);\}\}/g) || []).length, 3);
+  // An organization also takes the place the database saved (region from the state; 14 Dec 2026).
+  assert.equal((page.match(/onSaved=\$\{\(v,d\)=>\{setSel\(x=>\(\{\.\.\.x,\.\.\.v,\.\.\.\(\(d&&d\.saved\)\|\|\{\}\)\}\)\);setVersion\(n=>n\+1\);\}\}/g) || []).length, 1);
+  assert.match(page, /onSaved&&onSaved\(values,outcome\);/);
 });
 
 test('people have a GHUS Notes box in Edit and on their profile (migration 625)', () => {

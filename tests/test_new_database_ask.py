@@ -82,3 +82,49 @@ def test_an_unread_sector_list_is_never_guessed(monkeypatch):
     system = router.planner_system()
     assert "a name in the sector table (sector.name)" in system
     assert "'Agriculture'" not in system
+
+
+class _FakeIndex:
+    """search_doc as a dict, behind a connection that records what is written."""
+    def __init__(self, rows):
+        self.rows, self.written, self.committed = rows, [], False
+    def __enter__(self):
+        return self
+    def __exit__(self, *exc):
+        return False
+    def cursor(self):
+        return self
+    def execute(self, sql, params=None):
+        self.last = sql
+        if not sql.lstrip().startswith("SELECT"):
+            self.written.append((sql.split()[0], params))
+    def fetchall(self):
+        return list(self.rows.items())
+    def commit(self):
+        self.committed = True
+
+
+def test_the_free_refresh_updates_the_text_and_never_calls_voyage(monkeypatch):
+    # 14 Dec 2026: the sector renames reach Ask's text and keyword index at no cost.
+    from src import embed
+    monkeypatch.setattr(embed, "_get_client", lambda: (_ for _ in ()).throw(AssertionError("paid call")))
+    docs = [{"entity_id": "a", "doc_text": "Primary sector: Health"},      # renamed
+            {"entity_id": "b", "doc_text": "Primary sector: Water"},       # unchanged
+            {"entity_id": "c", "doc_text": "Primary sector: Energy"}]      # not indexed yet
+    monkeypatch.setattr(embed, "assemble_all", lambda: docs)
+    index = _FakeIndex({"a": "Primary sector: Healthcare", "b": "Primary sector: Water",
+                        "gone": "a rejected record"})
+    monkeypatch.setattr(embed, "get_connection", lambda: index)
+
+    dry = embed.refresh_text()
+    assert dry == {"apply": False, "records": 3, "text_changed": 1, "added_without_vector": 1,
+                   "dropped": 1, "still_to_embed": 2}
+    assert index.written == [] and not index.committed
+
+    embed.refresh_text(apply=True)
+    kinds = [(k, p[-1] if k == "UPDATE" else p[0]) for k, p in index.written]
+    assert kinds == [("UPDATE", "a"), ("INSERT", "c"), ("DELETE", ["gone"])]
+    assert index.committed
+    # The vector and its fingerprint are left alone, so the next paid build re-embeds "a" and "c".
+    for kind, params in index.written[:2]:
+        assert len(params) == 3
