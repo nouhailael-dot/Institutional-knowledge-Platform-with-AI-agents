@@ -580,8 +580,11 @@ or only part of one:
       "Not Found", refused by the database - saved as empty; (4) a wrong Access value got a vague
       message - now lists the allowed values; (5) Region took any text ("Somewhere") - now only
       the regions of the state list. N
-- [ ] **8 Dec 2026** - Park has no Directory button or route (the writer has it; Review
+- [x] **8 Dec 2026** - Park has no Directory button or route (the writer has it; Review
       Results parks today). N
+      *Fixed 14 Dec: Park on a Directory page waiting for a decision (Pending Review), with an optional reason;
+      route POST /api/browse/{kind}/{id}/park (permission review.decide) -> writer.directory.park. A Verified
+      record offers no Park (Delete if it should not be kept); a Parked one offers Verify.*
 - [x] **8 Dec 2026** - **Shown on real map data**: matching treats every address on one main
       domain as the same organization. Saving 3 UF cards from the Florida phosphate map (all on
       ifas.ufl.edu) added SWES, then merged UF/IFAS (its own parent) and Everglades REC into it
@@ -624,14 +627,18 @@ or only part of one:
 - [x] **9 Dec 2026** - Explore and Map's "Possible duplicate" cards on the new database are
       not linked to their run item (`hold_possible` has no run_item_id), so deciding one in
       Review does not update the map's card. N *Fixed 9 Dec.*
-- [ ] **9 Dec 2026** - Review's Verify confirmation still says it "collects its full profile for
+- [x] **9 Dec 2026** - Review's Verify confirmation still says it "collects its full profile for
       this topic, and lets it join a hub" (the old flow). On the new database Verify only saves
       the record; the sentence should say so (`frontend/review.js`, shared with the live
       platform, so a wording for both). N
       *Still open 14 Dec: the sentence is in `frontend/labels.js:297`, not `review.js`.*
-- [ ] **9 Dec 2026** - Review on the new database still offers Park on a card already parked
+      *Fixed 14 Dec: "Verifying saves this organization to the Ecosystem Directory. The decision is kept in
+      history permanently." True on both platforms (`frontend/labels.js`).*
+- [x] **9 Dec 2026** - Review on the new database still offers Park on a card already parked
       (it answers "already parked") and the Edit form on it (refused: edit it in the
       Directory). Hiding both for a parked card is a page change (`frontend/review.js`). N
+      *Fixed 14 Dec: a parked card offers no Park; a card whose record was parked into the Directory offers no
+      Edit and says to edit it in the Directory (`frontend/review.js`).*
 - [x] **11 Dec 2026** - A map's possible duplicate decided "Same as" in Review Results gets the
       run_item outcome `Updated existing` (`writer/review.py`), but the map's store read only
       Saved and Rejected (`src/map_agent/pg_run_store.py`), so the map card never showed it was
@@ -678,10 +685,13 @@ or only part of one:
 - [x] **14 Dec 2026** - On a map card, "No sector yet" (11 Dec) did not save the record with no sector: the server
       filled the empty sector with its own pick (`_save_picks`, `auto_sector`), so the card said "with no sector"
       while the record got one. N *Fixed 14 Dec: a sector confirmed at Verify is kept as chosen, empty included.*
-- [ ] **14 Dec 2026** - An organization with no Category did not appear in the Directory's list on the test
+- [x] **14 Dec 2026** - An organization with no Category did not appear in the Directory's list on the test
       database (found by searching for one by name; it opened directly by its id). Real saves always give a
       category, but the load or a hand-made record might not: check whether the list hides records with no
       category, and show them as "No Category Yet" if so. N
+      *Checked 14 Dec: the category was not the cause, the country was. The list starts on Country = USA,
+      which hid any organization with no country (or one the page cannot read). Fixed: those now stay in
+      the USA list. A record with no category was always shown.*
 - [ ] **14 Dec 2026** - The new database holds 16 made-up example records (names ending "(example)": 9
       organizations, 4 people, 3 events, 23 links), added 14 Dec to try the linked records. Remove them with the
       Directory's Delete before the real load; their history (decisions, change log) stays, as the safety rules

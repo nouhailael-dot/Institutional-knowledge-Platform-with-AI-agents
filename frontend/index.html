@@ -925,10 +925,10 @@ import React,{useState,useEffect,useRef} from "react";
 import {createRoot} from "react-dom/client";
 import htm from "htm";
 import {marked} from "marked";
-import {createReviewPage} from "./review.js?v=20261211d";
+import {createReviewPage} from "./review.js?v=20261214a";
 import {createDiscoveryPage} from "./discovery.js?v=20261210a";
 import {createDateInput, usDate} from "./dates.js?v=20261110b";
-import {createDataFeedPage} from "./datafeed.js?v=20261211d";
+import {createDataFeedPage} from "./datafeed.js?v=20261214a";
 import {createAccountPages} from "./accounts.js?v=20261129d";
 import {createDashboardPage, DASHBOARD_UNSEEN, NAVIGATE} from "./dashboard.js?v=20261208b";
 import {askConfirm, showMessage} from "./dialog.js?v=20261123a";
@@ -1383,6 +1383,39 @@ function VerifyPanel({kind,r,onDone,onClose}){
     </div>
   </div>`;
 }
+// Park from the Directory (14 Dec 2026): kept and marked Parked, for a later decision.
+// The writer records who parked it; the reason is optional.
+function ParkPanel({kind,r,onDone,onClose}){
+  const [busy,setBusy]=useState(false);
+  const [err,setErr]=useState(null);
+  const [reason,setReason]=useState("");
+  const word=KIND_WORD[kind]||"record";
+  async function send(){
+    if(busy) return;
+    setBusy(true); setErr(null);
+    try{
+      const res=await fetch(`/api/browse/${VERIFY_KINDS[kind]}/${encodeURIComponent(r.id)}/park`,{method:"POST",
+        headers:{"Content-Type":"application/json"},body:JSON.stringify({reason,confirm:true})});
+      const d=await res.json();
+      if(!res.ok) throw new Error((d.detail&&d.detail.message)||d.detail||"Could not save the decision.");
+      onDone(d.status==="unchanged"?`${r.name} was already parked.`
+        :`${r.name} is parked: it stays in the Ecosystem Directory, marked Parked, for a later decision.`);
+    }catch(e){ setErr(String(e.message||e)); setBusy(false); }
+  }
+  return html`<div class="card pad fade delete-panel" role="alertdialog" aria-label=${`Park ${r.name}`}>
+    <p style=${{marginTop:0,fontWeight:600}}>Park the ${word} “${r.name}”?</p>
+    <p class="hint" style=${{margin:"0 0 10px"}}>It stays in the Ecosystem Directory marked Parked, for a
+      later decision. Verify it when it is ready, or Delete it if it should not be kept.</p>
+    <label class="hint" style=${{display:"block",marginBottom:"4px"}}>Why park it (optional)</label>
+    <textarea rows="2" maxlength="500" style=${{width:"100%",marginBottom:"10px"}} value=${reason} disabled=${busy}
+      onInput=${e=>setReason(e.target.value)}></textarea>
+    ${err&&html`<div class="whynot" role="alert">${err}</div>`}
+    <div class="attach-row">
+      <button class="btn" type="button" disabled=${busy} onClick=${send}>${busy?"Saving…":"Yes, park it"}</button>
+      <button class="example" type="button" disabled=${busy} onClick=${onClose}>Cancel</button>
+    </div>
+  </div>`;
+}
 function RecordBadges({r}){
   const status=statusOf(r), origin=r.origin==="AI-Mapped"?"AI mapped":r.origin;
   return html`<span class="badges inline">
@@ -1704,7 +1737,8 @@ function RecordPage({kind,r,onBack,onChanged,onSaved,sections,children,options,t
   useEffect(()=>{setSaved(null);setEditing(false);},[r.id]);
   const [deleting,setDeleting]=useState(false);
   const [deciding,setDeciding]=useState(false);   // the Verify confirmation is open
-  useEffect(()=>{setDeciding(false);},[r.id]);
+  const [parking,setParking]=useState(false);     // the Park confirmation is open
+  useEffect(()=>{setDeciding(false);setParking(false);},[r.id]);
   const [profile,setProfile]=useState(null);
   const removed=statusOf(r)==="Deleted";
   const decidable=!!VERIFY_KINDS[kind]&&!removed&&statusOf(r)!=="Rejected";
@@ -1712,7 +1746,7 @@ function RecordPage({kind,r,onBack,onChanged,onSaved,sections,children,options,t
     api(`/api/browse/actors/${r.id}/profile`).then(d=>live&&setProfile(d)).catch(()=>live&&setProfile({sources:[],events:[],relationships:[]}));
     return ()=>{live=false;}; },[r.id]);
   const body=typeof sections==="function"?sections(profile):(sections||[]);
-  const idle=!editing&&!deleting&&!deciding;
+  const idle=!editing&&!deleting&&!deciding&&!parking;
   return html`<div class="dpage fade">
     <button class="backlink" onClick=${onBack}>← Back to results</button>
     <div class="mcard dcard pick">
@@ -1728,6 +1762,9 @@ function RecordPage({kind,r,onBack,onChanged,onSaved,sections,children,options,t
         ${idle&&!removed&&html`<div class="mactions">
           ${decidable&&statusOf(r)!=="Verified"&&html`<button class="example mprimary" type="button"
             data-needs="review.decide" onClick=${()=>{setSaved(null);setDeciding(true);}}>Verify</button>`}
+          ${/* Park (14 Dec 2026): a record waiting for a decision; a Verified one is deleted if not kept. */ ""}
+          ${decidable&&statusOf(r)==="Pending Review"&&html`<button class="example" type="button"
+            data-needs="review.decide" onClick=${()=>{setSaved(null);setParking(true);}}>Park</button>`}
           <button class="example" type="button" data-needs="records.edit" onClick=${()=>{setSaved(null);setEditing(true);}}>Edit</button>
           ${(currentAccount()||kind==="actor")&&html`<button class="example danger" type="button"
             data-needs=${currentAccount()?"records.delete_permanent":"records.remove"}
@@ -1739,6 +1776,8 @@ function RecordPage({kind,r,onBack,onChanged,onSaved,sections,children,options,t
         onDone=${msg=>{setDeleting(false); onChanged&&onChanged(msg);}}/>`}
       ${deciding&&html`<${VerifyPanel} kind=${kind} r=${r} onClose=${()=>setDeciding(false)}
         onDone=${msg=>{setDeciding(false); onChanged?onChanged(msg):setSaved(msg);}}/>`}
+      ${parking&&html`<${ParkPanel} kind=${kind} r=${r} onClose=${()=>setParking(false)}
+        onDone=${msg=>{setParking(false); onChanged?onChanged(msg):setSaved(msg);}}/>`}
       ${saved&&html`<div class="selnote" role="status">${saved}</div>`}
       ${editing
         ? html`<${RecordEditor} kind=${kind} record=${r} options=${options||{}} onClose=${()=>setEditing(false)}
@@ -1974,7 +2013,10 @@ function Actors({focus,visit}){
         test:(a,v)=>cityKey(a.city)===cityKey(v)},
       {key:"state",label:"State",usOnly:true,options:US_STATE_OPTIONS(),test:(a,v)=>a.state===v},
       {key:"region",label:"Region",usOnly:true,options:US_REGION_OPTIONS(),test:(a,v)=>a.region===v},
-      {key:"country",label:"Country",initial:"USA",options:distinct(actors.map(a=>a.country)),test:(a,v)=>a.country===v},
+      // A record with no country (or one the page cannot read) stays in the USA list it
+      // starts on (14 Dec 2026): missing information never hides a record.
+      {key:"country",label:"Country",initial:"USA",options:distinct(actors.map(a=>a.country)),
+        test:(a,v)=>a.country===v||(isUS(v)&&!a.country)},
       {key:"hub",label:"Hub",usOnly:true,options:options.hubs,test:(a,v)=>a.hubs.includes(v)},
     ]}
     more=${[
