@@ -118,7 +118,7 @@ class MapSaveTests(unittest.TestCase):
                          ("Approved", "Added through Compass", True, "Launch, satellites and space services."))
         self.assertEqual(self.get("SELECT primary_sector FROM directory.organization WHERE record_id=%s",
                                   out["record_id"])[0], name)
-        self.assertIn(f"New sector added to the list: {name}",
+        self.assertIn(f"Space map. New sector added to the list: {name}.",      # one sentence each (14 Dec)
                       self.get("SELECT notes FROM directory.decision WHERE record_id=%s", out["record_id"])[0])
 
     def test_a_near_duplicate_of_a_listed_sector_uses_the_listed_one(self):
@@ -129,6 +129,9 @@ class MapSaveTests(unittest.TestCase):
                                   out["record_id"])[0], "Finance & Investment")
         self.assertEqual(self.get("SELECT count(*) FROM directory.sector")[0], before)
         self.assertNotIn("New sector", out["reason"])
+        # the card says why the typed name was not added (14 Dec 2026)
+        self.assertEqual(out["reason"], "finance and investments is close to Finance & Investment on the "
+                                        "sector list, so Finance & Investment was used.")
 
     def test_a_new_sector_needs_its_definition_and_an_unconfirmed_name_is_never_added(self):
         name = f"Robotics {self.tag[:8]}"
@@ -181,6 +184,52 @@ class MapSaveTests(unittest.TestCase):
         cleared = set_sector(conn, who, rid, None)
         self.assertIsNone(cleared["sector"])
         self.assertIsNone(self.get("SELECT primary_sector FROM directory.organization WHERE record_id=%s", rid)[0])
+
+    # ---- Edit sector leaves no unused sector behind (14 Dec 2026)
+    def edit_setup(self, name):
+        from writer import Who
+        from writer.save import set_sector
+        rid = mw.save([("actor", self.card(), name, "Added on the card.")], map_id="m17", map_name="x")[0]["record_id"]
+        conn = psycopg.connect(URL)
+        self.addCleanup(conn.close)
+        return rid, (lambda *a: set_sector(conn, Who.person(self.user), rid, *a))
+
+    def test_edit_takes_a_sector_this_record_added_off_the_list_when_nothing_uses_it(self):
+        name = f"Mistake Sector {self.tag[:8]}"
+        rid, edit = self.edit_setup(name)
+        out = edit("Water")
+        self.assertEqual(out["sector_removed"], name)
+        self.assertIsNone(self.sector_row(name))
+        self.assertIn(f"Sector removed from the list, no longer used: {name}.",
+                      self.get("SELECT notes FROM directory.decision WHERE record_id=%s AND action='Edit'", rid)[0])
+
+    def test_edit_keeps_a_sector_another_record_uses(self):
+        name = f"Shared Sector {self.tag[:8]}"
+        rid, edit = self.edit_setup(name)
+        self.org(f"Other Org {self.tag}", None, other_sectors=[name])
+        self.assertIsNone(edit("Water")["sector_removed"])
+        self.assertIsNotNone(self.sector_row(name))
+
+    def test_edit_keeps_a_listed_sector_and_one_another_record_added(self):
+        from writer import Who
+        from writer.save import set_sector
+        rid = mw.save([("actor", self.card(), "Mining")], map_id="m18", map_name="x")[0]["record_id"]
+        conn = psycopg.connect(URL)
+        self.addCleanup(conn.close)
+        self.assertIsNone(set_sector(conn, Who.person(self.user), rid, "Water")["sector_removed"])
+        self.assertIsNotNone(self.sector_row("Mining"))
+        name = f"Theirs Sector {self.tag[:8]}"
+        other = mw.save([("actor", self.card(name=f"Other Lab {self.tag}", website=f"https://o{self.tag}.org"),
+                          name, "Added by another card.")], map_id="m19", map_name="x")[0]["record_id"]
+        set_sector(conn, Who.person(self.user), rid, name)
+        self.db.execute("UPDATE directory.organization SET primary_sector='Water' WHERE record_id=%s", (other,))
+        self.assertIsNone(set_sector(conn, Who.person(self.user), rid, "Water")["sector_removed"])
+        self.assertIsNotNone(self.sector_row(name))              # this record did not add it
+
+    def test_edit_says_when_a_typed_name_used_a_listed_sector(self):
+        _, edit = self.edit_setup(f"Typed Sector {self.tag[:8]}")
+        out = edit("WATERS", "Rivers and lakes.")
+        self.assertEqual((out["sector"], out["sector_new"], out["sector_typed"]), ("Water", None, "WATERS"))
 
     def test_a_possible_duplicate_is_held_for_review_once(self):
         other = self.org(f"Prairie Soil Laboratory {self.tag}x", None)

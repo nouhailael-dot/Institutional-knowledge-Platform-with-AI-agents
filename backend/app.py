@@ -915,9 +915,11 @@ def _clear_map_sectors() -> None:
 
 def sector_picks(entities: dict, request: str, sectors: list[dict]) -> None:
     """Each card not yet saved gets `_sector_pick` (11 Dec 2026): the sector the platform
-    suggests, shown on the card for the person to keep or change before Verify. When no
+    suggests, shown on the card for the person to confirm or change at Verify. When no
     listed sector fits, the sector the research named is offered as a new sector, with
-    the one-line definition the research drafted (empty when it drafted none)."""
+    the one-line definition the research drafted (empty when it drafted none). Only the
+    card's own sector is suggested (14 Dec 2026): when the research named none, nothing
+    is suggested; the map's other cards or its request are not a guess worth showing."""
     for cards in (entities or {}).values():
         for e in cards or []:
             if (e.get("_db_save") or {}).get("outcome") not in (None, "not_saved"):
@@ -931,7 +933,7 @@ def sector_picks(entities: dict, request: str, sectors: list[dict]) -> None:
                 # The research found no listed sector for its main work and drafted one.
                 e["_sector_pick"] = {"sector": "", "new": {"name": named[:60], "definition": drafted[:400]}}
                 continue
-            pick = map_save.auto_sector(e, entities, request, sectors) if sectors else ""
+            pick = map_save._named_sector(e.get("sector"), sectors, first=True) if sectors else ""
             if pick or unknown:
                 e["_sector_pick"] = {"sector": pick}
             else:
@@ -1344,6 +1346,9 @@ class SavePick(BaseModel):
     # A sector not on the list, added by the person on the card (11 Dec 2026): `sector`
     # is its name, this its one-line definition. Saving adds it to the list, approved.
     new_sector_definition: str | None = None
+    # The person confirmed the sector on the card (14 Dec 2026): an empty `sector` then
+    # means "no sector for now", never a sector the server picks.
+    sector_confirmed: bool = False
 
 
 class SaveRequest(BaseModel):
@@ -1375,8 +1380,8 @@ def _save_picks(job_id: str, records: list[SavePick]):
                 raise HTTPException(status_code=400, detail=f"Give the new sector for {pick.name} a name.")
             picks.append((pick.kind, found[0], pick.sector.strip(), pick.new_sector_definition))
             continue
-        sector = pick.sector.strip() or map_save.auto_sector(
-            found[0], entities, record.get("description") or "", sectors)
+        sector = pick.sector.strip() or ("" if pick.sector_confirmed else map_save.auto_sector(
+            found[0], entities, record.get("description") or "", sectors))
         picks.append((pick.kind, found[0], sector))
     return picks
 
@@ -1462,11 +1467,18 @@ def map_saved_sector(job_id: str, payload: SavedSector):
         _clear_map_sectors()                    # a new sector is on the list now
     _lists_read_again()
     _directory_changed()
-    note = f"New sector added to the list: {done['sector_new']}." if done.get("sector_new") else ""
+    note = " ".join(n for n in (
+        f"New sector added to the list: {done['sector_new']}." if done.get("sector_new") else "",
+        map_writes.close_sector_note(done["sector_typed"], done["sector"]) if done.get("sector_typed") else "",
+        f"{done['sector_removed']} was removed from the sector list: nothing else uses it."
+        if done.get("sector_removed") else "") if n)
+    if done.get("sector_removed"):
+        _clear_map_sectors()                    # a sector left the list
     def change(result, workflow):
         return review.mark_saved(result, workflow, payload.name, payload.website, payload.kind,
                                  {**saved, "sector": done["sector"],
-                                  "reason": note or ("" if "New sector added" in (saved.get("reason") or "")
+                                  "reason": note or ("" if re.search(r"New sector added|is close to|was removed from the sector list",
+                                                                     saved.get("reason") or "")
                                                      else saved.get("reason") or "")})
     try:
         map_store().edit_result(job_id, change)

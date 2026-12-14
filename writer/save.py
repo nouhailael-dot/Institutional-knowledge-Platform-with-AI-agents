@@ -232,7 +232,26 @@ def _with_new_sector(note: str | None, sector_new: str | None) -> str | None:
     """The decision keeps that this save added a sector to the list (who: the decision's)."""
     if not sector_new:
         return note
-    return ((note + " ") if note else "") + f"New sector added to the list: {sector_new}."
+    return _sentences(note, f"New sector added to the list: {sector_new}.")
+
+
+def _sentences(*parts: str | None) -> str | None:
+    """Notes made of several sentences, each ending with a full stop (14 Dec 2026)."""
+    done = []
+    for part in parts:
+        part = " ".join(str(part or "").split())
+        if part:
+            done.append(part if part[-1] in ".!?" else part + ".")
+    return " ".join(done) or None
+
+
+def _typed_close(card: Card, sector: str | None, sector_new: str | None) -> str | None:
+    """The name the person typed as a new sector when the save used a listed sector close
+    to it instead ("WATERS" -> Water), so the screen can say so (14 Dec 2026)."""
+    if card.sector_definition is None or not sector or sector_new:
+        return None
+    typed = " ".join(str(card.sector or "").split())
+    return typed if typed and typed.casefold() != sector.casefold() else None
 
 
 # --------------------------------------------------------------------------- new record
@@ -277,8 +296,9 @@ def insert_record(cur, who: Who, card: Card, *, status: str = "Verified",
                                    notes=_with_new_sector(card.note, sector_new),
                                    review_item_id=review_item_id)
     return {"record_id": str(record_id), "outcome": "added", "name": card.name(),
-            "sector": sector, "sector_new": sector_new, "sources": sources, "links": links,
-            "decision_id": decision_id}
+            "sector": sector, "sector_new": sector_new,
+            "sector_typed": _typed_close(card, sector, sector_new),
+            "sources": sources, "links": links, "decision_id": decision_id}
 
 
 def add_record(conn, who: Who, card: Card, *, status: str = "Verified",
@@ -332,8 +352,8 @@ def fill_into(cur, who: Who, record: dict, card: Card, *, decide: bool = True,
                     else "Linked from " + card.origin))
     return {"record_id": str(record["record_id"]), "outcome": "filled", "name": record["name"],
             "filled": sorted(wanted), "sector_added": sector if sector_added else None,
-            "sector_new": sector_new, "sources": sources, "links": links,
-            "decision_id": decision_id}
+            "sector_new": sector_new, "sector_typed": _typed_close(card, sector, sector_new),
+            "sources": sources, "links": links, "decision_id": decision_id}
 
 
 def fill_record(conn, who: Who, record_id: str, card: Card, *,
@@ -359,11 +379,12 @@ def set_sector(conn, who: Who, record_id: str, sector: str | None,
         kind = record["record_type"]
         if kind not in SECTOR_LIST:
             raise WriterError(f"A {kind} has no sector to change here.")
-        name, sector_new = None, None
+        name, sector_new, typed = None, None, None
         if str(sector or "").strip():
             card = Card(record_type=kind, columns={NAME_COLUMN[kind]: record["name"]},
                         sector=sector, sector_definition=definition)
             name, sector_new = _sector_for(cur, card)
+            typed = _typed_close(card, name, sector_new)
             if not name:
                 raise WriterError(f"{' '.join(str(sector).split())} is not on the sector list: "
                                   "add it as a new sector with its one-line definition.")
@@ -374,16 +395,49 @@ def set_sector(conn, who: Who, record_id: str, sector: str | None,
         value = name if kind == "organization" else ([name] if name else None)
         cur.execute(sql.SQL("SELECT {} AS v FROM directory.{} WHERE record_id = %s").format(
             sql.Identifier(column), sql.Identifier(kind)), (record["record_id"],))
-        if cur.fetchone()["v"] == value:
+        old = cur.fetchone()["v"]
+        if old == value:
             return {"record_id": str(record["record_id"]), "sector": name, "sector_new": None,
-                    "changed": [], "decision_id": None}
+                    "sector_typed": typed, "sector_removed": None, "changed": [], "decision_id": None}
         cur.execute(sql.SQL("UPDATE directory.{} SET {} = %s WHERE record_id = %s").format(
             sql.Identifier(kind), sql.Identifier(column)), (value, record["record_id"]))
-        decision_id = add_decision(cur, record_id=record["record_id"], action="Edit", who=who,
-                                   reason="Changed: " + column,
-                                   notes=_with_new_sector(None, sector_new))
+        previous = [old] if isinstance(old, str) else list(old or [])
+        removed = [s for s in previous if s and s != name
+                   and _remove_unused_sector(cur, s, record["record_id"])]
+        decision_id = add_decision(
+            cur, record_id=record["record_id"], action="Edit", who=who, reason="Changed: " + column,
+            notes=_sentences(_with_new_sector(None, sector_new),
+                             *(f"Sector removed from the list, no longer used: {s}" for s in removed)))
     return {"record_id": str(record["record_id"]), "sector": name, "sector_new": sector_new,
+            "sector_typed": typed, "sector_removed": removed[0] if removed else None,
             "changed": [column], "decision_id": decision_id}
+
+
+def _remove_unused_sector(cur, sector: str, record_id) -> bool:
+    """Edit sector moved this record away from ``sector`` (14 Dec 2026): when this record
+    added it to the list (its own decision says so), it was added through Compass, and no
+    record or hub uses it now, it leaves the list, so a sector added by mistake does not
+    stay for everyone. A sector anyone else uses, or one of the starting list, stays."""
+    cur.execute("SELECT created_from FROM directory.sector WHERE name = %s", (sector,))
+    row = cur.fetchone()
+    if not row or row["created_from"] != "Added through Compass":
+        return False
+    cur.execute("SELECT 1 FROM directory.decision WHERE record_id = %s AND notes LIKE %s",
+                (record_id, f"%New sector added to the list: {sector}.%"))
+    if cur.fetchone() is None:
+        return False
+    cur.execute("""SELECT EXISTS (SELECT 1 FROM directory.organization
+                                   WHERE primary_sector = %(s)s OR %(s)s = ANY (other_sectors))
+                       OR EXISTS (SELECT 1 FROM directory.event WHERE %(s)s = ANY (sectors))
+                       OR EXISTS (SELECT 1 FROM directory.person WHERE %(s)s = ANY (sectors))
+                       OR EXISTS (SELECT 1 FROM directory.hub WHERE %(s)s = ANY (coalesce(primary_sectors, '{}')
+                                                                       || coalesce(secondary_sectors, '{}')))
+                       OR EXISTS (SELECT 1 FROM directory.review_item WHERE status IN ('Waiting', 'Parked')
+                                  AND payload->>'sector' = %(s)s) AS used""", {"s": sector})
+    if cur.fetchone()["used"]:
+        return False
+    cur.execute("DELETE FROM directory.sector WHERE name = %s", (sector,))
+    return True
 
 
 # ------------------------------------------------------------------- possible duplicate

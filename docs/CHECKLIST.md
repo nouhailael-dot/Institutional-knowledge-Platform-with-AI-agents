@@ -654,10 +654,10 @@ or only part of one:
 - [ ] **11 Dec 2026** - The writer tests add sectors to the throwaway test database and never remove them
       (`Space Industry <tag>`, `Ocean Economy <tag>`); they pile up in its sector list until it is rebuilt.
       Test database only. N
-- [ ] **11 Dec 2026** - A map card whose research named no sector still gets the map request's sector as
+- [x] **11 Dec 2026** - A map card whose research named no sector still gets the map request's sector as
       its suggestion (e.g. "Water" for "Map water and space organizations"): the old automatic pick.
       Now visible on the card before Verify, so the person can change it. N
-      *In progress: visible and changeable on the card (not committed); a better default is still to decide.*
+      *Done 14 Dec: only the card's own sector is suggested; with none, the confirm step at Verify opens on "No sector for now".*
 - [ ] **14 Dec 2026** - Washington DC was decided by Ismail alone, twice in one day (13:22 "a city with no
       state", 14:46 "keeps the state DC"), on the new database, which is Nouhaila's build. To agree together. N + I
 - [ ] **14 Dec 2026** - Migration 017 (Washington DC) is written and merged into `new-database` but not applied.
@@ -665,3 +665,6 @@ or only part of one:
       an agreement on who applies it (after the double apply of 013). N + I
 - [ ] **14 Dec 2026** - Ismail refreshed Ask's index text on the new project on 14 Dec without telling Nouhaila
       first (search text only, no records). N + I
+- [x] **14 Dec 2026** - On a map card, "No sector yet" (11 Dec) did not save the record with no sector: the server
+      filled the empty sector with its own pick (`_save_picks`, `auto_sector`), so the card said "with no sector"
+      while the record got one. N *Fixed 14 Dec: a sector confirmed at Verify is kept as chosen, empty included.*

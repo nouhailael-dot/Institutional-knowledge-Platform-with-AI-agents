@@ -820,6 +820,11 @@
   .msector-new{display:grid;gap:6px;margin-top:8px}
   .msector-new textarea{resize:vertical}
   .msector-def{margin:6px 0 0}
+  .msector-title{font-weight:650;font-size:14px;margin:0 0 8px}
+  .msector-lbl{display:grid;gap:4px;font-size:13px;font-weight:600}
+  .msector-actions{margin-top:10px}
+  .msector-sugg{margin:0 0 10px}
+  .mconfirm{border-color:var(--accent)}
   .msaved{background:var(--surface-2,rgba(46,125,50,.05))}
   .msaved .msector-row>span:first-child{font-size:14px}
   .msector .example.mprimary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:650}
@@ -827,6 +832,7 @@
   .mcard .mactions .example{padding:8px 16px;font-size:14px;color:var(--ink);border-color:var(--line)}
   .mcard .mactions .example.mprimary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:650}
   .mcard .mactions .example.mprimary:hover{background:var(--accent-2);color:#fff}
+  .mcard .mactions .example:disabled{opacity:.5;cursor:default}
   .mcard .mactions .example.on{color:var(--green)}
   .mstrip{display:flex;flex-wrap:wrap;gap:14px 40px;background:var(--surface-2);border-radius:8px;padding:16px 20px;margin:0 0 18px;
     background:color-mix(in srgb,var(--slate-soft) 60%,var(--surface))}
@@ -2665,41 +2671,59 @@ function SavedMaps({maps,value,disabled,onPick,cls}){
   </div>`;
 }
 
-// The card's sector before Verify (11 Dec 2026): the platform's pick is shown, never
-// saved unseen. The person keeps it, picks another sector on the list, or adds a new
+// The card's sector (11 Dec 2026; confirmed at Verify since 14 Dec). Before Verify the
+// card only shows the platform's suggestion; Verify opens a step on the card where the
+// person confirms it, picks another sector on the list, or picks Other and writes a new
 // sector with its one-line definition (the research's own draft when it named one).
-const NEW_SECTOR="__new";
+// Nothing is saved until "Confirm and save".
+const NEW_SECTOR="__other";
+const pickChoice=pick=>pick?(pick.new?NEW_SECTOR:pick.sector||""):"";
+
+// What the platform suggests, shown on the card before Verify.
+function SectorSuggestion({pick}){
+  if(!pick) return null;
+  return html`<div class="hint msector-sugg">
+    ${pick.new&&pick.new.name?html`Suggested sector: <strong>${pick.new.name}</strong> (not on the list yet)`
+      :pick.sector?html`Suggested sector: <strong>${pick.sector}</strong>`
+      :"No sector suggested: you choose one at Verify."}</div>`;
+}
+
+// The sector dropdown: the approved sectors, "No sector for now", and Other, which opens
+// a box for the new sector's name and one for its one-line definition.
 function SectorChoice({sectors,pick,choice,setChoice,newName,setNewName,newDef,setNewDef,disabled,name}){
   const chosen=sectors.find(s=>s.name===choice);
-  const suggested=!!pick&&(pick.new?choice===NEW_SECTOR:(!!pick.sector&&choice===pick.sector));
-  return html`<div class="msector">
-    <label class="msector-row">
+  const suggested=!!pick&&choice!==""&&choice===pickChoice(pick)
+    &&(choice!==NEW_SECTOR||newName.trim()===((pick.new&&pick.new.name)||"").trim());
+  return html`<div class="msector-row">
       <span class="msector-k">Sector</span>
       <select class="field" value=${choice} disabled=${disabled} aria-label=${"Sector for "+name}
         onChange=${ev=>setChoice(ev.target.value)}>
-        <option value="">No sector yet</option>
+        <option value="">No sector for now</option>
         ${sectors.map(s=>html`<option key=${s.name} value=${s.name}>${s.name}</option>`)}
-        <option value=${NEW_SECTOR}>New sector…</option>
+        <option value=${NEW_SECTOR}>Other</option>
       </select>
-      ${suggested&&html`<span class="chip slate">Suggested</span>`}
-    </label>
+      ${suggested&&html`<span class="chip slate">Suggested by the platform</span>`}
+    </div>
     ${choice===NEW_SECTOR?html`<div class="msector-new">
-        <input class="field" type="text" maxlength="60" placeholder="Name of the new sector"
-          aria-label="Name of the new sector" value=${newName} disabled=${disabled}
-          onInput=${ev=>setNewName(ev.target.value)}/>
-        <textarea class="field" rows="2" maxlength="400" placeholder="One-line definition: what belongs in this sector"
-          aria-label="Definition of the new sector" value=${newDef} disabled=${disabled}
-          onInput=${ev=>setNewDef(ev.target.value)}></textarea>
-        <div class="hint" style=${{margin:0}}>Verify adds this sector to the sector list for everyone.</div>
+        <label class="msector-lbl">Sector name
+          <input class="field" type="text" maxlength="60" placeholder="e.g. Space Industry"
+            value=${newName} disabled=${disabled} onInput=${ev=>setNewName(ev.target.value)}/></label>
+        <label class="msector-lbl">One-line definition
+          <textarea class="field" rows="2" maxlength="400" placeholder="What belongs in this sector"
+            disabled=${disabled} onInput=${ev=>setNewDef(ev.target.value)} value=${newDef}></textarea></label>
+        <div class="hint" style=${{margin:0}}>Saving adds this sector to the sector list for everyone. A name close to a listed sector uses the listed one.</div>
       </div>`
       :chosen&&chosen.definition?html`<div class="hint msector-def">${chosen.definition}</div>`
-      :!choice?html`<div class="hint msector-def">Saved with no sector; it can be added later under Edit.</div>`:null}
-  </div>`;
+      :!choice?html`<div class="hint msector-def">Saved with no sector; it can be added later with Edit sector.</div>`:null}`;
 }
 
+// "Other" needs both boxes; returns the message to show, or null.
+const otherMissing=(choice,newName,newDef)=>choice===NEW_SECTOR&&(!newName.trim()||!newDef.trim())
+  ?"Write the new sector's name and its one-line definition, or pick a sector on the list.":null;
+
 // After Verify (11 Dec 2026): under which sector the card was saved, and, for a record
-// the map added, Edit to change it (a sector on the list, through the Directory's Edit).
-function SavedSector({e,saved,sectors,jobId,onReviewed,onError,disabled}){
+// the map added, Edit sector to change it with the same dropdown.
+function SavedSector({e,saved,sectors,jobId,onReviewed,disabled}){
   const [editing,setEditing]=useState(false);
   const [value,setValue]=useState(saved.sector||"");
   const [newName,setNewName]=useState("");
@@ -2709,11 +2733,11 @@ function SavedSector({e,saved,sectors,jobId,onReviewed,onError,disabled}){
   const adding=value===NEW_SECTOR;
   const isNew=saved.saved_as==="new";
   const added=/New sector added to the list/i.test(saved.reason||"");
+  // A typed name matched to a listed sector, or a sector Edit took off the list (14 Dec 2026).
+  const sectorNotes=(saved.reason||"").match(/[^.]*(is close to|was removed from the sector list)[^.]*\./g)||[];
   async function save(){
-    if(adding&&(!newName.trim()||!newDef.trim())){
-      setFailed("Write the new sector's name and its one-line definition.");
-      return;
-    }
+    const missing=otherMissing(value,newName,newDef);
+    if(missing){ setFailed(missing); return; }
     setBusy(true);
     try{
       const r=await fetch(`/api/map/${jobId}/saved-sector`,{method:"POST",headers:{"Content-Type":"application/json"},
@@ -2734,42 +2758,34 @@ function SavedSector({e,saved,sectors,jobId,onReviewed,onError,disabled}){
           onClick=${()=>{setValue(saved.sector||"");setNewName("");setNewDef("");setFailed(null);setEditing(true);}}>Edit sector</button>`}
       </div>
       ${added&&html`<div class="hint msector-def">${saved.sector} was added to the sector list.</div>`}
+      ${isNew&&sectorNotes.map(t=>html`<div key=${t} class="hint msector-def">${t}</div>`)}
       ${!isNew&&saved.reason&&html`<div class="hint msector-def">${saved.reason}</div>`}`
-    :html`<div class="msector-row">
-        <span class="msector-k">Sector</span>
-        <select class="field" value=${value} disabled=${busy} aria-label=${"Sector for "+ename(e)}
-          onChange=${ev=>setValue(ev.target.value)}>
-          <option value="">No sector yet</option>
-          ${sectors.map(s=>html`<option key=${s.name} value=${s.name}>${s.name}</option>`)}
-          <option value=${NEW_SECTOR}>New sector…</option>
-        </select>
+    :html`<${SectorChoice} sectors=${sectors} pick=${null}
+        choice=${value} setChoice=${v=>{setFailed(null);setValue(v);}}
+        newName=${newName} setNewName=${v=>{setFailed(null);setNewName(v);}}
+        newDef=${newDef} setNewDef=${v=>{setFailed(null);setNewDef(v);}}
+        disabled=${busy} name=${ename(e)}/>
+      ${failed&&html`<div class="whynot msector-def" role="alert">${failed}</div>`}
+      <div class="msector-row msector-actions">
         <button class="example mprimary" type="button" disabled=${busy||(!adding&&value===(saved.sector||""))} onClick=${save}>
           ${busy?html`<span class="spin"></span>`:"Save"}</button>
         <button class="example" type="button" disabled=${busy} onClick=${()=>{setFailed(null);setEditing(false);}}>Cancel</button>
-      </div>
-      ${adding&&html`<div class="msector-new">
-        <input class="field" type="text" maxlength="60" placeholder="Name of the new sector"
-          aria-label="Name of the new sector" value=${newName} disabled=${busy}
-          onInput=${ev=>setNewName(ev.target.value)}/>
-        <textarea class="field" rows="2" maxlength="400" placeholder="One-line definition: what belongs in this sector"
-          aria-label="Definition of the new sector" value=${newDef} disabled=${busy}
-          onInput=${ev=>setNewDef(ev.target.value)}></textarea>
+        <span class="hint" style=${{margin:0}}>Changes the record in the Directory.</span>
       </div>`}
-      ${failed?html`<div class="whynot msector-def" role="alert">${failed}</div>`
-        :html`<div class="hint msector-def">${adding?"Saving adds this sector to the sector list for everyone and changes the record in the Directory."
-          :"Changes the record in the Directory."}</div>`}`}
   </div>`;
 }
 
 function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onReviewed,reviewDisabled,sectors=[]}){
   const [busy,setBusy]=useState(false);
   const pick=e._sector_pick||null;
-  const [choice,setChoice]=useState(pick?(pick.new?NEW_SECTOR:pick.sector||""):"");
+  const [choice,setChoice]=useState(pickChoice(pick));
   const [newName,setNewName]=useState((pick&&pick.new&&pick.new.name)||"");
   const [newDef,setNewDef]=useState((pick&&pick.new&&pick.new.definition)||"");
+  const [confirming,setConfirming]=useState(false);   // Verify's sector step is open
+  const [sectorMsg,setSectorMsg]=useState(null);
   const pickKey=JSON.stringify(pick);
-  useEffect(()=>{   // the platform's pick arrived or changed (the map reloaded): show it
-    setChoice(pick?(pick.new?NEW_SECTOR:pick.sector||""):"");
+  useEffect(()=>{   // the platform's pick arrived or changed (the map reloaded): start from it
+    setChoice(pickChoice(pick));
     setNewName((pick&&pick.new&&pick.new.name)||""); setNewDef((pick&&pick.new&&pick.new.definition)||"");
   },[pickKey]);
   const [reviewing,setReviewing]=useState(false);
@@ -2794,28 +2810,34 @@ function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onRevi
     setReviewing(false);
   }
 
-  // Verify is verify (GHUS, 23 Nov 2026): one click saves the card to Compass, with
-  // nothing asked. The server fills the sector and records who verified. A card marked
-  // ready the old way is saved by the same Verify (29 Nov 2026: no separate state).
-  async function verify(){
+  // Verify (GHUS, 23 Nov 2026; sector step 14 Dec 2026): Verify opens a step on the card
+  // to confirm the sector; "Confirm and save" saves the card to Compass and records who
+  // verified. Without a sector list (it could not be read) Verify saves at once and the
+  // server picks the sector, as before. A card marked ready the old way is saved by the
+  // same Verify (29 Nov 2026: no separate state).
+  function verify(){
     if(reviewDisabled||reviewing) return;
     setConfirmReject(false);
+    if(choosing){ setSectorMsg(null); setConfirming(true); return; }
+    save();
+  }
+  async function save(){
+    if(reviewDisabled||reviewing) return;
     const adding=choosing&&choice===NEW_SECTOR;
-    if(adding&&(!newName.trim()||!newDef.trim())){
-      if(onError) onError("Give the new sector a name and a one-line definition, or pick a sector on the list.");
-      return;
-    }
-    // Without a sector list (it could not be read) the server picks, as before.
+    const missing=choosing&&otherMissing(choice,newName,newDef);
+    if(missing){ setSectorMsg(missing); return; }
     const sector=!choosing?"":adding?newName.trim():choice;
     setReviewing(true);
     try{
       const r=await fetch(`/api/map/${jobId}/save`,{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({records:[{name:ename(e),website:e.website||null,kind:e._entity_type||"actor",sector,
+          ...(choosing?{sector_confirmed:true}:{}),
           ...(adding?{new_sector_definition:newDef.trim()}:{})}],attest:true})});
       const d=await r.json();
       if(!r.ok) throw new Error(d.detail||"Could not save this result.");
+      setConfirming(false); setSectorMsg(null);
       onReviewed(d);
-    }catch(err){ if(onError) onError(err.message); }
+    }catch(err){ if(confirming) setSectorMsg(err.message); else if(onError) onError(err.message); }
     setReviewing(false);
   }
   const ready=e._review==="ready";
@@ -2847,19 +2869,32 @@ function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onRevi
         <${CardTags} e=${e}/>
       </div>
       ${!savedDone&&onReviewed&&html`<div class="mactions" data-needs="review.decide">
-          <button class="example" type="button" disabled=${reviewing||reviewDisabled||confirmReject}
+          <button class="example" type="button" disabled=${reviewing||reviewDisabled||confirmReject||confirming}
             title="Remove from this map for good" onClick=${()=>setConfirmReject(true)}>Reject</button>
-          <button class="example" type="button" disabled=${reviewing||reviewDisabled||confirmReject}
+          <button class="example" type="button" disabled=${reviewing||reviewDisabled||confirmReject||confirming}
             title=${parked?"Back to not reviewed":"Set aside to decide later; Ask can still find it"}
             onClick=${()=>review(parked?"unpark":"park")}>${parked?"Unpark":"Park"}</button>
-        <button class="example mprimary" type="button" disabled=${reviewing||reviewDisabled||confirmReject}
+        <button class="example mprimary" type="button" disabled=${reviewing||reviewDisabled||confirmReject||confirming}
           title="You checked it and its sources: save it to the Ecosystem Directory"
-          onClick=${verify}>${reviewing?html`<span class="spin"></span>`:"Verify"}</button>
+          onClick=${verify}>${reviewing&&!confirming?html`<span class="spin"></span>`:"Verify"}</button>
       </div>`}
     </div>
-    ${choosing&&html`<${SectorChoice} sectors=${sectors} pick=${pick} choice=${choice} setChoice=${setChoice}
-      newName=${newName} setNewName=${setNewName} newDef=${newDef} setNewDef=${setNewDef}
-      disabled=${reviewing||reviewDisabled} name=${ename(e)}/>`}
+    ${choosing&&!confirming&&html`<${SectorSuggestion} pick=${pick}/>`}
+    ${choosing&&confirming&&html`<div class="msector mconfirm" role="group" aria-label=${"Confirm the sector of "+ename(e)}>
+      <div class="msector-title">Confirm the sector before saving</div>
+      <${SectorChoice} sectors=${sectors} pick=${pick}
+        choice=${choice} setChoice=${v=>{setSectorMsg(null);setChoice(v);}}
+        newName=${newName} setNewName=${v=>{setSectorMsg(null);setNewName(v);}}
+        newDef=${newDef} setNewDef=${v=>{setSectorMsg(null);setNewDef(v);}}
+        disabled=${reviewing||reviewDisabled} name=${ename(e)}/>
+      ${sectorMsg&&html`<div class="whynot msector-def" role="alert">${sectorMsg}</div>`}
+      <div class="msector-row msector-actions">
+        <button class="example mprimary" type="button" disabled=${reviewing||reviewDisabled} onClick=${save}>
+          ${reviewing?html`<span class="spin"></span>`:"Confirm and save"}</button>
+        <button class="example" type="button" disabled=${reviewing}
+          onClick=${()=>{setSectorMsg(null);setConfirming(false);}}>Back</button>
+      </div>
+    </div>`}
     ${saved&&saved.outcome==="directory"&&onReviewed&&html`<${SavedSector} key=${saved.at+":"+(saved.sector||"")}
       e=${e} saved=${saved} sectors=${sectors} jobId=${jobId} onReviewed=${onReviewed} onError=${onError}
       disabled=${reviewDisabled}/>`}

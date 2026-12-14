@@ -53,6 +53,11 @@ _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 # ------------------------------------------------------------------------- card values
+
+def close_sector_note(typed: str, listed: str) -> str:
+    """A new sector typed on the card that the save matched to a listed one (14 Dec 2026)."""
+    return f"{typed} is close to {listed} on the sector list, so {listed} was used."
+
 def _text(value) -> str | None:
     text = " ".join(str(value if value is not None else "").split())
     return None if text.casefold() in NOT_FOUND else text
@@ -333,6 +338,8 @@ def save(picks: list[tuple[str, dict, str]], *, map_id: str, map_name: str) -> l
                     done = w.add_record(conn, who, card)
                     reason = f"New sector added to the list: {done['sector_new']}." \
                         if done.get("sector_new") else ""
+                    if done.get("sector_typed"):
+                        reason = close_sector_note(done["sector_typed"], done["sector"])
                 elif p["action"] == "fill":
                     done = w.fill_record(conn, who, p["match"]["entity_id"], card)
                     bits = ([f"filled: {', '.join(done['filled'])}"] if done["filled"] else []) + \
@@ -341,6 +348,9 @@ def save(picks: list[tuple[str, dict, str]], *, map_id: str, map_name: str) -> l
                             if done.get("sector_new") else [])
                     reason = f"Already in the Directory as {done['name']}" + \
                              (f" ({'; '.join(bits)})." if bits else "; nothing new to add.")
+                    if done.get("sector_typed"):
+                        reason += " " + close_sector_note(done["sector_typed"], done["sector_added"]
+                                                          or done["sector_typed"])
                 else:
                     done = w.hold_possible(conn, who, p["match"]["entity_id"], card, reason=p["reason"],
                                            run_id=run_id, run_item_id=run_item_id)
