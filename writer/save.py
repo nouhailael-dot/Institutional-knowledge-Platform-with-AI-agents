@@ -64,6 +64,9 @@ class Card:
     links: list[Link] = field(default_factory=list)
     source_ref: str | None = None           # map:<map id>, datafeed:<import id>...
     note: str | None = None                 # kept with the decision (which map, why)
+    # A sector a person added from the card (11 Dec 2026): ``sector`` is its name and this
+    # its one-line definition. Saving the card adds it to the sector list, approved.
+    sector_definition: str | None = None
 
     def name(self) -> str:
         return " ".join(str(self.columns.get(NAME_COLUMN[self.record_type]) or "").split())
@@ -106,6 +109,63 @@ def _sector_known(cur, sector: str | None) -> str | None:
     cur.execute("SELECT name FROM directory.sector WHERE lower(name) = lower(%s)", (sector,))
     row = cur.fetchone()
     return row["name"] if row else None
+
+
+def sector_key(name: str) -> str:
+    """A sector name as near-duplicates share it: case, "&" or "and", punctuation,
+    spacing and a plural "s" aside ("Finance and Investments" ~ "Finance & Investment")."""
+    words = " ".join(str(name or "").casefold().replace("&", " and ").split())
+    words = "".join(ch if ch.isalnum() or ch == " " else " " for ch in words).split()
+    return " ".join(w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w
+                    for w in words if w != "and")
+
+
+SECTOR_NAME_MAX, SECTOR_DEFINITION_MAX = 60, 400
+
+
+def _sector_for(cur, card: Card) -> tuple[str | None, str | None]:
+    """The sector the card is saved under, and the name of a sector this save added.
+
+    A sector on the list is used as it is. A new one (``card.sector_definition`` given, a
+    person added it on the card, 11 Dec 2026) is first matched to the list by
+    ``sector_key``: a near-duplicate uses the sector already there (a Suggested one is
+    approved by this save). Only when none matches is it added: Approved, "Added through
+    Compass", with its definition. Without a definition an unknown name is dropped, as
+    before: nothing is added to the list that a person did not confirm."""
+    known = _sector_known(cur, card.sector)
+    if card.sector_definition is None or not str(card.sector or "").strip():
+        return known, None
+    name = " ".join(str(card.sector).split())
+    definition = " ".join(str(card.sector_definition).split())
+    if len(name) > SECTOR_NAME_MAX:
+        raise WriterError(f"A sector name has at most {SECTOR_NAME_MAX} characters.")
+    if len(definition) > SECTOR_DEFINITION_MAX:
+        raise WriterError(f"A sector definition has at most {SECTOR_DEFINITION_MAX} characters.")
+    key = sector_key(name)
+    if not key:
+        raise WriterError("A new sector needs a name.")
+    cur.execute("SELECT name, status FROM directory.sector")
+    for row in cur.fetchall():
+        if sector_key(row["name"]) == key:
+            if row["status"] == "Suggested":
+                cur.execute("UPDATE directory.sector SET status = 'Approved' WHERE name = %s",
+                            (row["name"],))
+                return row["name"], row["name"]
+            return row["name"], None
+    if not definition:
+        raise WriterError(f"{name} is not on the sector list: write its one-line definition to add it.")
+    base = "".join(ch for ch in key.upper() if ch.isalnum())[:12] or "SECTOR"
+    code, n = base, 1
+    while True:
+        cur.execute("SELECT 1 FROM directory.sector WHERE code = %s", (code,))
+        if not cur.fetchone():
+            break
+        n += 1
+        code = f"{base}{n}"
+    # is_thematic: offered by Explore and Map, Discovery and the research like the others.
+    cur.execute("INSERT INTO directory.sector (code, name, description, is_thematic, status, created_from) "
+                "VALUES (%s, %s, %s, true, 'Approved', 'Added through Compass')", (code, name, definition))
+    return name, name
 
 
 def _add_sources(cur, record_id, sources: list[Source], run_id=None) -> int:
@@ -168,6 +228,13 @@ def add_import_source(conn, who: Who, *, title: str, run_id: str, file_path: str
         return str(cur.fetchone()["source_id"])
 
 
+def _with_new_sector(note: str | None, sector_new: str | None) -> str | None:
+    """The decision keeps that this save added a sector to the list (who: the decision's)."""
+    if not sector_new:
+        return note
+    return ((note + " ") if note else "") + f"New sector added to the list: {sector_new}."
+
+
 # --------------------------------------------------------------------------- new record
 def insert_record(cur, who: Who, card: Card, *, status: str = "Verified",
                   review_item_id: str | None = None, run_id: str | None = None) -> dict:
@@ -182,7 +249,7 @@ def insert_record(cur, who: Who, card: Card, *, status: str = "Verified",
         row = cur.fetchone()
         if row and row["region"]:
             columns["region"] = row["region"]
-    sector = _sector_known(cur, card.sector)
+    sector, sector_new = _sector_for(cur, card)
     if sector:
         if card.record_type == "organization":
             columns.setdefault("primary_sector", sector)
@@ -207,9 +274,11 @@ def insert_record(cur, who: Who, card: Card, *, status: str = "Verified",
     action = {"Verified": "Verify", "Parked": "Park"}.get(status)
     if action:
         decision_id = add_decision(cur, record_id=record_id, action=action, who=who,
-                                   notes=card.note, review_item_id=review_item_id)
+                                   notes=_with_new_sector(card.note, sector_new),
+                                   review_item_id=review_item_id)
     return {"record_id": str(record_id), "outcome": "added", "name": card.name(),
-            "sector": sector, "sources": sources, "links": links, "decision_id": decision_id}
+            "sector": sector, "sector_new": sector_new, "sources": sources, "links": links,
+            "decision_id": decision_id}
 
 
 def add_record(conn, who: Who, card: Card, *, status: str = "Verified",
@@ -236,7 +305,7 @@ def fill_into(cur, who: Who, record: dict, card: Card, *, decide: bool = True,
     current = cur.fetchone()
     wanted = {c: v for c, v in columns.items()
               if _empty(current.get(c)) and c != NAME_COLUMN[card.record_type]}
-    sector = _sector_known(cur, card.sector)
+    sector, sector_new = _sector_for(cur, card)
     sector_added = False
     if sector:
         listed = set(current.get(SECTOR_LIST[card.record_type]) or [])
@@ -256,13 +325,15 @@ def fill_into(cur, who: Who, record: dict, card: Card, *, decide: bool = True,
     decision_id = None
     if decide and (wanted or links):
         decision_id = add_decision(
-            cur, record_id=record["record_id"], action="Edit", who=who, notes=card.note,
+            cur, record_id=record["record_id"], action="Edit", who=who,
+            notes=_with_new_sector(card.note, sector_new),
             review_item_id=review_item_id,
             reason=("Filled from " + card.origin + ": " + ", ".join(sorted(wanted)) if wanted
                     else "Linked from " + card.origin))
     return {"record_id": str(record["record_id"]), "outcome": "filled", "name": record["name"],
             "filled": sorted(wanted), "sector_added": sector if sector_added else None,
-            "sources": sources, "links": links, "decision_id": decision_id}
+            "sector_new": sector_new, "sources": sources, "links": links,
+            "decision_id": decision_id}
 
 
 def fill_record(conn, who: Who, record_id: str, card: Card, *,
@@ -271,6 +342,48 @@ def fill_record(conn, who: Who, record_id: str, card: Card, *,
         require_permission(cur, who, "review.decide")
         return fill_into(cur, who, lock_record(cur, record_id), card,
                          review_item_id=review_item_id, run_id=run_id)
+
+
+# ----------------------------------------------------------------------- its sector
+def set_sector(conn, who: Who, record_id: str, sector: str | None,
+               definition: str | None = None) -> dict:
+    """Change the sector of a record already saved (the map card's Edit sector, 11 Dec 2026).
+
+    ``sector`` on the list, or a new one with its ``definition`` (added to the list,
+    approved, as on a card before Verify; a near-duplicate uses the listed sector).
+    Empty: no sector. An organization's Primary Sector; an event's or person's sectors.
+    One transaction, with an Edit decision naming what changed."""
+    with change(conn, who) as cur:
+        require_permission(cur, who, "records.edit")
+        record = lock_record(cur, record_id)
+        kind = record["record_type"]
+        if kind not in SECTOR_LIST:
+            raise WriterError(f"A {kind} has no sector to change here.")
+        name, sector_new = None, None
+        if str(sector or "").strip():
+            card = Card(record_type=kind, columns={NAME_COLUMN[kind]: record["name"]},
+                        sector=sector, sector_definition=definition)
+            name, sector_new = _sector_for(cur, card)
+            if not name:
+                raise WriterError(f"{' '.join(str(sector).split())} is not on the sector list: "
+                                  "add it as a new sector with its one-line definition.")
+            cur.execute("SELECT status FROM directory.sector WHERE name = %s", (name,))
+            if cur.fetchone()["status"] != "Approved":
+                raise WriterError(f"{name} is a suggested sector, not approved yet.")
+        column = "primary_sector" if kind == "organization" else "sectors"
+        value = name if kind == "organization" else ([name] if name else None)
+        cur.execute(sql.SQL("SELECT {} AS v FROM directory.{} WHERE record_id = %s").format(
+            sql.Identifier(column), sql.Identifier(kind)), (record["record_id"],))
+        if cur.fetchone()["v"] == value:
+            return {"record_id": str(record["record_id"]), "sector": name, "sector_new": None,
+                    "changed": [], "decision_id": None}
+        cur.execute(sql.SQL("UPDATE directory.{} SET {} = %s WHERE record_id = %s").format(
+            sql.Identifier(kind), sql.Identifier(column)), (value, record["record_id"]))
+        decision_id = add_decision(cur, record_id=record["record_id"], action="Edit", who=who,
+                                   reason="Changed: " + column,
+                                   notes=_with_new_sector(None, sector_new))
+    return {"record_id": str(record["record_id"]), "sector": name, "sector_new": sector_new,
+            "changed": [column], "decision_id": decision_id}
 
 
 # ------------------------------------------------------------------- possible duplicate
@@ -290,7 +403,8 @@ def hold_possible(conn, who: Who, other_record_id: str, card: Card, *, reason: s
             return {"outcome": "already_waiting", "review_item_id": str(waiting["review_item_id"]),
                     "name": card.name()}
         payload = {"name": card.name(), "record_type": card.record_type, "origin": card.origin,
-                   "source_ref": card.source_ref, "sector": card.sector, "reason": reason,
+                   "source_ref": card.source_ref, "sector": card.sector,
+                   "sector_definition": card.sector_definition, "reason": reason,
                    "note": card.note,
                    "columns": {k: (v.obj if isinstance(v, Jsonb) else v) for k, v in columns.items()},
                    "sources": [s.__dict__ for s in card.sources],

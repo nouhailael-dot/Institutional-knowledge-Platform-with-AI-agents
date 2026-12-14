@@ -109,6 +109,7 @@ def card_of(item: dict, columns: dict | None = None) -> save.Card:
         columns=dict(columns if columns is not None else p.get("columns") or {}),
         origin=p.get("origin") or "Updating agent",
         sector=p.get("sector"),
+        sector_definition=p.get("sector_definition"),
         sources=[save.Source(**{k: s.get(k) for k in ("url", "supports", "title")})
                  for s in p.get("sources") or [] if isinstance(s, dict) and s.get("url")],
         links=[save.Link(**{k: l[k] for k in ("type", "other_record_id", "outgoing", "role") if k in l})

@@ -227,6 +227,20 @@ def submit_entities_tool(entity_type: str, sectors: list[str] | None = None) -> 
     if entity_type == "event" and sectors:
         item = {**item, "properties": {**item["properties"], "sector": {
             **item["properties"]["sector"], "enum": [*sectors, "Not found"]}}}
+    if entity_type == "actor" and sectors:
+        # The sector list, and a new sector only when none fits (sectors document 2.4,
+        # 11 Dec 2026). A person confirms every sector on the card before Verify.
+        listed = "; ".join(sectors)
+        item = {**item, "properties": {
+            **item["properties"],
+            "sector": {"type": "string", "description":
+                f"Sectors on this list where the organization really works, main work first, "
+                f"separated by semicolons: {listed}. Only when no sector on the list fits its "
+                "main work, write a short new sector name first (a broad field such as "
+                "'Finance & Investment', never a topic or a technology)."},
+            "sector_definition": {"type": "string", "description":
+                "Only when the first sector is a new one, not on the list: one sentence saying "
+                "what belongs in that sector. Otherwise omit."}}}
     return {
         "name": "submit_entities",
         "description": "Report all entities found from this search. Call exactly once.",

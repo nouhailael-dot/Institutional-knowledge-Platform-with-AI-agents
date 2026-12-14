@@ -64,7 +64,8 @@ def main() -> None:
     os.environ["DATABASE_URL"] = new_url
     os.environ["DATABASE_SCHEMA"] = "directory"
     os.environ["MAP_RESEARCH_ENABLED"] = "false"
-    os.environ.setdefault("COMPASS_LOCAL_TEST_USER_ID", _the_one_active_account(new_url))
+    if not os.environ.get("COMPASS_LOCAL_TEST_USER_ID"):     # looked up only when not given
+        os.environ["COMPASS_LOCAL_TEST_USER_ID"] = _the_one_active_account(new_url)
     LOCAL_FILES.mkdir(parents=True, exist_ok=True)
     os.environ["MAP_RUN_DB"] = str(LOCAL_FILES / "runs.sqlite3")
     os.environ["REVIEW_STORE_DB"] = str(LOCAL_FILES / "review.sqlite3")

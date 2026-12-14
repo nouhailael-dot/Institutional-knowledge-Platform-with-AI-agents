@@ -7,6 +7,21 @@ and checked. New points are added at the end of their section.
 Owners: **N** Nouhaila (Explore and Map, platform), **I** Ismail (Data Feed, web
 agent, backend), **G** a GHUS decision.
 
+**Status on 14 Dec 2026.** 33 done, 149 open. Since 11 Dec:
+
+- **Done:** migrations 011 to 016 on the new database (sector list, parent links, review
+  kinds, origin labels, GHUS Notes for people and events, Data Feed storage); 13 items
+  ticked below.
+- **In progress:**
+  - the sector on map cards, built 11 Dec and not committed: shown before Verify, Edit
+    sector afterwards, new sectors added to the list
+  - Ask's document index rebuild
+  - the origin labels on the page
+  - the Data Feed storage key on the server
+  - the Mehdi hosting email
+- **Still open from 11 Dec:** 014 to 016's rollback file names, and the writer tests'
+  leftover sectors in the test database.
+
 ---
 
 ## Database
@@ -28,14 +43,16 @@ agent, backend), **G** a GHUS decision.
 - [ ] **2 Dec 2026** - Event data fields with no column: Registration deadline,
       Audience, Speakers, Agenda, Participating organizations, and the organizer's
       status (Postponed, Cancelled, Unannounced). N
-- [ ] **2 Dec 2026** - The free event/people Sector won't group in the Directory's
+- [x] **2 Dec 2026** - The free event/people Sector won't group in the Directory's
       sector filter until it is matched to the sector table. G
+      *Done 11 Dec: migration 011, event and person sectors take listed sectors only.*
 
 ## Explore and Map agent vs the data-fields document (events)
 
 - [ ] **2 Dec 2026** - Sector: the Map takes one sector from the database's list; the
       document asks for a free one or two. Decide together with the organizations'
       Primary Sector. G
+      *In progress 14 Dec: a map card now shows its sector before Verify, and the person keeps it, picks another or adds a new one with its definition (built 11 Dec, not committed). Other Sectors on the card not built.*
 - [ ] **2 Dec 2026** - Description: the Map asks for 2 to 4 sentences, the document 4
       to 6. N
 - [ ] **2 Dec 2026** - Dates: the document says MM/DD/YYYY; the Map, its date code
@@ -89,8 +106,9 @@ agent, backend), **G** a GHUS decision.
       are not listed; set by the platform. G
 - [ ] **2 Dec 2026** - Startup: TRL is back, though TRL was removed on 24 Nov and its
       column deleted (770). G
-- [ ] **2 Dec 2026** - Primary Sector reuses the sector list; events and people use a
+- [x] **2 Dec 2026** - Primary Sector reuses the sector list; events and people use a
       free sector. One rule for all three. G
+      *Done 11 Dec: migration 011, all three take sectors from the list.*
 - [ ] **2 Dec 2026** - Networks with several sites: Architecture V2 makes each site its
       own linked record; the spreadsheet puts them in Other Locations. G
 - [ ] **2 Dec 2026** - Startup: Founding Location says "leave it empty, not not_found",
@@ -213,6 +231,7 @@ agent, backend), **G** a GHUS decision.
       new schema is exposed to that API at all. N + I
 - [ ] **2 Dec 2026** - Moving the Data Feed's files to Supabase Storage needs a Storage key
       on Render, which today has only `DATABASE_URL`, the AI keys and the data folder. N
+      *In progress: the code reads `DATAFEED_STORAGE_URL` / `_KEY` (Ismail, 11 Dec); the key is not yet on the server.*
 - [ ] **2 Dec 2026** - To rebuild on the new tables: the `vector` extension and Ask's
       embedding index, and today's 161 indexes and 709 foreign-key, check and unique
       constraints (only those the new tables need). N + I
@@ -241,14 +260,16 @@ organizations 75 light + 37 deep, events 27, people 18). Found while starting th
 
 ## Reference lists for the new database (checked 3 Dec 2026; 003 applied the same day, sectors left for later)
 
-- [ ] **3 Dec 2026** - Sector names differ between the field definitions and the live
+- [x] **3 Dec 2026** - Sector names differ between the field definitions and the live
       `sector` table: the organization definition says "Healthcare" is Health, while the
       event and people definitions use "Healthcare" and the live table says "Healthcare";
       the definitions say "Energy", the live table says "Energy Transition". One spelling
       must be chosen before the new `sector` list is filled. N
+      *Done 11 Dec: migration 011 names them Energy, Health and AI & Data (meeting of 8 Dec).*
 - [ ] **3 Dec 2026** - "Artificial Intelligence" and "Sustainability" are live sectors,
       but the definitions say a sector is a field, not a subject; they may be topics. The
       examples "Finance" and "Education" are not on the live list. N
+      *In progress: 011 added Finance & Investment and Chemistry; Sustainability stays, not a priority, until its records are reassessed; Education is not on the list.*
 - [x] **3 Dec 2026** - The live `actor_category_type_definition` has 106 types, of which
       37 are old inactive ones (e.g. "Testbed", "Health system"); only the 69 active ones,
       which match the field definitions, went into the new `category_type` (migration 003). N
@@ -357,6 +378,7 @@ organizations 75 light + 37 deep, events 27, people 18). Found while starting th
 - [ ] **4 Dec 2026** - The new `record.origin` list says "Imported", but on 2 Dec the team
       renamed the three sources: Data Feed, Explore and Map, **Original Mapping**. The list
       should say "Original Mapping" (a small migration, before the real load). N
+      *In progress: migration 014 (Ismail, 11 Dec) added Monitor and Update, Hub detection, Updating agent and Manual, and kept "Imported" for the original mapping. The name the page shows is still to change (next item).*
 - [ ] **4 Dec 2026** - The 48 hubs are all from the original mapping and none is marked
       approved in the live database (`approved_at` empty); the sample copies them as
       "Approved" so the Directory shows them. To confirm for the real load. N
@@ -386,9 +408,10 @@ organizations 75 light + 37 deep, events 27, people 18). Found while starting th
 
 ## Ecosystem Directory on the new database (4 Dec 2026, branch new-database)
 
-- [ ] **4 Dec 2026** - People and events have no GHUS Notes column in the new tables (only
+- [x] **4 Dec 2026** - People and events have no GHUS Notes column in the new tables (only
       organizations have `ghus_notes`; events have the four GHUS event-note fields). The
       Directory's notes box for a person or an event shows empty and cannot be saved. N
+      *Done 11 Dec: migration 015 (Ismail); the Directory's GHUS Notes box saves for organizations, events and people.*
 - [ ] **4 Dec 2026** - The Directory buttons record who decided (`decision.by_user_id`, required):
       they cannot work on the new database until people have accounts there (`app_user`,
       linked to the new project's Supabase Auth). N
@@ -398,6 +421,7 @@ organizations 75 light + 37 deep, events 27, people 18). Found while starting th
 - [ ] **4 Dec 2026** - The page still shows two origin labels ("AI mapped", "Imported"): Data
       Feed records show as "Imported". The 2 Dec names (Data Feed, Explore and Map, Original
       Mapping) are a page change still to make. N
+      *Still open 14 Dec: the database has the labels since 014; `frontend/index.html` and `src/browse.py` still show "AI mapped" / "Imported".*
 - [ ] **4 Dec 2026** - Ismail pushed 2 Data Feed commits to GitHub `main` on 3 Dec
       (`1cf9171`, `3d10b60`) that are not in this computer's `main` or the `new-database`
       branch. No file overlaps with the branch; pull them before the next merge of `main`
@@ -443,9 +467,10 @@ or only part of one:
 
 ## Monitor and Update, Review Results (traced 4 Dec 2026, docs/NEW_DATABASE_PAGE_BY_PAGE.md part 2)
 
-- [ ] **4 Dec 2026** - The new `review_item` kinds (New record, New value, Possible duplicate,
+- [x] **4 Dec 2026** - The new `review_item` kinds (New record, New value, Possible duplicate,
       Category doubt, Hub proposal) miss four of Review Results' card kinds: a link between
       organizations, hub membership, a location that could not be placed, "please verify". N
+      *Done 11 Dec: migration 013 (Ismail) adds the Proposal kind: a link, a hub membership, a location or "please verify".*
 - [ ] **4 Dec 2026** - Monitor and Update's one-organization checks keep their pages and
       results as files on the server's disk (`agents/runs/actor-updates`), like the maps and
       Review's SQLite store: a third place outside the database. N
@@ -459,6 +484,7 @@ or only part of one:
 - [ ] **4 Dec 2026** - Data Feed keeps every original file, the "organizations not in the
       directory" list and the Complete and Update logs on the server's disk (`.datafeed/`);
       Render empties it on redeploy, so Import History's file download can already be lost. N
+      *In progress: migration 016 (bucket `datafeed-originals`) and `src/datafeed/originals.py` (Ismail, 11 Dec) also keep the file in Storage, once `DATAFEED_STORAGE_*` is set on the server.*
 - [ ] **4 Dec 2026** - New database: `run_item.outcome` has no way to tell "added as new" from
       "matched an existing record" (both `Saved`), nor `Withdrawn`; Import History needs both. N
 - [ ] **4 Dec 2026** - Dashboard's Directory activity and spending match people by a typed name
@@ -467,17 +493,21 @@ or only part of one:
 
 ## "Compass: sectors and mapping the same organization twice" (Zahra, 6 Dec 2026) vs the new database (checked 7 Dec 2026)
 
-- [ ] **7 Dec 2026** - Sector names conflict: the document's 7 UM6P Priority Sectors (Agriculture,
+- [x] **7 Dec 2026** - Sector names conflict: the document's 7 UM6P Priority Sectors (Agriculture,
       Water, Energy, AI & Data, Mining, Specialty Chemicals, Health) vs migration 005's 8
       (Energy Transition, Healthcare, Artificial Intelligence, and Sustainability, which the
       document does not have). N
-- [ ] **7 Dec 2026** - The document says records point to sectors by link, never by typed name;
+      *Done 11 Dec: migration 011, the 7 priority sectors plus Chemistry and Finance & Investment; Sustainability stays, not a priority, until reassessed.*
+- [x] **7 Dec 2026** - The document says records point to sectors by link, never by typed name;
       the new database stores `primary_sector` / `other_sectors` as text (decision of 3 Dec). N
+      *Done 11 Dec: migration 011, Primary Sector is held by a foreign key; the sector lists accept listed sectors only and follow a renamed sector.*
 - [ ] **7 Dec 2026** - `organization.other_sectors` says "up to two more"; the document says no
       fixed limit. The `primary_sector` comment says to write a new name freely; the document
       says Suggested, approved by a person. N
-- [ ] **7 Dec 2026** - `sector` has no Definition / Examples included / Belongs elsewhere /
+      *In progress: 011 adds the Suggested status, and the map card now lets a person approve, change or add the sector before it is saved (11 Dec, not committed). The column comments are still to check.*
+- [x] **7 Dec 2026** - `sector` has no Definition / Examples included / Belongs elsewhere /
       Status (Approved, Suggested) / Created from. N
+      *Done 11 Dec: migration 011.*
 - [ ] **7 Dec 2026** - Sector boxes: the document puts every field whose answer depends on the
       mapped sector in a per-sector box that maps add to; the new database keeps them as single
       columns on `organization` (Match Reason, Current Activities, Technical Focus, the
@@ -496,13 +526,15 @@ or only part of one:
       list sectors only. N
 - [ ] **8 Dec 2026** - `event.sectors` and `person.sectors` comments still suggest names off the
       list ("Healthcare", "Finance", "Education"). N
+      *In progress: since 011 those names are refused; the comments themselves are still to update.*
 - [ ] **8 Dec 2026** - `organization.topics` is "from the organization's own programs, not the
       search that found it"; the meeting's highlighted topics are what it was mapped for: two
       different things, only one column. N
 - [ ] **8 Dec 2026** - `request` / `run` have no sector or topic column (only `scope` jsonb), yet
       parent pages group children by the sector of the map that found them. N
-- [ ] **8 Dec 2026** - Parent stored twice: `organization.parent_organization` (text) and
+- [x] **8 Dec 2026** - Parent stored twice: `organization.parent_organization` (text) and
       `relationship` type `unit of`. The parent pages need the link; the text can disagree. N
+      *Done 11 Dec: migration 012 makes the unit of link from Parent Organization by rule (`set_from_field`), so the two stay together.*
 - [ ] **8 Dec 2026** - The live database's duplicate check treats a different sector as a new
       organization (promote.py sector test), so the live data and spreadsheets may hold one
       organization several times by sector: merge before the load. The new database's
@@ -511,11 +543,13 @@ or only part of one:
       organization only"; Ismail's enrichment prompts must follow 7 Dec. I
 - [ ] **8 Dec 2026** - Pausing Render takes the live platform offline (team logins, the pilot)
       until the hosting email to Mehdi is answered. N
+      *In progress: the hosting email to Mehdi was finalized 11 Dec (with Ismail's $18 Render charge); to send.*
 - [ ] **8 Dec 2026** - `directory.role` is empty in the new database (002 created it, no
       migration fills it), and `app_user.role` must name a role: no account row can be added
       until admin / editor / viewer are loaded. N
-- [ ] **8 Dec 2026** - Review kinds: "link to this parent?" (parents added later) has no
+- [x] **8 Dec 2026** - Review kinds: "link to this parent?" (parents added later) has no
       `review_item.kind` either; add it with the four missing kinds (open since 4 Dec). N
+      *Done 11 Dec: migration 013, a Proposal of kind link.*
 - [x] **8 Dec 2026** - The writer is not wired to the pages yet, and a value the database
       refuses comes back as a database error. Done 8 Dec: routes on the writer, refusals as
       sentences. N
@@ -537,6 +571,7 @@ or only part of one:
 - [ ] **8 Dec 2026** - Not on the new database yet (errors or empty when run locally on it):
       Dashboard (directory activity reads `review_admission_decision`), Monitor and Update
       (discovery requests), Review Results, Data Feed imports, Explore and Map Save. N
+      *In progress: Explore and Map Save and Review Results' decisions go through the writer since 9-11 Dec; Dashboard, Monitor and Update and Data Feed imports not rechecked.*
 - [x] **8 Dec 2026** - Directory buttons tested on the new database (browser + routes). Fixed:
       (1) people and events showed a GHUS Notes box they cannot save - hidden; (2) event lists
       shown with ";" but split on "," - now ";" first, sponsors only ";"; (3) Frequency offered
@@ -585,6 +620,7 @@ or only part of one:
       this topic, and lets it join a hub" (the old flow). On the new database Verify only saves
       the record; the sentence should say so (`frontend/review.js`, shared with the live
       platform, so a wording for both). N
+      *Still open 14 Dec: the sentence is in `frontend/labels.js:297`, not `review.js`.*
 - [ ] **9 Dec 2026** - Review on the new database still offers Park on a card already parked
       (it answers "already parked") and the Edit form on it (refused: edit it in the
       Directory). Hiding both for a parked card is a page change (`frontend/review.js`). N
@@ -603,11 +639,24 @@ or only part of one:
 - [x] **11 Dec 2026** - Ask's router (`src/router.py`) lists the old sector names; after migration
       010 (sector list) Energy / Health / AI & Data questions would find nothing. Fixed 11 Dec:
       it reads `directory.sector`. Ask's document index still needs a rebuild once 011 is applied. N
-- [ ] **11 Dec 2026** - The decision log said our 010 (run_item outcomes) was "waiting for your yes";
+      *In progress: 011 was applied 11 Dec; Ask's document index has not been rebuilt yet.*
+- [x] **11 Dec 2026** - The decision log said our 010 (run_item outcomes) was "waiting for your yes";
       the new project's ledger shows it applied on 9 Dec. N
+      *Done 11 Dec: the decision log now says 010 was applied 9 Dec.*
 - [ ] **11 Dec 2026** - Migrations 014, 015 and 016 (Ismail, applied 11 Dec) name the wrong rollback
       file in their header: "rollback/013_origin_labels.sql", "rollback/014_ghus_notes_people_events.sql",
       "rollback/015_datafeed_storage.sql"; the files are 014, 015 and 016. Comments only. N
+      *Still open 14 Dec. I.*
 - [ ] **11 Dec 2026** - 013 was applied twice-over in intent: Ismail applied 013-016 at 17:24 UTC,
       15 minutes after our 012, while 013 was waiting for Nouhaila's yes here. No harm (same SHA-256
       as the reviewed file), but the two of us applied to the new project without telling each other. N
+- [x] **11 Dec 2026** - `scripts/run_new_database_local.py` looked up "the one active account" even
+      when COMPASS_LOCAL_TEST_USER_ID was set, so it could not run on a database with several accounts.
+      Fixed 11 Dec: the lookup runs only when the setting is not given. N
+- [ ] **11 Dec 2026** - The writer tests add sectors to the throwaway test database and never remove them
+      (`Space Industry <tag>`, `Ocean Economy <tag>`); they pile up in its sector list until it is rebuilt.
+      Test database only. N
+- [ ] **11 Dec 2026** - A map card whose research named no sector still gets the map request's sector as
+      its suggestion (e.g. "Water" for "Map water and space organizations"): the old automatic pick.
+      Now visible on the card before Verify, so the person can change it. N
+      *In progress: visible and changeable on the card (not committed); a better default is still to decide.*

@@ -102,6 +102,86 @@ class MapSaveTests(unittest.TestCase):
         again = mw.save([("actor", self.card(), "Water")], map_id="m4", map_name="Water map")[0]
         self.assertIn("nothing new to add", again["reason"])
 
+    # ---- the card's sector (11 Dec 2026): a new sector the person confirmed
+    def sector_row(self, name):
+        return self.get("SELECT status, created_from, is_thematic, description FROM directory.sector "
+                        "WHERE name=%s", name)
+
+    def test_a_new_sector_confirmed_on_the_card_joins_the_list_approved_with_the_record(self):
+        name = f"Space Industry {self.tag[:8]}"
+        out = mw.save([("actor", self.card(), name, "Launch, satellites and space services.")],
+                      map_id="m10", map_name="Space map")[0]
+        self.assertEqual(out["outcome"], "directory")
+        self.assertEqual((out["saved_as"], out["sector"]), ("new", name))   # the card says where it went
+        self.assertIn(f"New sector added to the list: {name}", out["reason"])
+        self.assertEqual(self.sector_row(name),
+                         ("Approved", "Added through Compass", True, "Launch, satellites and space services."))
+        self.assertEqual(self.get("SELECT primary_sector FROM directory.organization WHERE record_id=%s",
+                                  out["record_id"])[0], name)
+        self.assertIn(f"New sector added to the list: {name}",
+                      self.get("SELECT notes FROM directory.decision WHERE record_id=%s", out["record_id"])[0])
+
+    def test_a_near_duplicate_of_a_listed_sector_uses_the_listed_one(self):
+        before = self.get("SELECT count(*) FROM directory.sector")[0]
+        out = mw.save([("actor", self.card(), "finance and investments", "Banks and funds.")],
+                      map_id="m11", map_name="x")[0]
+        self.assertEqual(self.get("SELECT primary_sector FROM directory.organization WHERE record_id=%s",
+                                  out["record_id"])[0], "Finance & Investment")
+        self.assertEqual(self.get("SELECT count(*) FROM directory.sector")[0], before)
+        self.assertNotIn("New sector", out["reason"])
+
+    def test_a_new_sector_needs_its_definition_and_an_unconfirmed_name_is_never_added(self):
+        name = f"Robotics {self.tag[:8]}"
+        refused = mw.save([("actor", self.card(), name, "")], map_id="m12", map_name="x")[0]
+        self.assertEqual(refused["outcome"], "not_saved")
+        self.assertIn("definition", refused["reason"])
+        dropped = mw.save([("actor", self.card(), name)], map_id="m13", map_name="x")[0]
+        self.assertEqual(dropped["outcome"], "directory")
+        self.assertIsNone(self.sector_row(name))
+        self.assertIsNone(self.get("SELECT primary_sector FROM directory.organization WHERE record_id=%s",
+                                   dropped["record_id"])[0])
+
+    def test_a_suggested_sector_confirmed_on_a_card_is_approved(self):
+        name = f"Ocean Economy {self.tag[:8]}"
+        self.db.execute("INSERT INTO directory.sector (code, name, status, is_thematic) "
+                        "VALUES (%s, %s, 'Suggested', true)", ("OCEAN" + self.tag[:6].upper(), name))
+        out = mw.save([("actor", self.card(), name.upper(), "The ocean economy.")], map_id="m14", map_name="x")[0]
+        self.assertEqual(self.sector_row(name)[0], "Approved")
+        self.assertEqual(self.get("SELECT primary_sector FROM directory.organization WHERE record_id=%s",
+                                  out["record_id"])[0], name)
+
+    def test_an_organization_already_there_gets_the_new_sector_in_other_sectors(self):
+        rid = self.org(f"Prairie Soil Lab {self.tag}", f"https://soil{self.tag}.org", primary_sector="Agriculture")
+        name = f"Space Industry {self.tag[:8]}"
+        out = mw.save([("actor", self.card(), name, "Launch and satellites.")], map_id="m15", map_name="x")[0]
+        self.assertEqual(out["record_id"], rid)
+        self.assertEqual((out["saved_as"], out["sector"]), ("existing", name))
+        self.assertIn(f"new sector added to the list: {name}", out["reason"])
+        self.assertEqual(self.get("SELECT primary_sector, other_sectors FROM directory.organization "
+                                  "WHERE record_id=%s", rid), ("Agriculture", [name]))
+
+    def test_a_saved_records_sector_is_changed_to_a_listed_or_a_new_one(self):
+        from writer import Who
+        from writer.save import set_sector
+        rid = mw.save([("actor", self.card(), "Water")], map_id="m16", map_name="x")[0]["record_id"]
+        conn = psycopg.connect(URL)
+        self.addCleanup(conn.close)
+        who = Who.person(self.user)
+        listed = set_sector(conn, who, rid, "agriculture")
+        self.assertEqual((listed["sector"], listed["sector_new"], listed["changed"]), ("Agriculture", None, ["primary_sector"]))
+        name = f"Space Robotics {self.tag[:8]}"
+        with self.assertRaises(Exception) as refused:
+            set_sector(conn, who, rid, name)                       # a new name needs its definition
+        self.assertIn("definition", str(refused.exception))
+        added = set_sector(conn, who, rid, name, "Robots built for work in space.")
+        self.assertEqual((added["sector"], added["sector_new"]), (name, name))
+        self.assertEqual(self.sector_row(name)[:2], ("Approved", "Added through Compass"))
+        self.assertEqual(self.get("SELECT primary_sector FROM directory.organization WHERE record_id=%s", rid)[0], name)
+        self.assertEqual(set_sector(conn, who, rid, name)["changed"], [])       # nothing to change
+        cleared = set_sector(conn, who, rid, None)
+        self.assertIsNone(cleared["sector"])
+        self.assertIsNone(self.get("SELECT primary_sector FROM directory.organization WHERE record_id=%s", rid)[0])
+
     def test_a_possible_duplicate_is_held_for_review_once(self):
         other = self.org(f"Prairie Soil Laboratory {self.tag}x", None)
         card = self.card(name=f"Prairie Soil Laboratory {self.tag}", website="")
@@ -304,3 +384,12 @@ class MapSaveTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SectorKeyTests(unittest.TestCase):
+    def test_near_duplicate_names_share_a_key(self):
+        from writer.save import sector_key
+        self.assertEqual(sector_key("Finance & Investment"), sector_key("finance and  investments"))
+        self.assertEqual(sector_key("AI & Data"), sector_key("AI and Data"))
+        self.assertNotEqual(sector_key("Chemistry"), sector_key("Specialty Chemicals"))
+        self.assertEqual(sector_key("Business"), "business")          # "ss" is not a plural

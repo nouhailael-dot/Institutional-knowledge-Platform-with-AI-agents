@@ -171,7 +171,9 @@ ROUTE_POLICY: list[Rule] = [
             # Rejecting a Deep Pull in Review: nothing of it is written (7 Dec 2026).
             "POST /api/discovery/actor-checks/{check_id}/reject",
             "POST /api/map/{job_id}/review", "POST /api/map/{job_id}/save",
-            "POST /api/map/{job_id}/save-check"),
+            "POST /api/map/{job_id}/save-check",
+            # The card's Edit sector after Verify (11 Dec 2026); the writer also needs records.edit.
+            "POST /api/map/{job_id}/saved-sector"),
     # Data Feed
     *_rules("datafeed.import",
             "GET /api/datafeed/catalog", "GET /api/datafeed/example-import.xlsx",

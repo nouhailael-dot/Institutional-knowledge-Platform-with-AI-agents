@@ -812,6 +812,18 @@
   .mcard .mtags{margin:10px 0 0}
   .mcard .mtag{background:var(--slate-soft);color:var(--ink);font-weight:500;font-size:13px;border-radius:6px;padding:3px 10px}
   .mcard .mactions{flex:none;display:flex;gap:8px;align-items:center}
+  /* The card's sector before Verify (11 Dec 2026). */
+  .msector{margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px}
+  .msector-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+  .msector-k{font-weight:650;font-size:14px}
+  .msector-row select{max-width:280px}
+  .msector-new{display:grid;gap:6px;margin-top:8px}
+  .msector-new textarea{resize:vertical}
+  .msector-def{margin:6px 0 0}
+  .msaved{background:var(--surface-2,rgba(46,125,50,.05))}
+  .msaved .msector-row>span:first-child{font-size:14px}
+  .msector .example.mprimary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:650}
+  .msector .example.mprimary:disabled{opacity:.5}
   .mcard .mactions .example{padding:8px 16px;font-size:14px;color:var(--ink);border-color:var(--line)}
   .mcard .mactions .example.mprimary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:650}
   .mcard .mactions .example.mprimary:hover{background:var(--accent-2);color:#fff}
@@ -2650,8 +2662,113 @@ function SavedMaps({maps,value,disabled,onPick,cls}){
   </div>`;
 }
 
-function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onReviewed,reviewDisabled}){
+// The card's sector before Verify (11 Dec 2026): the platform's pick is shown, never
+// saved unseen. The person keeps it, picks another sector on the list, or adds a new
+// sector with its one-line definition (the research's own draft when it named one).
+const NEW_SECTOR="__new";
+function SectorChoice({sectors,pick,choice,setChoice,newName,setNewName,newDef,setNewDef,disabled,name}){
+  const chosen=sectors.find(s=>s.name===choice);
+  const suggested=!!pick&&(pick.new?choice===NEW_SECTOR:(!!pick.sector&&choice===pick.sector));
+  return html`<div class="msector">
+    <label class="msector-row">
+      <span class="msector-k">Sector</span>
+      <select class="field" value=${choice} disabled=${disabled} aria-label=${"Sector for "+name}
+        onChange=${ev=>setChoice(ev.target.value)}>
+        <option value="">No sector yet</option>
+        ${sectors.map(s=>html`<option key=${s.name} value=${s.name}>${s.name}</option>`)}
+        <option value=${NEW_SECTOR}>New sector…</option>
+      </select>
+      ${suggested&&html`<span class="chip slate">Suggested</span>`}
+    </label>
+    ${choice===NEW_SECTOR?html`<div class="msector-new">
+        <input class="field" type="text" maxlength="60" placeholder="Name of the new sector"
+          aria-label="Name of the new sector" value=${newName} disabled=${disabled}
+          onInput=${ev=>setNewName(ev.target.value)}/>
+        <textarea class="field" rows="2" maxlength="400" placeholder="One-line definition: what belongs in this sector"
+          aria-label="Definition of the new sector" value=${newDef} disabled=${disabled}
+          onInput=${ev=>setNewDef(ev.target.value)}></textarea>
+        <div class="hint" style=${{margin:0}}>Verify adds this sector to the sector list for everyone.</div>
+      </div>`
+      :chosen&&chosen.definition?html`<div class="hint msector-def">${chosen.definition}</div>`
+      :!choice?html`<div class="hint msector-def">Saved with no sector; it can be added later under Edit.</div>`:null}
+  </div>`;
+}
+
+// After Verify (11 Dec 2026): under which sector the card was saved, and, for a record
+// the map added, Edit to change it (a sector on the list, through the Directory's Edit).
+function SavedSector({e,saved,sectors,jobId,onReviewed,onError,disabled}){
+  const [editing,setEditing]=useState(false);
+  const [value,setValue]=useState(saved.sector||"");
+  const [newName,setNewName]=useState("");
+  const [newDef,setNewDef]=useState("");
   const [busy,setBusy]=useState(false);
+  const [failed,setFailed]=useState(null);
+  const adding=value===NEW_SECTOR;
+  const isNew=saved.saved_as==="new";
+  const added=/New sector added to the list/i.test(saved.reason||"");
+  async function save(){
+    if(adding&&(!newName.trim()||!newDef.trim())){
+      setFailed("Write the new sector's name and its one-line definition.");
+      return;
+    }
+    setBusy(true);
+    try{
+      const r=await fetch(`/api/map/${jobId}/saved-sector`,{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({name:ename(e),website:e.website||null,kind:e._entity_type||"actor",
+          sector:adding?newName.trim():value,...(adding?{new_sector_definition:newDef.trim()}:{})})});
+      const d=await r.json();
+      if(!r.ok) throw new Error(d.detail||"Could not change the sector.");
+      setFailed(null); setEditing(false); onReviewed(d);
+    }catch(err){ setFailed(err.message); }   // shown on the card, where the person is looking
+    setBusy(false);
+  }
+  if(!("saved_as" in saved)) return null;       // saved before 11 Dec: nothing recorded
+  return html`<div class="msector msaved">
+    ${!editing?html`<div class="msector-row">
+        <span>✓ ${isNew?"Saved to the Directory":"Already in the Directory"}${saved.sector
+          ?html` ${isNew?"under":"; sector added:"} <strong>${saved.sector}</strong>`:isNew?" with no sector":""}.</span>
+        ${isNew&&sectors.length>0&&html`<button class="example" type="button" disabled=${disabled}
+          onClick=${()=>{setValue(saved.sector||"");setNewName("");setNewDef("");setFailed(null);setEditing(true);}}>Edit sector</button>`}
+      </div>
+      ${added&&html`<div class="hint msector-def">${saved.sector} was added to the sector list.</div>`}
+      ${!isNew&&saved.reason&&html`<div class="hint msector-def">${saved.reason}</div>`}`
+    :html`<div class="msector-row">
+        <span class="msector-k">Sector</span>
+        <select class="field" value=${value} disabled=${busy} aria-label=${"Sector for "+ename(e)}
+          onChange=${ev=>setValue(ev.target.value)}>
+          <option value="">No sector yet</option>
+          ${sectors.map(s=>html`<option key=${s.name} value=${s.name}>${s.name}</option>`)}
+          <option value=${NEW_SECTOR}>New sector…</option>
+        </select>
+        <button class="example mprimary" type="button" disabled=${busy||(!adding&&value===(saved.sector||""))} onClick=${save}>
+          ${busy?html`<span class="spin"></span>`:"Save"}</button>
+        <button class="example" type="button" disabled=${busy} onClick=${()=>{setFailed(null);setEditing(false);}}>Cancel</button>
+      </div>
+      ${adding&&html`<div class="msector-new">
+        <input class="field" type="text" maxlength="60" placeholder="Name of the new sector"
+          aria-label="Name of the new sector" value=${newName} disabled=${busy}
+          onInput=${ev=>setNewName(ev.target.value)}/>
+        <textarea class="field" rows="2" maxlength="400" placeholder="One-line definition: what belongs in this sector"
+          aria-label="Definition of the new sector" value=${newDef} disabled=${busy}
+          onInput=${ev=>setNewDef(ev.target.value)}></textarea>
+      </div>`}
+      ${failed?html`<div class="whynot msector-def" role="alert">${failed}</div>`
+        :html`<div class="hint msector-def">${adding?"Saving adds this sector to the sector list for everyone and changes the record in the Directory."
+          :"Changes the record in the Directory."}</div>`}`}
+  </div>`;
+}
+
+function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onReviewed,reviewDisabled,sectors=[]}){
+  const [busy,setBusy]=useState(false);
+  const pick=e._sector_pick||null;
+  const [choice,setChoice]=useState(pick?(pick.new?NEW_SECTOR:pick.sector||""):"");
+  const [newName,setNewName]=useState((pick&&pick.new&&pick.new.name)||"");
+  const [newDef,setNewDef]=useState((pick&&pick.new&&pick.new.definition)||"");
+  const pickKey=JSON.stringify(pick);
+  useEffect(()=>{   // the platform's pick arrived or changed (the map reloaded): show it
+    setChoice(pick?(pick.new?NEW_SECTOR:pick.sector||""):"");
+    setNewName((pick&&pick.new&&pick.new.name)||""); setNewDef((pick&&pick.new&&pick.new.definition)||"");
+  },[pickKey]);
   const [reviewing,setReviewing]=useState(false);
   // In-card confirmation: browser pop-ups (confirm()) are closed automatically in
   // some browsers, which silently cancelled every Reject.
@@ -2680,10 +2797,18 @@ function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onRevi
   async function verify(){
     if(reviewDisabled||reviewing) return;
     setConfirmReject(false);
+    const adding=choosing&&choice===NEW_SECTOR;
+    if(adding&&(!newName.trim()||!newDef.trim())){
+      if(onError) onError("Give the new sector a name and a one-line definition, or pick a sector on the list.");
+      return;
+    }
+    // Without a sector list (it could not be read) the server picks, as before.
+    const sector=!choosing?"":adding?newName.trim():choice;
     setReviewing(true);
     try{
       const r=await fetch(`/api/map/${jobId}/save`,{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({records:[{name:ename(e),website:e.website||null,kind:e._entity_type||"actor",sector:""}],attest:true})});
+        body:JSON.stringify({records:[{name:ename(e),website:e.website||null,kind:e._entity_type||"actor",sector,
+          ...(adding?{new_sector_definition:newDef.trim()}:{})}],attest:true})});
       const d=await r.json();
       if(!r.ok) throw new Error(d.detail||"Could not save this result.");
       onReviewed(d);
@@ -2692,6 +2817,7 @@ function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onRevi
   }
   const ready=e._review==="ready";
   const saved=e._db_save||null, savedDone=!!saved&&saved.outcome!=="not_saved";
+  const choosing=!savedDone&&!!onReviewed&&!!pick&&sectors.length>0;
 
   const badge = j && j.relevance_score!=null
     ? html`<span class=${"chip "+(j.is_relevant?"teal":"violet")}>
@@ -2728,6 +2854,12 @@ function MapCard({e,request,onUpdate,jobId,onCost,onError,onBusy,disabled,onRevi
           onClick=${verify}>${reviewing?html`<span class="spin"></span>`:"Verify"}</button>
       </div>`}
     </div>
+    ${choosing&&html`<${SectorChoice} sectors=${sectors} pick=${pick} choice=${choice} setChoice=${setChoice}
+      newName=${newName} setNewName=${setNewName} newDef=${newDef} setNewDef=${setNewDef}
+      disabled=${reviewing||reviewDisabled} name=${ename(e)}/>`}
+    ${saved&&saved.outcome==="directory"&&onReviewed&&html`<${SavedSector} key=${saved.at+":"+(saved.sector||"")}
+      e=${e} saved=${saved} sectors=${sectors} jobId=${jobId} onReviewed=${onReviewed} onError=${onError}
+      disabled=${reviewDisabled}/>`}
     ${saved&&saved.outcome!=="directory"&&html`<div class=${saved.outcome==="not_saved"?"whynot":"hint"} style=${{margin:"0 0 8px"}}>
       ${saved.outcome==="review"?`Sent to Review Results${byWhom(saved.by)}. ${saved.reason||""}`
         :`Not saved. ${saved.reason||""}`}</div>`}
@@ -3296,7 +3428,7 @@ function BuildMap({carried,onCarriedChange,onDiscovery}){
     }).filter(p=>p.items.length||p.again.length);
     const added=parts.reduce((n,p)=>n+p.items.length,0);
     const latest=r===roundCount;
-    const card=(e,i)=>html`<${MapCard} key=${r+"-"+i} e=${e} request=${request}
+    const card=(e,i)=>html`<${MapCard} key=${r+"-"+i} e=${e} request=${request} sectors=${res.sector_list||[]}
         jobId=${jobId} onCost=${setCost} onError=${setErr}
         onBusy=${v=>{setVerifying(v);poll(jobId);}}
         disabled=${busy||verifying||!["done","error"].includes(runStatus)} onUpdate=${updateOne}
