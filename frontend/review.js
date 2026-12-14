@@ -1691,7 +1691,8 @@ export const SPLIT_BOXES = {
   founding_year_location: [["Founding Year", ["founded_year"]], ["Founding Location", ["founded_in"]]],
   hospital_type_scale: [["Hospital Type", ["hospital_type"]], ["Scale", ["beds", "sites", "patients"]]],
   ownership_and_size: [["Ownership", ["ownership", "parent_organization"]],
-    ["Size", ["employees", "customers", "sites", "revenue"]]],
+    ["Size", ["employees", "employees_year", "customers", "customers_year", "sites", "sites_year",
+      "revenue", "revenue_year"]]],
 };
 
 const emptyPart = value => value === null || value === undefined || value === ""

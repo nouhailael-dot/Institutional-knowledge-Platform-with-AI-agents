@@ -150,3 +150,20 @@ def test_discovery_never_fills_a_trl_or_funding_summary_and_holds_free_text_to_t
     assert out["primary_lifecycle_role"] == "pilot deployment"
     assert set(changed) == {"estimated_trl", "funding_summary", "current_activities",
                             "key_constraints"}
+
+
+def test_the_approved_parts_of_members_size_international_links_and_working_groups_are_kept():
+    from agents.common.fact_parts import clean_parts, part_schema
+
+    assert clean_parts("member_types", {"member_types": ["utilities"], "member_count": "450",
+                                        "count_date": "2025"}) == {
+        "member_types": ["utilities"], "member_count": 450, "count_date": "2025"}
+    size = clean_parts("ownership_and_size", {"employees": 13000, "employees_year": "2024",
+                                              "revenue": "$3.1B", "revenue_year": "2023"})
+    assert size["employees_year"] == "2024" and size["revenue_year"] == "2023"
+    link = clean_parts("international_connection", {
+        "partner": "University of Nairobi", "country": "Kenya", "connection_type": "project",
+        "program": "Drip trials", "description": "Field trials.", "dates": "2023-2025"})
+    assert link["program"] == "Drip trials" and link["dates"] == "2023-2025"
+    group = part_schema("current_initiative_working_group")["properties"]
+    assert group["standards"]["type"] == "array" and "kind" in group
