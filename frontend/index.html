@@ -858,6 +858,19 @@
   .mcard.dcard .msec{margin:22px 0 0}
   .mcard.dcard .msec>.mhead{font-size:14.5px;font-weight:650;color:var(--slate);margin-bottom:8px}
   .mcard.dcard .msec table.grid{margin-top:4px}
+  /* Connections (14 Dec 2026): every record linked to this one, in its own framed section. */
+  .conn{margin:22px 0 0;padding:14px 16px;border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));
+    border-radius:10px;background:color-mix(in srgb,var(--accent-soft) 45%,transparent)}
+  .conn-h{display:flex;align-items:center;gap:8px;color:var(--accent-ink)}
+  .conn-t{font-size:15.5px;font-weight:650;color:var(--ink)}
+  .conn-n{font-size:12.5px;font-weight:650;padding:1px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink)}
+  .conn-sub{margin:2px 0 4px;color:var(--muted);font-size:13.5px}
+  .conn-g{margin:14px 0 0}
+  .conn-gt{font-size:12.5px;font-weight:650;letter-spacing:.02em;color:var(--slate);margin-bottom:4px}
+  .conn-r{font-size:14.5px;margin:3px 0;line-height:1.5}
+  .conn-k{color:var(--muted);margin-right:6px}
+  .conn-x{color:var(--faint);font-size:13px}
+  .conn .sector-box{background:var(--card,#fff)}
   /* Linked Ecosystem Intelligence: one collapsed box per sector on a parent's page (8 Dec 2026). */
   .sector-box{margin:8px 0 0;padding:10px 14px;border:1px solid var(--line);border-radius:8px}
   .sector-box>summary{display:flex;justify-content:space-between;align-items:center;gap:12px;list-style:none;cursor:pointer}
@@ -1643,14 +1656,18 @@ const richOf=(v,limit)=>shown(v)?html`<${RichText} text=${v} limit=${limit}/>`:n
 function CardSection({title,children}){
   return html`<div class="msec"><div class="mhead">${titleCase(title)}</div>${children}</div>`;
 }
-/* Linked Ecosystem Intelligence (sectors document Part 2.9; meeting of 8 Dec 2026): a
-   parent's units - organizations that are a unit of it or that it operates - in one
-   collapsed box per sector, grouped by category. Names only: each opens the unit's own
-   page, which holds its details and links back here. Nothing is copied from the unit. */
-function LinkedUnits({boxes,onOpen}){
-  if(!boxes||!boxes.length) return null;
-  return html`<${CardSection} title="Linked Ecosystem Intelligence">
-    ${boxes.map(b=>html`<details class="sector-box" key=${b.label}>
+/* Connections (14 Dec 2026): everything this record is linked to, set apart from what
+   the record says about itself, in one framed section at the end of its page: units by
+   sector, organizations, events and people. Each name opens that record's own page;
+   a group with nothing in it is left out, and so is the section when nothing is linked.
+   Units (sectors document Part 2.9; meeting of 8 Dec 2026): a parent's units, the
+   organizations that are a unit of it or that it operates, in one collapsed box per
+   sector, grouped by category. Names only: nothing is copied from the unit. */
+const LINK_ICON=html`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/>
+  <path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/></svg>`;
+function UnitBoxes({boxes,onOpen}){
+  return boxes.map(b=>html`<details class="sector-box" key=${b.label}>
       <summary>
         <span class="sector-box-t">${b.label}${b.suggested?html` <span class="mtag">Suggested</span>`:null}</span>
         <span class="sector-box-n">${b.role?`${b.role} · `:""}${b.sector?`Units in ${b.label}`:"Units with no sector yet"} (${b.count})<span class="mchev" aria-hidden="true"> ▾</span></span>
@@ -1661,8 +1678,25 @@ function LinkedUnits({boxes,onOpen}){
           <button class="linkbtn" type="button" onClick=${()=>onOpen(u.id)}>${u.name}</button>
           ${u.link==="operated by"?html`<span class="hint"> · operated by this organization</span>`:null}</li>`)}</ul>
       </div>`)}
-    </details>`)}
-  </${CardSection}>`;
+    </details>`);
+}
+// One line of a group: what the link is, then the linked records.
+const connRow=(label,items,kind,extra)=>{
+  const list=(items||[]).filter(x=>shown(x.name));
+  const key=label||String(list[0]&&(list[0].id||list[0].name));
+  // The count is of records: a typed name with no record is shown but not counted.
+  return list.length?{key,count:list.filter(x=>x.id).length,node:html`<div class="conn-r" key=${key}>
+    ${label&&html`<span class="conn-k">${label}</span>`}${linksOf(list,kind,extra)}</div>`}:null;
+};
+function Connections({groups}){
+  const kept=groups.map(g=>({...g,rows:(g.rows||[]).filter(Boolean)})).filter(g=>g.rows.length);
+  if(!kept.length) return null;
+  const count=kept.reduce((n,g)=>n+g.rows.reduce((m,r)=>m+r.count,0),0);
+  return html`<section class="conn" aria-label="Connections">
+    <div class="conn-h">${LINK_ICON}<span class="conn-t">Connections</span><span class="conn-n">${count}</span></div>
+    <p class="conn-sub">Other records in the Directory linked to this one. Click a name to open it.</p>
+    ${kept.map(g=>html`<div class="conn-g" key=${g.title}><div class="conn-gt">${g.title}</div>${g.rows.map(r=>r.node)}</div>`)}
+  </section>`;
 }
 function RecordPage({kind,r,onBack,onChanged,onSaved,sections,children,options,tags,strip=[]}){
   const [editing,setEditing]=useState(false);
@@ -1883,8 +1917,6 @@ function Actors({focus,visit}){
   // own page; one not on the Directory (deleted, merged) stays plain text.
   const openActor=id=>{const row=actors.find(a=>String(a.id)===String(id));
     if(row){setSel(row);window.scrollTo(0,0);}};
-  const linked=x=>shown(x.name)&&x.id&&actors.some(a=>String(a.id)===String(x.id))
-    ?html`<button class="linkbtn" type="button" onClick=${()=>openActor(x.id)}>${x.name}</button>`:keep(x.name);
   // The parent's own units are listed by sector below, not one by one in the facts.
   const unitLink=x=>!x.outgoing&&(x.type==="unit_of"||x.type==="operated_by");
   if(sel) return html`<${RecordPage} kind="actor" r=${sel} options=${editOptions} onBack=${()=>setSel(null)} onChanged=${changed}
@@ -1905,18 +1937,26 @@ function Actors({focus,visit}){
         ["Funding",richOf(sel.funding_summary,320)],
         ["Other Names",keep(sel.alt_names)],
         ["Website",shown(sel.website)?extLink(sel.website):null],
-        ...((profile&&profile.relationships)||[]).filter(x=>!(unitLink(x)&&(profile.sector_boxes||[]).length))
-          .map(x=>[(RELATION_LABELS[x.type]||[x.type,x.type])[x.outgoing?0:1],linked(x)]),
-        ["Events It Organizes",linksOf(profile&&profile.events_by_role&&profile.events_by_role.organizes,"event",withDate),true],
-        ["Events It Sponsors",linksOf(profile&&profile.events_by_role&&profile.events_by_role.sponsors,"event",withDate),true],
-        ["Events It Takes Part In",linksOf(profile&&profile.events_by_role&&profile.events_by_role.participates,"event",withDate),true],
       ]}/>`,
-      profile&&html`<${LinkedUnits} key="units" boxes=${profile.sector_boxes} onOpen=${openActor}/>`,
-      (()=>{const list=profile&&profile.people?profile.people:(people||[]);   // linked or naming it
-        return list.length>0&&html`<${CardSection} key="people" title=${`People (${list.length})`}>
-          <${Facts} items=${list.map(x=>[x.id?html`<button class="linkbtn" type="button" onClick=${()=>openRecord("person",x.id)}>${x.name}</button>`:x.name,
-            keep(x.title)||" "])}/></${CardSection}>`;})(),
-      shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`]}/>`;
+      shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`,
+      // Connections (14 Dec 2026): what this organization is linked to, apart from its own details.
+      (()=>{
+        const boxes=(profile&&profile.sector_boxes)||[];
+        const byLabel={};
+        ((profile&&profile.relationships)||[]).filter(x=>!(unitLink(x)&&boxes.length)).forEach(x=>{
+          const label=(RELATION_LABELS[x.type]||[x.type,x.type])[x.outgoing?0:1];
+          (byLabel[label]=byLabel[label]||[]).push(x);});
+        const roles=(profile&&profile.events_by_role)||{};
+        const staff=profile&&profile.people?profile.people:(people||[]);   // linked, or naming it
+        return html`<${Connections} key="connections" groups=${[
+          {title:"Units, by sector",rows:boxes.length?[{key:"units",count:boxes.reduce((n,b)=>n+(b.count||0),0),
+            node:html`<${UnitBoxes} key="units" boxes=${boxes} onOpen=${openActor}/>`}]:[]},
+          {title:"Organizations",rows:Object.entries(byLabel).map(([label,xs])=>connRow(label,xs,"actor"))},
+          {title:"Events",rows:[connRow("Organizes",roles.organizes,"event",withDate),
+            connRow("Sponsors",roles.sponsors,"event",withDate),
+            connRow("Takes part in",roles.participates,"event",withDate)]},
+          {title:"People",rows:staff.map(x=>connRow("",[x],"person",y=>keep(y.title)?html`<span class="conn-x"> · ${y.title}</span>`:""))},
+        ]}/>`;})()]}/>`;
   return html`${notice&&html`<div class="selnote" role="status">${notice}</div>`}<${Directory} kind="actor" onChanged=${changed} noun="organization" plural="organizations" nameLabel="Organization" rows=${actors} exportName="organizations"
     onOpen=${setSel} empty="No organizations in the database yet."
     search=${{placeholder:"Search name, description, technical focus…",
@@ -2085,14 +2125,18 @@ function Events({focus,visit}){
       shown(sel.description)&&html`<div class="mdesc" key="about"><${RichText} text=${sel.description}/></div>`,
       html`<${Facts} key="facts" items=${[
         ["Topic",keep(sel.thematic_focus)],
-        ["Organizer",linksOf(sel.organizer_links,"actor")||keep(sel.organizer)],
-        ["Scale",keep(sel.expected_attendance)],
-        ["Sponsors",linksOf(sel.sponsor_links,"actor")||keep(sel.sponsoring_orgs)],["Access",keep(sel.access_type)],
-        ["Organizations Taking Part",linksOf(sel.participant_links,"actor"),true],
-        ["People",linksOf(sel.people_links,"person",x=>x.role?` (${x.role})`:""),true],
+        ["Scale",keep(sel.expected_attendance)],["Access",keep(sel.access_type)],
         ["Website",shown(sel.website)?extLink(sel.website):null],
       ]}/>`,
-      shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`]}/>`;
+      shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`,
+      // Connections (14 Dec 2026): who organizes, sponsors and takes part; a typed name with no record stays text.
+      html`<${Connections} key="connections" groups=${[
+        {title:"Organizations",rows:[
+          connRow("Organizer",(sel.organizer_links||[]).length?sel.organizer_links:(shown(sel.organizer)?[{name:sel.organizer}]:[]),"actor"),
+          connRow("Sponsors",(sel.sponsor_links||[]).length?sel.sponsor_links:(shown(sel.sponsoring_orgs)?[{name:sel.sponsoring_orgs}]:[]),"actor"),
+          connRow("Taking part",sel.participant_links,"actor")]},
+        {title:"People",rows:(sel.people_links||[]).map(x=>connRow("",[x],"person",y=>y.role?html`<span class="conn-x"> · ${y.role}</span>`:""))},
+      ]}/>`]}/>`;
   return html`${notice&&html`<div class="selnote" role="status">${notice}</div>`}<${Directory} kind="event" onChanged=${changed} noun="event" plural="events" nameLabel="Event" rows=${events} exportName="events"
     onOpen=${setSel} empty="No events in the database yet."
     note=${`Upcoming events first, then those without a date, then past ones. ${dated} of ${events.length} events have a date.`}
@@ -2136,17 +2180,22 @@ function People({focus,visit}){
     tags=${sel.topics.length>0&&html`<div class="mtags">${sel.topics.map(x=>html`<span class="mtag" key=${x}>${x}</span>`)}</div>`}
     strip=${[
       ["Title",sel.title],
-      ["Organization",linksOf(sel.organization_links,"actor")||sel.organizations.filter(shown).join(", ")],
+      ["Organization",sel.organizations.filter(shown).join(", ")],
       ["Location",sel.states.filter(shown).join(", ")],
       [/linkedin\.com/i.test(sel.profile_url||"")?"LinkedIn":"Profile",shown(sel.profile_url)?extLink(sel.profile_url):null],
     ]}
     sections=${[
       html`<${Facts} key="facts" items=${[
         ["Expertise",keep(sel.research_areas.filter(shown).join(", "))],
-        ["Events",linksOf(sel.event_links,"event",x=>{const bits=[x.role,x.date&&usDate(x.date)].filter(Boolean);
-          return bits.length?` (${bits.join(", ")})`:"";}),true],
       ]}/>`,
-      shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`]}/>`;
+      shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`,
+      // Connections (14 Dec 2026): their organization and the events they take part in or speak at.
+      html`<${Connections} key="connections" groups=${[
+        {title:"Organizations",rows:[connRow("Affiliated with",sel.organization_links,"actor")]},
+        {title:"Events",rows:(sel.event_links||[]).map(x=>connRow("",[x],"event",y=>{
+          const bits=[y.role,y.date&&usDate(y.date)].filter(Boolean);
+          return bits.length?html`<span class="conn-x"> · ${bits.join(", ")}</span>`:"";}))},
+      ]}/>`]}/>`;
   return html`${notice&&html`<div class="selnote" role="status">${notice}</div>`}<${Directory} kind="person" onChanged=${changed} noun="person" plural="people" nameLabel="Person" rows=${people} exportName="people"
     onOpen=${setSel}
     empty="No people in the database yet. People found in Explore and Map appear here once they are verified into the database."

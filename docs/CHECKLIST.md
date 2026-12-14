@@ -672,4 +672,8 @@ or only part of one:
       database (found by searching for one by name; it opened directly by its id). Real saves always give a
       category, but the load or a hand-made record might not: check whether the list hides records with no
       category, and show them as "No Category Yet" if so. N
+- [ ] **14 Dec 2026** - The new database holds 16 made-up example records (names ending "(example)": 9
+      organizations, 4 people, 3 events, 23 links), added 14 Dec to try the linked records. Remove them with the
+      Directory's Delete before the real load; their history (decisions, change log) stays, as the safety rules
+      want. Until then they show in the Directory for anyone signed in, and in Ask if its index is rebuilt. N
 
