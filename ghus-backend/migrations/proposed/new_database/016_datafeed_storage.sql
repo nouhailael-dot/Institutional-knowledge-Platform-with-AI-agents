@@ -7,7 +7,7 @@
 -- (DATAFEED_STORAGE_URL / DATAFEED_STORAGE_KEY / DATAFEED_STORAGE_BUCKET). Files up to
 -- 5 MB, the Data Feed's own limit (src/datafeed/parse.py MAX_BYTES).
 -- Applied after a fresh backup, then recorded in directory.migration_ledger.
--- Rollback: rollback/015_datafeed_storage.sql.
+-- Rollback: rollback/016_datafeed_storage.sql.
 BEGIN;
 
 DO $$

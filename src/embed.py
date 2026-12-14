@@ -2,6 +2,8 @@
 
 Build step — run offline, once, and re-run whenever the source data changes:
     python -m src.embed
+Free refresh of the text and keyword index only (no Voyage call; dry run unless --apply):
+    python -m src.embed --text-only [--apply]
 
 Idempotent: uses INSERT ... ON CONFLICT so re-running replaces rows in place
 rather than duplicating them, and only records whose text changed are embedded
@@ -92,7 +94,46 @@ def build_index() -> int:
     return len(changed)
 
 
+def refresh_text(*, apply: bool = False) -> dict:
+    """Free refresh (14 Dec 2026): bring every record's text and keyword index up to date
+    without calling Voyage. A record already indexed keeps its old vector (and its old
+    content_sha256, so the next paid build still re-embeds it); a record not yet indexed
+    is added without a vector (found by keyword only until then); records no longer live
+    are dropped. Dry run unless ``apply``."""
+    docs = assemble_all()
+    if not docs:
+        raise RuntimeError("No documents assembled; search index was left unchanged.")
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT record_id::text, doc_text FROM search_doc")
+        indexed = dict(cur.fetchall())
+        live = {str(d["entity_id"]) for d in docs}
+        changed = [d for d in docs if str(d["entity_id"]) in indexed
+                   and indexed[str(d["entity_id"])] != d["doc_text"]]
+        added = [d for d in docs if str(d["entity_id"]) not in indexed]
+        dropped = [rid for rid in indexed if rid not in live]
+        report = {"apply": apply, "records": len(docs), "text_changed": len(changed),
+                  "added_without_vector": len(added), "dropped": len(dropped),
+                  "still_to_embed": len(changed) + len(added)}
+        if apply:
+            for d in changed:
+                cur.execute("""UPDATE search_doc SET doc_text = %s, doc_tsv = to_tsvector('english', %s),
+                                      indexed_at = now() WHERE record_id = %s""",
+                            (d["doc_text"], d["doc_text"], d["entity_id"]))
+            for d in added:
+                cur.execute("""INSERT INTO search_doc (record_id, doc_text, doc_tsv, indexed_at)
+                               VALUES (%s, %s, to_tsvector('english', %s), now())""",
+                            (d["entity_id"], d["doc_text"], d["doc_text"]))
+            if dropped:
+                cur.execute("DELETE FROM search_doc WHERE record_id = ANY(%s::uuid[])", (dropped,))
+            conn.commit()
+    return report
+
+
 if __name__ == "__main__":
+    import sys
+    if "--text-only" in sys.argv:
+        print(refresh_text(apply="--apply" in sys.argv))
+        raise SystemExit(0)
     n = build_index()
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM search_doc")

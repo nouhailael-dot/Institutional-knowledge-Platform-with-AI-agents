@@ -97,17 +97,18 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 11 Dec | **Ask's SQL router reads the sector names from `directory.sector`** (kept 10 minutes) instead of a list written in the code; a question naming a sector another way ("healthcare") is told to use the listed one. If the list can't be read, the router says where the names are rather than guessing them (rule 7). Ships before 011 (AGENTS.md rule 9) | Found reviewing 010-012 | `src/router.py`, `tests/test_new_database_ask.py` | Done |
 | 11 Dec | **Migration 011 (sector list) applied to the new project** after a fresh backup (`~/compass-db-copies/new-before-011-2026-12-11T1206.dump`, schema directory), recorded in the ledger (SHA-256 matches the file). As rehearsed: Energy Transition, Healthcare and Artificial Intelligence renamed on 19 Primary Sectors, 6 Other Sectors and 19 hub lists (44 change_log rows, 'Migration 011 (sector list)'); 7 priority sectors with definitions; Chemistry (no definition yet) and Finance & Investment added; Sustainability kept, not a priority | Your yes, 11 Dec | 011 | Done |
 | 11 Dec | **Migration 012 (parent links) applied to the new project** after a fresh backup (`~/compass-db-copies/new-before-012-2026-12-11T1210.dump`), recorded in the ledger. As rehearsed: no link made today; `parent_link_check` lists FIPR's parent "Florida Polytechnic University" as No organization with this name. The rule's two triggers are on; a map card's own `unit of` link (from matching) and the rule's exact-name link can disagree, and would then show two parents | Your yes, 11 Dec | 012 | Done |
-| 11 Dec | Now that 011 is applied: Ask's document index holds the old sector names in its text until it is rebuilt | Ask's search reads the index, not the tables | - | Open |
+| 11 Dec | Now that 011 is applied: Ask's document index holds the old sector names in its text until it is rebuilt | Ask's search reads the index, not the tables | - | Done 14 Dec without cost: text and keyword index refreshed (`python -m src.embed --text-only --apply`); 45 records' text updated, 3 added found by keyword only; the old meaning vectors are kept until the next paid build re-embeds those 48 |
 | 11 Dec | **Two more origins** (decided by Ismail): a record a Monitor and Update request found is "Monitor and Update", a hub the hub detection proposed is "Hub detection"; "Updating agent" stays allowed for older rows, nothing relabelled | Until now both were written as Updating agent | 014 | Done (applied 11 Dec) |
 | 11 Dec | **GHUS Notes for people and events too** (decided by Ismail): one GHUS Notes field on person and event, beside an event's Attended, Who attended, Presented and Recommend. Edited in the Directory, kept from Review and from a Data Feed row; written by people only - the writer refuses it from any agent (fill, proposal or held card) | Replaces the 9 Dec "organizations only" | 015 | Done (applied 11 Dec) |
 | 11 Dec | **Data Feed originals in Supabase Storage** (decision 7, decided by Ismail): a private bucket `datafeed-originals`, files up to 5 MB, read and written by the server only (`src/datafeed/originals.py`, settings DATAFEED_STORAGE_URL / _KEY / _BUCKET) | A hosted server's disk is emptied on every deploy | 016 | Done (applied 11 Dec) |
+| 14 Dec | **No US territories** (decided by Ismail): Puerto Rico, Guam and the other territories are not in the state list or anywhere else; the list stays the 50 states (Washington DC is in it today, see Open) | Replaces the 3 Dec question | - (003 already has no territory) | Done |
+| 14 Dec | Migrations 014, 015 and 016 named the wrong rollback file in their header (Nouhaila's checklist, 11 Dec): corrected; the SQL is unchanged, and `apply_migrations.py` accepts these three comment corrections only when the SQL without its comments matches what was applied | - | 014-016 (comments) | Done |
 
 ## 2. On hold
 
 | Since | What | Waiting for |
 |---|---|---|
 | 3 Dec | City and state fixes (other spellings, common names, places added by hand, state abbreviations, city-in-its-state rule, region from the state) | Your go-ahead |
-| 3 Dec | US territories (Puerto Rico...) in the state list | Decision |
 
 ## 3. Open
 
@@ -132,6 +133,7 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 7 Dec | When a parent organization is added later, are its existing children linked to it? |
 | 8 Dec | Chemistry's definition, and its line with Specialty Chemicals (Zahra) |
 | 8 Dec | Parent links: migration 011 links units as the data is loaded. A dry run of the 528 spreadsheet organizations gives 143 links to 59 parents; 99 values name an organization not in the sheet (Northwestern, Rice, BASF...), and 14 organizations are in the sheet twice (Columbia, Duke, Texas A&M...) and should be merged at the load. The sheet's category "Company / Corporate Actor" is "Company / Corporate Organization" here (93 rows) |
+| 14 Dec | Washington DC: the state list has the 50 states and DC (003, with its cities and spellings). Keep DC, or the 50 states only? |
 
 ## 4. Changes made
 
