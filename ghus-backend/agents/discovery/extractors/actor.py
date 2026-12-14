@@ -189,6 +189,18 @@ ACTOR_TOOL_SCHEMA: dict[str, Any] = {
 }
 
 
+def _without_never_filled(schema: dict[str, Any]) -> dict[str, Any]:
+    """The legacy tool, without the fields discovery never fills (legacy_fields)."""
+    from agents.discovery.legacy_fields import NEVER_FROM_DISCOVERY
+
+    out = deepcopy(schema)
+    item = out["properties"]["actors"]["items"]
+    for field in NEVER_FROM_DISCOVERY:
+        item["properties"].pop(field, None)
+    item["required"] = [f for f in item["required"] if f not in NEVER_FROM_DISCOVERY]
+    return out
+
+
 def actor_record_schema(actor_types: list[str] | tuple[str, ...]) -> dict[str, Any]:
     """Return factual actor fields; Phase 5 classification is a later ordered call.
 
@@ -197,12 +209,15 @@ def actor_record_schema(actor_types: list[str] | tuple[str, ...]) -> dict[str, A
     extraction model.
     """
     item = deepcopy(ACTOR_TOOL_SCHEMA["properties"]["actors"]["items"])
+    from agents.discovery.legacy_fields import NEVER_FROM_DISCOVERY
+
+    # Never asked of the model: discovery does not fill them (legacy_fields).
     item["properties"] = {
         field: schema
         for field, schema in item["properties"].items()
-        if field in ACTOR_RECORD_FIELDS
+        if field in ACTOR_RECORD_FIELDS and field not in NEVER_FROM_DISCOVERY
     }
-    item["required"] = list(ACTOR_RECORD_FIELDS)
+    item["required"] = [f for f in ACTOR_RECORD_FIELDS if f not in NEVER_FROM_DISCOVERY]
     if not any(str(value).strip() for value in actor_types):
         raise RuntimeError("actor rubric extraction requires a compatibility category enum")
     return item
@@ -211,7 +226,7 @@ def actor_record_schema(actor_types: list[str] | tuple[str, ...]) -> dict[str, A
 class ActorExtractor:
     entity_type = "actor"
     prompt_version = PROMPT_VERSION
-    json_schema = ACTOR_TOOL_SCHEMA
+    json_schema = None   # set below: ACTOR_TOOL_SCHEMA without the never-filled fields
 
     def __init__(
         self,
@@ -241,7 +256,12 @@ class ActorExtractor:
         extracted_at = datetime.now(UTC).replace(microsecond=0).isoformat()
         records: list[dict] = []
         for actor in actors:
+            from agents.discovery.legacy_fields import ground_record
+
             record = {field: actor.get(field) for field in RAW_ACTOR_FIELDS}
+            # Held to the page: no TRL or funding summary, free text only as far as the
+            # page supports it (14 Dec 2026).
+            record, _changed = ground_record(record, doc.content or "")
             if self.classification_enabled:
                 try:
                     classification = classify_actor_category_type(
@@ -282,3 +302,6 @@ class ActorExtractor:
             "the source must be null, never guessed. Do not extract people here.\n\n"
             f"{doc.content[:12000]}"
         )
+
+
+ActorExtractor.json_schema = _without_never_filled(ACTOR_TOOL_SCHEMA)

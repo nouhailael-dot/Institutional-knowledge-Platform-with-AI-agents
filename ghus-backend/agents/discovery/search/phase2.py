@@ -30,6 +30,7 @@ from agents.discovery.extractors.actor import ActorRecordValidationError
 from agents.discovery.extractors.event import EventExtractor, EventRecordValidationError
 from agents.discovery.extractors.person import PersonExtractor
 from agents.discovery.normalize import event_natural_key, parse_date_to_iso
+from agents.discovery.legacy_fields import ground_record
 from agents.discovery.page_facts import page_text, reading_text
 from agents.discovery.quality_gates import (
     OFFICIAL_EVENT_PAGES,
@@ -982,6 +983,14 @@ def fetch_score_stage_actors(
             # Where it is, decided by the page's own words, not the page's topic
             # (agents/common/location_evidence.py). Free, and the same every time.
             analysis = checked_location(analysis, doc, official_name=official_name)
+            # The free-text fields held to the page; never a TRL or a funding summary
+            # from discovery (agents/discovery/legacy_fields.py). Free.
+            grounded, changed = ground_record(analysis.record,
+                                              reading_text(doc.content, doc.content_type))
+            if changed:
+                analysis = replace(analysis, record=grounded)
+                stats["actor_fields_not_on_page"] = int(
+                    stats.get("actor_fields_not_on_page", 0) or 0) + len(changed)
             basis = f"actor_location_{analysis.record['location_check']['basis']}"
             stats[basis] = int(stats.get(basis, 0) or 0) + 1
             analyses[candidate.candidate_id] = analysis

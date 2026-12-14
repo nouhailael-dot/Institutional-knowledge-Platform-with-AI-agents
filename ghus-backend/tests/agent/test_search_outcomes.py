@@ -128,3 +128,25 @@ def test_a_named_organisation_keeps_the_results_words_and_a_suggested_site_stays
     assert desert.website is None and desert.website_status == "suggested"
     assert desert.suggested_website == "https://desertreuse.org/"
     assert desert.snippet == "Desert Reuse Co. won awards"
+
+
+def test_discovery_never_fills_a_trl_or_funding_summary_and_holds_free_text_to_the_page():
+    from agents.discovery.legacy_fields import ground_record
+
+    page = ("Desert Reuse Co. builds membrane systems for water reuse. It runs the Tucson "
+            "Pilot Plant with Pima County. Research and pilot deployment.")
+    record = {"name": "Desert Reuse Co.", "estimated_trl": 7,
+              "funding_summary": "Raised $5M Series A in 2025.",
+              "primary_technical_focus": "membrane systems for water reuse",
+              "current_activities": "It runs the Tucson Pilot Plant with Pima County. "
+                                    "It also operates a desalination plant in Chile.",
+              "key_constraints": "Limited by state permits.",
+              "primary_lifecycle_role": "pilot deployment"}
+    out, changed = ground_record(record, page)
+    assert out["estimated_trl"] is None and out["funding_summary"] is None
+    assert out["primary_technical_focus"] == "membrane systems for water reuse"
+    assert out["current_activities"] == "It runs the Tucson Pilot Plant with Pima County."
+    assert out["key_constraints"] is None
+    assert out["primary_lifecycle_role"] == "pilot deployment"
+    assert set(changed) == {"estimated_trl", "funding_summary", "current_activities",
+                            "key_constraints"}
