@@ -54,3 +54,26 @@ def test_a_list_or_a_lead_is_read_for_names_never_fetched_as_its_own_page():
     own = _gate_decision_from_item({"fetch": True, "kind": "own_page", "reason": "About page"},
                                    url="https://x.org/about", entity_type="actor")
     assert own.is_entity_type is True
+
+
+def test_event_and_people_leads_are_kept_unverified_and_never_fetched():
+    from types import SimpleNamespace
+
+    from agents.discovery.search.triage import (
+        EVENT_TRIAGE_SYSTEM_PROMPT, PERSON_TRIAGE_SYSTEM_PROMPT, _gate_decision_from_item,
+        _gate_item_schema, unverified_leads)
+
+    assert "kind" in _gate_item_schema()["required"]
+    assert "conference biography" in PERSON_TRIAGE_SYSTEM_PROMPT
+    assert "unverified lead" in EVENT_TRIAGE_SYSTEM_PROMPT
+    bio = _gate_decision_from_item({"fetch": True, "kind": "lead",
+                                    "reason": "Speaker bio at a water summit"},
+                                   url="https://summit.org/speakers/ana", entity_type="person")
+    assert bio.is_entity_type is False
+    rows = [SimpleNamespace(entity_type="person", url="https://summit.org/speakers/ana",
+                            title="Ana Ruiz", triage_verdict="rejected",
+                            triage_reason=bio.reason),
+            SimpleNamespace(entity_type="person", url="https://uni.edu/ana", title="Ana",
+                            triage_verdict="accepted", triage_reason="own profile")]
+    leads = unverified_leads(rows)
+    assert [(l["kind"], l["url"]) for l in leads] == [("lead", "https://summit.org/speakers/ana")]

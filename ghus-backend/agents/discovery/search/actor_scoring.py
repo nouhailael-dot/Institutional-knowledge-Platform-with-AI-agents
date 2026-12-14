@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -226,6 +226,68 @@ ACTOR_RUBRIC_ANCHORS: tuple[dict[str, object], ...] = (
 class ActorPageAnalysis:
     rubric: dict[str, object]
     record: dict[str, object]
+    # 14 Dec 2026 (agent optimization 4.1-4.3): what the page shows against the request -
+    # whose page it is and each stated requirement. Empty when there is no request.
+    checks: dict[str, object] = field(default_factory=dict)
+
+
+IDENTITY_ANSWERS = ("own_page", "about_one_organisation", "several_organisations",
+                    "not_an_organisation")
+REQUEST_CHECKS_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "identity": {"type": "string", "enum": list(IDENTITY_ANSWERS)},
+        "requirements": {
+            "type": "array", "maxItems": 12,
+            "items": {"type": "object", "additionalProperties": False,
+                      "properties": {"requirement": {"type": "string", "maxLength": 160},
+                                     "met": {"type": "string", "enum": ["yes", "no", "unclear"]},
+                                     "evidence": {"type": "string", "maxLength": 300}},
+                      "required": ["requirement", "met"]}},
+    },
+    "required": ["identity", "requirements"],
+}
+REQUEST_RULE = (
+    "The request is what GHUS asked this search for. In checks, give identity: own_page when "
+    "the page is the organisation's own site, about_one_organisation when another site's page "
+    "is about one organisation, several_organisations for a list, directory or news round-up, "
+    "not_an_organisation otherwise. Then judge every requirement the request states (its "
+    "places, sectors and topics, and any other condition), each met yes, no or unclear, with "
+    "the page's words as evidence. unclear when the page does not say; never guess. The "
+    "rubric and the record are judged as before: checks never change them."
+)
+
+
+def clean_checks(raw: object) -> dict[str, object]:
+    """The checks as answered, kept only in their own shape."""
+    if not isinstance(raw, dict):
+        return {}
+    identity = str(raw.get("identity") or "")
+    rows = []
+    for row in raw.get("requirements") or []:
+        if isinstance(row, dict) and str(row.get("met")) in ("yes", "no", "unclear") \
+                and str(row.get("requirement") or "").strip():
+            rows.append({"requirement": str(row["requirement"]).strip()[:160],
+                         "met": str(row["met"]),
+                         "evidence": " ".join(str(row.get("evidence") or "").split())[:300]})
+    return {"identity": identity if identity in IDENTITY_ANSWERS else "",
+            "requirements": rows}
+
+
+def request_check_hold(checks: dict[str, object] | None) -> str | None:
+    """Why a page cannot be accepted without a person, from its request checks."""
+    checks = checks or {}
+    if not checks:
+        return None
+    identity = str(checks.get("identity") or "")
+    if identity in ("several_organisations", "not_an_organisation", ""):
+        return ("The page is not clearly one organisation's (" + (identity or "not said")
+                .replace("_", " ") + "); a person decides.")
+    unmet = [r["requirement"] for r in checks.get("requirements") or [] if r.get("met") == "no"]
+    if unmet:
+        return "It does not meet the request: " + "; ".join(unmet)[:200] + "."
+    return None
 
 
 @dataclass(frozen=True)
@@ -295,12 +357,15 @@ class ActorRubricExtractor:
         actor_types: list[str],
         sector_codes: list[str],
         hub_names: list[str],
+        request_context: dict[str, object] | None = None,
     ) -> ActorPageAnalysis:
         schema = actor_rubric_record_schema(
             actor_types=actor_types,
             sector_codes=sector_codes,
             hub_names=hub_names,
+            with_checks=bool(request_context),
         )
+        self._request_context = dict(request_context or {})
         prepared = prepare_actor_rubric_content(
             doc.content,
             content_type=doc.content_type,
@@ -331,6 +396,9 @@ class ActorRubricExtractor:
             sector_codes=sector_codes,
             hub_names=hub_names,
         )
+        if request_context and isinstance(payload, dict):
+            analysis = ActorPageAnalysis(rubric=analysis.rubric, record=analysis.record,
+                                         checks=clean_checks(payload.get("checks")))
         if not self.classification_enabled:
             return analysis
         return self.classify(analysis)
@@ -358,6 +426,7 @@ class ActorRubricExtractor:
         return ActorPageAnalysis(
             rubric=analysis.rubric,
             record={**analysis.record, **classification.as_payload()},
+            checks=analysis.checks,
         )
 
     def _extract_payload(self, doc, prepared, schema, *, actor_types, sector_codes, hub_names):
@@ -430,6 +499,9 @@ class ActorRubricExtractor:
                         "unit's unless the page says they are the unit's."
                     ),
                     "canonical_string_max_lengths": ACTOR_STRING_MAX_LENGTHS,
+                    **({"request": getattr(self, "_request_context", None),
+                        "request_rule": REQUEST_RULE}
+                       if getattr(self, "_request_context", None) else {}),
                 },
                 ensure_ascii=False,
                 sort_keys=True,
@@ -550,6 +622,7 @@ def actor_rubric_record_schema(
     actor_types: list[str],
     sector_codes: list[str],
     hub_names: list[str],
+    with_checks: bool = False,
 ) -> dict[str, object]:
     item_schema = evidence_item_schema()
     rubric_properties: dict[str, object] = {
@@ -596,8 +669,9 @@ def actor_rubric_record_schema(
                 "required": [*RUBRIC_ITEM_NAMES, "use_cases", "sector_codes", "hub_matches"],
             },
             "record": actor_record_schema(actor_types),
+            **({"checks": REQUEST_CHECKS_SCHEMA} if with_checks else {}),
         },
-        "required": ["rubric", "record"],
+        "required": ["rubric", "record", *(["checks"] if with_checks else [])],
     }
 
 
@@ -948,6 +1022,7 @@ def write_analysis_cache(path: Path, analysis: ActorPageAnalysis) -> None:
         prompt_version=PROMPT_VERSION,
         rubric=analysis.rubric,
         record=analysis.record,
+        facts={"checks": analysis.checks} if analysis.checks else None,
     )
 
 
@@ -983,6 +1058,10 @@ def read_analysis_cache(
         sector_codes=sector_codes,
         hub_names=hub_names,
     )
+    checks = clean_checks((payload.get("facts") or {}).get("checks"))
+    if checks.get("identity") or checks.get("requirements"):
+        analysis = ActorPageAnalysis(rubric=analysis.rubric, record=analysis.record,
+                                     checks=checks)
     cached_record = payload.get("record")
     if not isinstance(cached_record, dict):
         return analysis
@@ -996,6 +1075,7 @@ def read_analysis_cache(
     return ActorPageAnalysis(
         rubric=analysis.rubric,
         record={**analysis.record, **preserved},
+        checks=analysis.checks,
     )
 
 

@@ -460,6 +460,8 @@ def run_search_triage(
                     session, discovery_request, triaged_results
                 )
                 actor_context["max_new_actors"] = discovery_request.max_new_actors
+                # The whole request, for the page scorer (agent optimization 4.1-4.3).
+                actor_context["request_context"] = discovery_request.scoring_context()
                 # The request's topic, for candidates that were never search
                 # results (official-site re-reads and leads).
                 actor_context["request_topic"] = _request_topics(
@@ -569,6 +571,12 @@ def run_search_triage(
 
         stats["accepted"] = sum(1 for row in candidate_rows if row.triage_verdict == "accepted")
         stats["rejected"] = sum(1 for row in candidate_rows if row.triage_verdict == "rejected")
+        # Directories, announcements and biographies triage named leads: listed for a
+        # person, never fetched or verified (14 Dec 2026). Organisations' leads are also
+        # read for names in phase 2, as before.
+        from agents.discovery.search.triage import unverified_leads
+
+        stats["unverified_leads"] = unverified_leads(candidate_rows)
         stats["triage_incomplete"] = sum(
             1 for row in candidate_rows if row.triage_verdict == "triage_incomplete"
         )

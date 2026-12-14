@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -62,6 +63,7 @@ from agents.discovery.search.actor_scoring import (
 from agents.discovery.search.actor_scoring import (
     ActorListwiseReranker,
     ActorPageAnalysis,
+    request_check_hold,
     ActorRubricExtractor,
     PreExtractedActorExtractor,
     actor_score_band,
@@ -954,7 +956,7 @@ def fetch_score_stage_actors(
             cache_path = (
                 raw_store.base_dir
                 / "actor_analysis"
-                / f"{doc.content_hash}.{ACTOR_ANALYSIS_VERSION}.json"
+                / f"{doc.content_hash}.{_with_request(ACTOR_ANALYSIS_VERSION, actor_context.get('request_context'))}.json"
             )
             analysis = read_analysis_cache(
                 cache_path,
@@ -968,6 +970,8 @@ def fetch_score_stage_actors(
                     actor_types=actor_types,
                     sector_codes=sector_codes,
                     hub_names=hub_names,
+                    **({"request_context": actor_context["request_context"]}
+                       if actor_context.get("request_context") else {}),
                 )
                 write_analysis_cache(cache_path, analysis)
                 stats["actor_pages_analyzed"] = int(
@@ -1030,6 +1034,16 @@ def fetch_score_stage_actors(
             quality_reasons[candidate.candidate_id] = quality.reasons
             quality_gates[candidate.candidate_id] = quality.gates_failed
             band, reasons = quality.band, quality.reasons
+            # Whose page it is and the request's own requirements (4.1-4.3): a page that is
+            # not clearly one organisation's, or that fails a stated requirement, goes to a
+            # person - never rejected here, never accepted alone.
+            check_hold = request_check_hold(getattr(analysis, "checks", None))
+            if check_hold and band == "auto_high":
+                band, reasons = "review", (*reasons, check_hold)
+                quality_gates[candidate.candidate_id] = (
+                    *quality_gates.get(candidate.candidate_id, ()), "request_check")
+                stats["actor_request_check_holds"] = int(
+                    stats.get("actor_request_check_holds", 0) or 0) + 1
             # Classify a KEPT page now, inside the budgeted read, so its cost is
             # counted with the page. (Classifying everything at the end ran out
             # of budget on the 2026-10-15 replay and sent an accepted actor -
@@ -1679,7 +1693,7 @@ def fetch_score_stage_events(
             cache_path = (
                 raw_store.base_dir
                 / "event_analysis"
-                / f"{doc.content_hash}.{EVENT_ANALYSIS_VERSION}.json"
+                / f"{doc.content_hash}.{_with_request(EVENT_ANALYSIS_VERSION, request)}.json"
             )
             analysis = read_event_analysis_cache(
                 cache_path,
@@ -1687,7 +1701,7 @@ def fetch_score_stage_events(
                 run_date=current_date,
             )
             text_cache_path = _text_cache_path(raw_store, "event_analysis", doc,
-                                               EVENT_ANALYSIS_VERSION)
+                                               _with_request(EVENT_ANALYSIS_VERSION, request))
             if analysis is None:
                 analysis = read_event_analysis_cache(
                     text_cache_path, sector_codes=sector_codes, run_date=current_date)
@@ -2339,6 +2353,18 @@ def _read_by_failed_run(session, prior_raw) -> bool:
     return status == "failed" or str(reason or "").startswith("max_usd_per_run cap hit")
 
 
+def _with_request(version: str, request) -> str:
+    """The analysis cache key: a page judged against a request is judged against THAT
+    request (14 Dec 2026), so another request never reuses its answer."""
+    context = (request.scoring_context() if hasattr(request, "scoring_context")
+               else request) or {}
+    if not context:
+        return version
+    digest = hashlib.sha256(json.dumps(context, sort_keys=True, default=str)
+                            .encode("utf-8")).hexdigest()[:12]
+    return f"{version}.r{digest}"
+
+
 def _text_cache_path(raw_store, folder: str, doc, version: str) -> Path:
     """The analysis cache keyed by what the model reads: the address and the page text.
 
@@ -2595,14 +2621,14 @@ def fetch_score_stage_people(
             cache_path = (
                 raw_store.base_dir
                 / "person_analysis"
-                / f"{doc.content_hash}.{PERSON_ANALYSIS_VERSION}.json"
+                / f"{doc.content_hash}.{_with_request(PERSON_ANALYSIS_VERSION, request)}.json"
             )
             analysis = read_person_analysis_cache(
                 cache_path,
                 held_actor_names=held_actor_names,
             )
             text_cache_path = _text_cache_path(raw_store, "person_analysis", doc,
-                                               PERSON_ANALYSIS_VERSION)
+                                               _with_request(PERSON_ANALYSIS_VERSION, request))
             if analysis is None:
                 analysis = read_person_analysis_cache(
                     text_cache_path, held_actor_names=held_actor_names)

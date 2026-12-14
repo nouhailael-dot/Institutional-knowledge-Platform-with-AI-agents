@@ -28,21 +28,35 @@ ACTOR_USE_CASE_NAMES = tuple(name for name, _label in ACTOR_USE_CASES)
 ACTOR_TRIAGE_SYSTEM_PROMPT = (
     "Apply a recall-oriented binary fetch gate to actor search results. Decide only whether "
     "the URL is plausibly an organisation's own substantive page worth fetching. A thin "
-    "snippet is expected and is not grounds for rejection. Return only fetch and a one-line "
-    "reason for every URL. Do not score, rank, infer page facts, or decide entity identity."
-)
+    "snippet is expected and is not grounds for rejection. Return only fetch, kind and a "
+    "one-line reason for every URL. Do not score, rank, infer page facts, or decide entity "
+    "identity. " + "{kinds}"
+).format(kinds=(
+    "kind: own_page (the organisation's own site, a unit's own page included), lead (another "
+    "site's page about one organisation: news, a funder's or partner's announcement, a "
+    "registry profile), list (an authoritative directory, ranking, member or portfolio list "
+    "naming several) or other. A lead or a list is fetch=false: it is kept as an unverified "
+    "lead and its names are judged on their own sites, never taken as a verified record."))
 EVENT_TRIAGE_SYSTEM_PROMPT = (
     "Apply a recall-oriented binary fetch gate to event search results. Decide only whether "
     "the URL is plausibly the page of one real event worth fetching. A thin snippet, homepage, "
     "or missing date is not grounds for rejection. Reject clear aggregators, directories, news "
-    "coverage, and non-event pages. Return only fetch and a one-line reason for every URL."
+    "coverage, and non-event pages. Return only fetch, kind and a one-line reason for every "
+    "URL. kind: own_page (the event's own page, or its organizer's page for it), lead (another "
+    "site's page about one event: news, an institution's or a sponsor's announcement), list (a "
+    "calendar or directory of several events) or other. A lead or a list is fetch=false: it is "
+    "kept as an unverified lead, never as a verified event record."
 )
 PERSON_TRIAGE_SYSTEM_PROMPT = (
     "Apply a recall-oriented binary fetch gate to person search results. Decide only whether "
     "the URL is plausibly a professional page published by the person's institution or by "
     "the person. A thin snippet is not grounds for rejection. Reject news or feature coverage, "
     "encyclopedia pages, directories, profile aggregators, social media, conference bios, and "
-    "pages requiring authentication. Return only fetch and a one-line reason for every URL."
+    "pages requiring authentication. Return only fetch, kind and a one-line reason for every "
+    "URL. kind: own_page (their profile on their institution's site, or their own site), lead "
+    "(another page about the person: a conference biography, an institutional announcement, "
+    "news), list (a staff directory or speaker list naming several people) or other. A lead or "
+    "a list is fetch=false: it is kept as an unverified lead, never as a verified person record."
 )
 ACTOR_NEWS_AND_DIRECTORY_BLOCKLIST = (
     "geekwire.com",
@@ -360,9 +374,28 @@ def _as_int(value: object) -> int | None:
 
 
 TRIAGE_PAGE_KINDS = ("own_page", "lead", "list", "other")
-# A lead or a list is never fetched as an organisation's page: the names on it are
-# read as leads (phase2 ``_lead_sources``) and judged on their own sites.
+# A lead or a list is never fetched as a record's own page: an organisation's names are
+# read as leads (phase2 ``_lead_sources``) and judged on their own sites; an event's or a
+# person's are kept as unverified leads (``unverified_leads``).
 LEAD_KINDS = frozenset({"lead", "list"})
+
+
+def unverified_leads(candidates, limit: int = 100) -> list[dict[str, str]]:
+    """Pages triage named a lead or a list (14 Dec 2026): kept for a person to follow up,
+    never fetched as a record and never verified. No fetch is spent on them."""
+    out = []
+    for row in candidates:
+        reason = str(getattr(row, "triage_reason", "") or "")
+        kind = reason.split(":", 1)[0]
+        if kind in LEAD_KINDS and getattr(row, "triage_verdict", "") == "rejected":
+            out.append({"entity_type": str(getattr(row, "entity_type", "") or ""), "kind": kind,
+                        "url": str(getattr(row, "url", "") or ""),
+                        "title": str(getattr(row, "title", "") or "")[:200],
+                        "reason": reason[len(kind) + 1:].strip()[:200]})
+            if len(out) >= limit:
+                break
+    return out
+
 
 
 def _compact_gate_schema() -> dict[str, object]:
@@ -395,6 +428,7 @@ def _gate_item_schema() -> dict[str, object]:
     properties = {
         "url": {"type": "string"},
         "fetch": {"type": "boolean"},
+        "kind": {"type": "string", "enum": list(TRIAGE_PAGE_KINDS)},
         "reason": {"type": "string", "minLength": 1, "maxLength": 300},
     }
     return {

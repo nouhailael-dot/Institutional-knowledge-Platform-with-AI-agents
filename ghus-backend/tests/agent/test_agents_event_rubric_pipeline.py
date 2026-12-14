@@ -142,7 +142,7 @@ def test_event_gate_returns_only_fetch_and_reason_without_a_score():
     assert decision.is_entity_type is True
     assert decision.fit_score is None
     item_schema = client.calls[0]["input_schema"]["properties"]["candidates"]["items"]
-    assert set(item_schema["properties"]) == {"url", "fetch", "reason"}
+    assert set(item_schema["properties"]) == {"url", "fetch", "kind", "reason"}
 
 
 def test_event_record_schema_reuses_event_tool_schema_field_for_field():

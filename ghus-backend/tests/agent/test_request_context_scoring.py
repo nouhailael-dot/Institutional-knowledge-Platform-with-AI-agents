@@ -64,3 +64,40 @@ def test_event_scoring_uses_the_requests_own_dates():
     user = client.calls[0]["user"]
     assert "on or after 2027-03-01 and on or before 2027-06-30" in user
     assert "THIS edition" in user
+
+
+# 14 Dec 2026: organization scoring judges the page against the whole request.
+
+def test_organization_scoring_asks_identity_and_each_requirement_only_with_a_request():
+    from agents.discovery.search.actor_scoring import actor_rubric_record_schema
+
+    plain = actor_rubric_record_schema(actor_types=["company"], sector_codes=["water"],
+                                       hub_names=[])
+    asked = actor_rubric_record_schema(actor_types=["company"], sector_codes=["water"],
+                                       hub_names=[], with_checks=True)
+    assert "checks" not in plain["properties"] and plain["required"] == ["rubric", "record"]
+    assert asked["required"] == ["rubric", "record", "checks"]
+    assert set(asked["properties"]["checks"]["properties"]) == {"identity", "requirements"}
+
+
+def test_a_page_failing_a_request_check_goes_to_a_person():
+    from agents.discovery.search.actor_scoring import clean_checks, request_check_hold
+
+    assert request_check_hold({}) is None                       # no request: unchanged
+    ok = clean_checks({"identity": "own_page", "requirements": [
+        {"requirement": "In Arizona", "met": "yes", "evidence": "Tempe, AZ"},
+        {"requirement": "Water reuse", "met": "unclear"}]})
+    assert request_check_hold(ok) is None                       # unclear is not a failure
+    assert "Arizona" in request_check_hold(clean_checks({"identity": "own_page", "requirements": [
+        {"requirement": "In Arizona", "met": "no", "evidence": "Based in Ohio"}]}))
+    assert request_check_hold(clean_checks({"identity": "several_organisations",
+                                            "requirements": []}))
+
+
+def test_an_analysis_cached_for_one_request_is_never_reused_for_another():
+    from agents.discovery.search.phase2 import _with_request
+
+    assert _with_request("v7", None) == "v7" and _with_request("v7", {}) == "v7"
+    a = _with_request("v7", {"topics": ["water reuse"]})
+    b = _with_request("v7", {"topics": ["solar"]})
+    assert a != b and a.startswith("v7.r")
