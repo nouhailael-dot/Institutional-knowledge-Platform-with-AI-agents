@@ -49,7 +49,7 @@ _YEARS = re.compile(r"(?<![\d.])((?:19[5-9]|20[0-4])\d)(?!\d)")
 HARVESTABLE_REASON = re.compile(
     r"news|article|press|media|journalis|director|list|aggregat|ranking|database|"
     r"government|agency|document|filing|regulat|docket|report|blog|guide|third-party|"
-    r"publication|not an organisation",
+    r"publication|not an organisation|^lead: ",
     re.IGNORECASE,
 )
 

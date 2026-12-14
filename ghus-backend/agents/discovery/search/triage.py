@@ -268,9 +268,15 @@ def _triage_user_payload(
                 "could plausibly be an organisation's own substantive page. Bias toward recall: "
                 "snippets are incomplete and the fetched page performs the real assessment. Set "
                 "fetch=false only when the result itself clearly shows a third-party, news, "
-                "directory, category, consortium-listing, or non-organisation page. Return no "
-                "score and no other fields. Identify each candidate by its id and keep every "
-                "reason under 12 words."
+                "directory, category, consortium-listing, or non-organisation page. Give each "
+                "its kind: own_page (the organisation's own site, a unit's own page "
+                "included), lead (another site's page about one organisation: news, a "
+                "funder's or partner's announcement, a registry profile), list (a page "
+                "naming several organisations: a directory, ranking, member or portfolio "
+                "list) or other. A lead or a list is fetch=false: its names are searched on "
+                "their own sites, and its site is never the organisation's website. Return "
+                "no score. Identify each candidate by its id and keep every reason under 12 "
+                "words."
             ),
         }
     if entity_type == "event":
@@ -353,6 +359,12 @@ def _as_int(value: object) -> int | None:
         return None
 
 
+TRIAGE_PAGE_KINDS = ("own_page", "lead", "list", "other")
+# A lead or a list is never fetched as an organisation's page: the names on it are
+# read as leads (phase2 ``_lead_sources``) and judged on their own sites.
+LEAD_KINDS = frozenset({"lead", "list"})
+
+
 def _compact_gate_schema() -> dict[str, object]:
     return {
         "type": "object",
@@ -361,10 +373,17 @@ def _compact_gate_schema() -> dict[str, object]:
             "properties": {
                 "id": {"type": "integer", "description": "The candidate's id."},
                 "fetch": {"type": "boolean"},
+                # 14 Dec 2026 (agent optimization 3.1-3.3): what kind of page it is,
+                # so a list or a page about an organisation is read for names (leads),
+                # never taken as an organisation's own page.
+                "kind": {"type": "string", "enum": list(TRIAGE_PAGE_KINDS),
+                         "description": "own_page: the organisation's own site. lead: "
+                                        "someone else's page about one organisation. list: "
+                                        "a page naming several organisations. other."},
                 "reason": {"type": "string", "minLength": 1, "maxLength": 120,
                            "description": "Under 12 words."},
             },
-            "required": ["id", "fetch", "reason"],
+            "required": ["id", "fetch", "kind", "reason"],
             "additionalProperties": False,
         }}},
         "required": ["candidates"],
@@ -392,6 +411,13 @@ def _gate_decision_from_item(
     fetch = item.get("fetch")
     if not isinstance(fetch, bool):
         raise TriageResponseError(f"{entity_type} gate fetch must be boolean")
+    kind = str(item.get("kind") or "")
+    if kind in LEAD_KINDS:
+        # Read for names, never fetched as the organisation's own page; the reason
+        # says so, which is what makes it a lead source.
+        fetch = False
+        reason = _clean_decision_reason(item.get("reason"))
+        item = {**item, "reason": f"{kind}: {reason}"}
     return TriageDecision(
         url=url,
         is_entity_type=fetch,

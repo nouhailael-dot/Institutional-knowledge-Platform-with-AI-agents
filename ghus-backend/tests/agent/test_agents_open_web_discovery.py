@@ -819,7 +819,7 @@ def test_search_triage_client_actor_prompt_requires_organisation_own_page():
     assert "Bias toward recall" in payload["decision_rule"]
     schema = client.calls[0]["input_schema"]["properties"]["candidates"]["items"]
     # Answered by id since 2026-10-15: echoing URLs was most of the call's cost.
-    assert set(schema["properties"]) == {"id", "fetch", "reason"}
+    assert set(schema["properties"]) == {"id", "fetch", "kind", "reason"}
     assert "score" not in json.dumps(schema).lower()
 
 

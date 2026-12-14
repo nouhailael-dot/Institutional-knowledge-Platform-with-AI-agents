@@ -38,3 +38,19 @@ def test_the_same_words_in_another_order_are_one_search():
     assert _distinct_queries(["Water reuse conference Arizona",
                               "arizona water reuse conference", "desalination summit"]) == [
         "Water reuse conference Arizona", "desalination summit"]
+
+
+def test_a_list_or_a_lead_is_read_for_names_never_fetched_as_its_own_page():
+    from agents.discovery.search.actor_official import HARVESTABLE_REASON
+    from agents.discovery.search.triage import _compact_gate_schema, _gate_decision_from_item
+
+    assert "kind" in _compact_gate_schema()["properties"]["candidates"]["items"]["required"]
+    for kind in ("list", "lead"):
+        decision = _gate_decision_from_item(
+            {"fetch": True, "kind": kind, "reason": "Names water startups"},
+            url="https://x.org/top-10", entity_type="actor")
+        assert decision.is_entity_type is False
+        assert HARVESTABLE_REASON.search(decision.reason)
+    own = _gate_decision_from_item({"fetch": True, "kind": "own_page", "reason": "About page"},
+                                   url="https://x.org/about", entity_type="actor")
+    assert own.is_entity_type is True
