@@ -422,7 +422,7 @@ def decide_proposal(conn, who: Who, review_item_id: str, *, approve: bool,
                 city = clean_text(values.get("city"), 120)
                 state = clean_text(values.get("state"), 80)
                 if washington_dc(state) or washington_dc(city):
-                    # Washington DC is a city with no state (migration 017).
+                    # Washington DC: the state DC, the city Washington, DC (017).
                     city, row = city or "Washington, DC", {"state_code": "DC"}
                 else:
                     if not (city and state):

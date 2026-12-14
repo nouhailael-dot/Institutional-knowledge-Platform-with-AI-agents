@@ -58,7 +58,8 @@ organization(record_id uuid, name text, category text, category_type text,
     may name a sector another way ("healthcare", "AI", "energy transition"): use the
     sector on this list that means the same.
   - state is the two-letter code of one of the 50 states ('TX', 'CA'), never a full name.
-    Washington DC is a city, not a state: city = 'Washington, DC' with state NULL.
+    Washington DC is in no state: its records have state = 'DC' (the district) and
+    city = 'Washington, DC'.
   - region is one of: 'Northeast', 'Mid-Atlantic', 'Southeast',
     'Midwest / Great Lakes', 'South Central / Texas Gulf',
     'Mountain West / Rocky Mountain', 'West Coast / Pacific'.

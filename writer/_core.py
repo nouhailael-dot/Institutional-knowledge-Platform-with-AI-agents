@@ -117,8 +117,8 @@ def add_decision(cur, *, record_id: str, action: str, who: Who, reason: str | No
     return str(cur.fetchone()["decision_id"])
 
 
-# Washington DC is a city, not a state (migration 017, 14 Dec 2026). A value naming it is
-# passed on as "DC": the database saves it as the city "Washington, DC" with no state.
+# Washington DC belongs to no state; it is the district DC (migration 017, 14 Dec 2026). A
+# value naming it is passed on as "DC": the database saves the state DC, city "Washington, DC".
 _DC = {"dc", "washingtondc", "districtofcolumbia", "washingtondistrictofcolumbia"}
 
 

@@ -1,4 +1,4 @@
-"""Washington DC is a city, not a state, for the agents too (migration 017, 14 Dec 2026)."""
+"""The agents pass Washington DC on as the district DC (migration 017, 14 Dec 2026)."""
 from agents.collection import directory_found, directory_updates
 
 directory_updates._repo_on_path()          # the shared writer lives at the repository root

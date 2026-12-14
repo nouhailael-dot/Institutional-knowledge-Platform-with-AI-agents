@@ -399,7 +399,7 @@ def catalog_payload() -> dict[str, Any]:
             for code, label, states in REGIONS
         ],
         "states": [
-            # The 50 states: Washington DC is a city, not a state (migration 017).
+            # The 50 states to choose from; Washington DC (the district) is not offered (migration 017).
             {"code": code, "name": name} for code, name in sorted(STATE_NAMES.items()) if code != "DC"
         ],
         "link_types": [

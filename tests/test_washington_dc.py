@@ -1,4 +1,5 @@
-"""Washington DC is a city, not a state; the state list is the 50 states (14 Dec 2026)."""
+"""Washington DC is in no state: its records have the state DC (the district), while the
+state lists offer the 50 states only (migration 017, 14 Dec 2026)."""
 from src.review import taxonomy
 from writer import washington_dc
 
@@ -14,7 +15,7 @@ def test_every_way_of_writing_washington_dc_is_recognised():
 def test_the_state_choices_are_the_50_states():
     codes = {s["code"] for s in taxonomy.catalog_payload()["states"]}
     assert len(codes) == 50 and "DC" not in codes and "PR" not in codes
-    # DC keeps its region for the records in Washington, DC.
+    # DC keeps its name and region for the records in Washington DC.
     assert taxonomy.region_for_state("DC") == "Mid-Atlantic"
 
 

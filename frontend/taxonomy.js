@@ -205,8 +205,8 @@ export function regionForState(state, country) {
   return STATE_TO_REGION.get(code)?.label || MISSING.notProvided;
 }
 
-// The 50 states to choose from: Washington DC is a city, not a state (migration 017,
-// 14 Dec 2026). DC stays in STATE_NAMES and REGIONS so its records keep Mid-Atlantic.
+// The 50 states to choose from: Washington DC, the district, is not offered (migration 017,
+// 14 Dec 2026). DC stays in STATE_NAMES and REGIONS so its records keep their state and region.
 export function stateOptions() {
   return Object.entries(STATE_NAMES)
     .filter(([value]) => value !== "DC")

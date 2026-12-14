@@ -90,7 +90,7 @@ class Lists:
     def state(self, code) -> str | None:
         code = str(code or "").strip().upper()
         if washington_dc(code):
-            return "DC"                   # saved as the city Washington, DC (migration 017)
+            return "DC"                   # Washington DC: state DC, city "Washington, DC" (migration 017)
         return code if code in self.states else None
 
     def shaped(self, column: str, value) -> Any:

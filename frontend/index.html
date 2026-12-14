@@ -1842,7 +1842,7 @@ function Actors({focus,visit}){
   const changed=msg=>{setSel(null);setNotice(msg);setVersion(v=>v+1);};
   const typeOf=a=>a.actor_category||a.actor_type||"";
   // The Edit form offers every state and region (14 Dec 2026), not only those records
-  // already use; "" clears the state (Washington, DC is a city with no state).
+  // already use; "" clears the state. A record in Washington DC keeps showing its state (017).
   const editOptions={types:options.types,states:["",...US_STATE_OPTIONS()],regions:US_REGION_OPTIONS()};
   const key=v=>String(v||"").trim().toLowerCase();
   const peopleAt=a=>!peopleData||peopleData.__error?null:(peopleData.people||[]).filter(p=>(p.organizations||[]).some(o=>key(o)===key(a.name)));
@@ -2143,8 +2143,8 @@ function usCities(stateName){
 }
 // "New York City" and "New York" are the same city for a filter.
 const cityKey=x=>String(x||"").toLowerCase().replace(/\s+city$/,"").trim();
-// The 50 states (Washington DC is a city, 14 Dec 2026) and the 7 GHUS regions: our
-// lists, not the records' values. DC stays known to stateName for its region.
+// The 50 states (Washington DC, the district, is not offered: 017, 14 Dec 2026) and the 7
+// GHUS regions: our lists, not the records' values. DC stays known to stateName for its region.
 const US_STATE_OPTIONS=()=>STATE_NAMES.filter(n=>n!=="District of Columbia");
 const US_REGION_OPTIONS=()=>Object.keys(US_REGIONS);
 function Loading(){ return html`<div class="empty"><span class="spin"></span> Loading…</div>`; }
@@ -2245,7 +2245,7 @@ const STATE_NAMES="Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connectic
 const STATE_CODES="AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" ");
 function stateName(value){
   let t=String(value||"").replace(/\./g,"").trim();
-  if(/^(washington,? )?dc$/i.test(t)) t="DC";   // Washington, DC: a city with no state (017)
+  if(/^(washington,? )?dc$/i.test(t)) t="DC";   // Washington, DC: the district (017)
   if(/^new york city$/i.test(t)) t="New York";
   const i=/^[A-Za-z]{2}$/.test(t)?STATE_CODES.indexOf(t.toUpperCase()):STATE_NAMES.findIndex(n=>n.toLowerCase()===t.toLowerCase());
   return i<0?null:STATE_NAMES[i];

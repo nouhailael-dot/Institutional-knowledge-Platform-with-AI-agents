@@ -243,17 +243,21 @@ class ThroughTheRoutesTests(unittest.TestCase):
         self.assertEqual(self.get("SELECT ghus_notes FROM directory.person WHERE record_id=%s", rid),
                          ("Introduced by UC Davis",))
 
-    def test_washington_dc_is_a_city_and_the_list_is_the_50_states(self):
-        # Migration 017 (14 Dec 2026): no DC and no territory in the state list.
-        self.assertEqual(self.get("SELECT count(*), count(*) FILTER (WHERE state_code IN ('DC', 'PR')) "
-                                  "FROM directory.state"), (50, 0))
+    def test_washington_dc_has_the_state_dc_and_the_list_is_the_50_states(self):
+        # Migration 017 (14 Dec 2026): DC is the one district beside the 50 states; no territory.
+        self.assertEqual(self.get("SELECT count(*) FILTER (WHERE NOT is_district), "
+                                  "array_agg(state_code) FILTER (WHERE is_district), "
+                                  "count(*) FILTER (WHERE state_code = 'PR') FROM directory.state"), (50, ["DC"], 0))
         rid = self.record(city="Washington")
         app.directory_edit("actors", rid, app.DirectoryEdit(changes={"state": "Washington, D.C."}))
         self.assertEqual(self.get("SELECT state, city, region, city_id IS NOT NULL FROM directory.organization "
-                                  "WHERE record_id=%s", rid), (None, "Washington, DC", "Mid-Atlantic", True))
+                                  "WHERE record_id=%s", rid), ("DC", "Washington, DC", "Mid-Atlantic", True))
         event = self.record("event", name="Water Week DC", state="DC", city="Washington")   # any writer
         self.assertEqual(self.get("SELECT state, city FROM directory.event WHERE record_id=%s", event),
-                         (None, "Washington, DC"))
+                         ("DC", "Washington, DC"))
+        person = self.record("person", name=None, full_name="Dana Smith", city="District of Columbia")  # city only
+        self.assertEqual(self.get("SELECT state, city FROM directory.person WHERE record_id=%s", person),
+                         ("DC", "Washington, DC"))
         seattle = self.record(name="Seattle Lab", city="Seattle")
         app.directory_edit("actors", seattle, app.DirectoryEdit(changes={"state": "Washington"}))
         self.assertEqual(self.get("SELECT state, city FROM directory.organization WHERE record_id=%s", seattle),
@@ -267,7 +271,11 @@ class ThroughTheRoutesTests(unittest.TestCase):
         out = app.directory_edit("actors", rid, app.DirectoryEdit(changes={"city": "Austin", "state": "Texas"}))
         self.assertEqual(out["saved"], {"city": "Austin", "state": "Texas", "region": "South Central / Texas Gulf"})
         out = app.directory_edit("actors", rid, app.DirectoryEdit(changes={"city": "Washington, DC", "state": ""}))
-        self.assertEqual(out["saved"], {"city": "Washington, DC", "state": None, "region": "Mid-Atlantic"})
+        self.assertEqual(out["saved"], {"city": "Washington, DC", "state": "Washington DC", "region": "Mid-Atlantic"})
+        out = app.directory_edit("actors", rid, app.DirectoryEdit(changes={"city": "Washington, D.C.", "state": "Texas"}))
+        self.assertEqual(out["saved"], {"city": "Washington, DC", "state": "Washington DC", "region": "Mid-Atlantic"})
+        out = app.directory_edit("actors", rid, app.DirectoryEdit(changes={"city": "Austin", "state": "Texas"}))
+        self.assertEqual(out["saved"], {"city": "Austin", "state": "Texas", "region": "South Central / Texas Gulf"})
         out = app.directory_edit("actors", rid, app.DirectoryEdit(changes={"description": "Sensors"}))
         self.assertNotIn("saved", out)                                   # no place changed
 

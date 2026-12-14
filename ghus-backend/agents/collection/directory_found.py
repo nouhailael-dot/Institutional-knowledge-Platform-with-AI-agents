@@ -61,7 +61,7 @@ def state_code(cur, value) -> str | None:
         return None
     from writer import washington_dc
     if washington_dc(wanted):
-        return "DC"                       # saved as the city Washington, DC (migration 017)
+        return "DC"                       # Washington DC: state DC, city "Washington, DC" (migration 017)
     cur.execute("SELECT state_code FROM directory.state WHERE state_code = upper(%s) "
                 "OR lower(name) = lower(%s) LIMIT 1", (wanted, wanted))
     row = cur.fetchone()

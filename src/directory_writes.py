@@ -121,7 +121,7 @@ def _state_code(cur, value: str) -> str | None:
     if not value:
         return None
     if washington_dc(value):
-        return "DC"                       # saved as the city Washington, DC (migration 017)
+        return "DC"                       # Washington DC: state DC, city "Washington, DC" (migration 017)
     cur.execute("SELECT state_code FROM directory.state WHERE state_code = upper(%s) "
                 "OR lower(name) = lower(%s) LIMIT 1", (value, value))
     row = cur.fetchone()
@@ -188,7 +188,7 @@ def columns_for(cur, record_type: str, changes: dict, ghus_notes: str | None) ->
         out[column] = _value(cur, how, value)
     if record_type == "organization" and "state" in out:
         # The region follows the state, never typed in (field definitions; 14 Dec 2026).
-        # No state: no region, except Washington, DC, which the database makes Mid-Atlantic.
+        # No state: no region. Washington DC's region (Mid-Atlantic) comes from its state DC.
         region = None
         if out["state"]:
             cur.execute("SELECT region FROM directory.state WHERE state_code = %s", (out["state"],))
@@ -209,8 +209,8 @@ def _edit(conn, who, record_id, record_type, changes, ghus_notes):
     conn.commit()                                  # end the read before the writer's change
     result = buttons.edit(conn, who, record_id, columns)
     if record_type == "organization" and {"city", "state"} & set(columns):
-        # What the database made of the place (a region from the state; Washington, DC as
-        # a city with no state, migration 017), so the page shows it at once (14 Dec 2026).
+        # What the database made of the place (a region from the state; the state DC for a
+        # city in Washington DC, migration 017), so the page shows it at once (14 Dec 2026).
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute("SELECT o.city, o.state, s.name AS state_name, o.region "
                         "FROM directory.organization o LEFT JOIN directory.state s ON s.state_code = o.state "
