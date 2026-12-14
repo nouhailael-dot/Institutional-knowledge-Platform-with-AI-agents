@@ -38,12 +38,21 @@ SYSTEM = (
     "when a page says so. No marketing words (leading, world-class, innovative, premier), "
     "no claims a page does not make, nothing from outside knowledge. For each sentence, "
     "quote the words on a page that support it, exactly as written, with that page's URL. "
-    "If the pages do not say enough for a better description, set enough=false."
+    "checked_facts, when given, were already checked against these pages: the description "
+    "must agree with them, and never repeat a current_description claim the pages do not "
+    "support. If the pages do not say enough for a better description, set enough=false."
 )
 
 
-def weakness(text: str | None) -> str | None:
-    """Why the recorded description is weak, in words a reviewer can read; None if not."""
+def weakness(text: str | None, *, signals=()) -> str | None:
+    """Why the recorded description is weak, in words a reviewer can read; None if not.
+
+    ``signals`` (14 Dec 2026, agent optimization 8.5): what the update's own record check
+    found that makes even a long description wrong or outdated - the pages say it was
+    renamed or merged, or show another category than recorded."""
+    for signal in signals or ():
+        if signal:
+            return str(signal)
     value = " ".join(str(text or "").split())
     if not value or PLACEHOLDERS.match(value):
         return "There is no description."
@@ -69,12 +78,30 @@ def _schema(urls) -> dict:
     }
 
 
+def record_signals(record_check: Mapping | None) -> list[str]:
+    """What the update's record check says about the description's accuracy."""
+    check = dict(record_check or {})
+    identity = dict(check.get("identity") or {})
+    signals = []
+    status = str(identity.get("operating_status") or "")
+    if status in ("renamed", "merged"):
+        signals.append(f"The pages say it was {status}, so the description may be outdated.")
+    if (check.get("category") or {}).get("proposal"):
+        signals.append("The pages show another category than recorded, so the description "
+                       "may describe it wrongly.")
+    return signals
+
+
 def propose(client, *, name: str, current: str | None, texts: Mapping[str, str],
-            topic: str | None = None, max_tokens: int = 1500) -> dict:
-    """{"text", "quotes", "source_url", "weakness"} or {"skipped": reason}."""
+            topic: str | None = None, max_tokens: int = 1500, signals=(),
+            checked_facts: Mapping | None = None) -> dict:
+    """{"text", "quotes", "source_url", "weakness"} or {"skipped": reason}.
+
+    ``checked_facts``: the facts this update already checked against the pages, so the
+    description agrees with them; each sentence is still quoted from a page."""
     from agents.collection.light_pull_reader import quote_on_page, quotes_name
 
-    reason = weakness(current)
+    reason = weakness(current, signals=signals)
     if reason is None:
         return {"skipped": "The description is already detailed enough."}
     pages = {url: text for url, text in (texts or {}).items() if str(text or "").strip()}
@@ -85,8 +112,10 @@ def propose(client, *, name: str, current: str | None, texts: Mapping[str, str],
     answer = client.extract_with_tool(
         system=SYSTEM,
         user=json.dumps({"organization": name, "topic": topic, "current_description": current,
+                         "why_it_is_weak": reason,
+                         **({"checked_facts": dict(checked_facts)} if checked_facts else {}),
                          "pages": [{"url": u, "text": t} for u, t in pages.items()]},
-                        ensure_ascii=False),
+                        ensure_ascii=False, default=str),
         tool_name="write_description", tool_description="A description from these pages only.",
         input_schema=_schema(pages), max_tokens=max_tokens) or {}
     text = " ".join(str(answer.get("description") or "").split())

@@ -590,6 +590,10 @@ def _value_shape(key: str, *, consortium: bool = False) -> dict:
 ENTRY_EVIDENCE_KEYS = ("page", "quotes")
 
 
+# How many other missing boxes the pages of one web search are also asked about.
+SEARCH_EXTRA_BOXES = 4
+
+
 def approved_criteria(base: Mapping[str, str], actor_category: str | None, *,
                       layer: str = "light") -> dict[str, str]:
     """A reader's box instructions, with GHUS's approved definition wherever the "Field
@@ -1856,21 +1860,33 @@ class LightPullReader:
                            "text": d.text} for d in documents],
             }, ensure_ascii=False)
             urls = [d.url for d in documents]
+            # 14 Dec 2026 (agent optimization 8.2): the pages one search found are asked
+            # for the other boxes still missing too - a news story about a grant often
+            # states the partner and the project - so one search can serve several
+            # boxes, and a box found here is not searched for again.
+            asked = [key, *[k for k in missing if k != key and (result.evidence.get(k) or {})
+                            .get("collection_state") != "found"][:SEARCH_EXTRA_BOXES]]
             answers = self._ask(
                 system=self.system + self.other_sources_note, user=user,
                 tool_name=self.tool_name, tool_description=self.tool_description,
-                input_schema=self._schema([key], urls),
-                max_tokens=1200,
+                input_schema=self._schema(asked, urls),
+                max_tokens=1200 + 300 * (len(asked) - 1),
             )
-            answer = answers.get(key) if isinstance(answers.get(key), Mapping) else {}
-            before = result.rejected.pop(key, None)
-            self._judge(result, key, answer, {u: result.texts[u] for u in urls}, partial,
-                        first=result.pages[0], read_at=read_at,
-                        actor_category=actor_category, category_type=category_type)
-            if key not in result.rejected and before and \
-                    result.evidence[key]["collection_state"] != "found":
-                result.rejected[key] = before
+            found_here = []
+            for box in asked:
+                answer = answers.get(box) if isinstance(answers.get(box), Mapping) else {}
+                if box != key and not answer.get("stated"):
+                    continue          # silence on an extra box changes nothing about it
+                before = result.rejected.pop(box, None)
+                self._judge(result, box, answer, {u: result.texts[u] for u in urls}, partial,
+                            first=result.pages[0], read_at=read_at,
+                            actor_category=actor_category, category_type=category_type)
+                if box not in result.rejected and before and \
+                        result.evidence[box]["collection_state"] != "found":
+                    result.rejected[box] = before
+                if result.evidence[box]["collection_state"] == "found":
+                    found_here.append(box)
             result.followups.append({
-                "step": "search", "boxes": [key], "pages": urls, "query": query,
-                "found": [key] if result.evidence[key]["collection_state"] == "found" else []})
+                "step": "search", "boxes": asked, "pages": urls, "query": query,
+                "found": found_here})
         result.attempts = list(fallback.attempts)

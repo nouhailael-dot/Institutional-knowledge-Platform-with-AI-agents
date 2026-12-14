@@ -1142,9 +1142,15 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
         from agents.collection import description_upgrade
 
         try:
+            checked = {f["field"]: (f.get("proposed") or {}).get("value") for f in findings
+                       if (f.get("proposed") or {}).get("value")
+                       and f.get("field") in ("location", "founding_year", "parent_name",
+                                              "ownership_and_size", "website")}
             description = description_upgrade.propose(
                 client, name=actor["name"], current=actor.get("description"),
-                texts=dict(getattr(read, "texts", {}) or {}), topic=topic["name"])
+                texts=dict(getattr(read, "texts", {}) or {}), topic=topic["name"],
+                signals=description_upgrade.record_signals(record_check),
+                checked_facts=checked)
         except Exception as exc:  # noqa: BLE001 - the facts stand without it; say so
             description = {"skipped": f"No description was written: {type(exc).__name__}"}
     spent = round(float(meter.spent_usd), 4)

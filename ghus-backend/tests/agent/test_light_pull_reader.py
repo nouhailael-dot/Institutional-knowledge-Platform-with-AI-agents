@@ -591,3 +591,39 @@ def test_the_record_held_now_is_context_never_evidence():
     assert context["note"].endswith("context, not evidence")
     assert context["city"] == "Milwaukee" and "empty" not in context
     assert _recorded_context(None) == {}
+
+
+def test_the_pages_one_search_found_are_asked_for_the_other_missing_boxes(tmp_path,
+                                                                          monkeypatch):
+    """14 Dec 2026 (agent optimization 8.2): one search can serve several boxes."""
+    monkeypatch.setitem(PAGES, FUNDER, "<p>The Fund awarded The Water Council a $500,000 grant "
+                                       "in 2026 for its BREW accelerator. "
+                                       '<a href="https://thewatercouncil.com">The Water Council</a></p>')
+    searches: list[str] = []
+    model = _TwoReads({"funding_signal": {
+        "stated": True, "page": FUNDER,
+        "value": {"amount": "$500,000", "date": "2026", "role": "received"},
+        "quote": "The Fund awarded The Water Council a $500,000 grant in 2026"},
+        "recent_activity": {"stated": False}})
+    model.answers[0] = {"funding_signal": {"stated": False}, "recent_activity": {"stated": False}}
+    read = LightPullReader(model, _fetch, fallback=_searching_fallback(
+        tmp_path, [FUNDER], searches)).read(
+        name="The Water Council", website="https://thewatercouncil.com", actor_category=None,
+        read_at=NOW, fields=["funding_signal", "recent_activity"])
+    asked = model.calls[1]["input_schema"]["properties"]
+    assert {"funding_signal", "recent_activity"} <= set(asked)
+    step = next(f for f in read.followups if f["step"] == "search")
+    assert step["found"] == ["funding_signal"]
+    assert read.evidence["funding_signal"]["collection_state"] == "found"
+
+
+def test_a_deep_item_not_in_the_quotes_is_dropped_and_the_rest_kept():
+    """14 Dec 2026 (agent optimization 8.3): each Deep Pull item is checked on its own."""
+    from agents.collection.deep_pull_reader import deep_items_supported
+
+    kept, dropped = deep_items_supported(
+        "Water Reuse Testbed - lead, 2025; Invented Project (2026)",
+        ["The Water Reuse Testbed opened in 2025."])
+    assert kept == ["Water Reuse Testbed - lead, 2025"]
+    assert dropped == ["Invented Project (2026)"]
+    assert deep_items_supported("One thing", []) == (["One thing"], [])
