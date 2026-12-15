@@ -264,6 +264,39 @@ class RunnerTests(unittest.TestCase):
                            item["run_item_id"])["payload"]["columns"]
         self.assertNotIn("category_type", columns)
 
+    def test_a_page_that_fails_the_request_is_set_aside_before_its_pages_are_read(self):
+        # 15 Dec 2026: U.S. Geological Survey was held, and its site read paid for, on a
+        # request for university research centers.
+        asked = self.candidate(f"Desal Uni Center {self.tag}", "auto_high")
+        asked["record_preview"]["request_checks"] = {
+            "identity": "own_page", "requirements": [
+                {"requirement": "a university research center", "met": "yes"}]}
+        other = self.candidate(f"Federal Survey {self.tag}", "review")
+        other["record_preview"]["request_checks"] = {
+            "identity": "own_page", "requirements": [
+                {"requirement": "a university research center", "met": "no",
+                 "evidence": "a federal science agency"}]}
+        read = []
+
+        class Reader:
+            def read(self, *, name, **kwargs):
+                read.append(name)
+                return SimpleNamespace(evidence={}, pages=[], error=None)
+
+        rid = self.find_request()
+        answer = self.run_now(rid, discover=self.discover([other, asked]),
+                              reader_factory=lambda cap: (Reader(), None, "test"))
+        self.assertTrue(answer["ok"], answer)
+        items = {i["payload"]["name"]: i for i in self.all(
+            "SELECT * FROM directory.run_item WHERE run_id = %s", answer["run_id"])}
+        out = items[f"Federal Survey {self.tag}"]
+        self.assertEqual(out["outcome"], "Rejected")
+        self.assertIn("a university research center", out["outcome_note"])
+        self.assertIsNone(self.get("SELECT 1 FROM directory.review_item WHERE run_item_id = %s",
+                                   out["run_item_id"]))
+        self.assertEqual(items[f"Desal Uni Center {self.tag}"]["outcome"], "Waiting in Review")
+        self.assertEqual(read, [f"Desal Uni Center {self.tag}"])          # only what was asked is read
+
     def discover(self, candidates, cost=0.37, seen=None):
         def run(request, *, max_usd):
             if seen is not None:

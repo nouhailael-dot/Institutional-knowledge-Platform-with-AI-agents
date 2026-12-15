@@ -627,3 +627,47 @@ def test_a_deep_item_not_in_the_quotes_is_dropped_and_the_rest_kept():
     assert kept == ["Water Reuse Testbed - lead, 2025"]
     assert dropped == ["Invented Project (2026)"]
     assert deep_items_supported("One thing", []) == (["One thing"], [])
+
+
+# 15 Dec 2026: a unit on its parent's site was read on the parent's other pages.
+UNI_HOME = ('<html><head><title>Texas Tech University Departments</title></head><body>'
+            '<a href="/toreadormedia/">Student media news</a><a href="/admissions/about/">About us</a>'
+            '<a href="/research/funding/">Research funding</a></body></html>')
+UNIT = ('<html><head><title>WATER Center</title></head><body>'
+        '<a href="/waterresources/about/">About the center</a>'
+        '<a href="/waterresources/projects/">Water projects</a>'
+        '<a href="/waterresources/news/">News</a><p>The WATER Center studies water.</p></body></html>')
+UNI_PAGES = {
+    "https://www.depts.ttu.edu/": UNI_HOME,
+    "https://www.depts.ttu.edu/waterresources/index.php": UNIT,
+    "https://www.depts.ttu.edu/waterresources/about/": "<p>About the WATER Center.</p>",
+    "https://www.depts.ttu.edu/waterresources/projects/": "<p>Projects.</p>",
+    "https://www.depts.ttu.edu/waterresources/news/": "<p>News.</p>",
+    "https://www.depts.ttu.edu/toreadormedia/": "<p>Student media.</p>",
+    "https://www.depts.ttu.edu/admissions/about/": "<p>Admissions.</p>",
+    "https://www.depts.ttu.edu/research/funding/": "<p>Funding.</p>",
+}
+
+
+def _uni_fetch(url):
+    return FetchedDoc.from_content(url=url, content=UNI_PAGES[url], content_type="text/html")
+
+
+def test_a_unit_on_its_parents_site_is_read_on_its_own_section():
+    docs = choose_pages(_uni_fetch, "https://www.depts.ttu.edu/waterresources/index.php",
+                        topic_terms=["water"], actor_category="research_center",
+                        max_pages=10, topic_pages=3, name="Water and the Environment Research Center")
+    urls = [d.url for d in docs]
+    assert urls[:2] == ["https://www.depts.ttu.edu/", "https://www.depts.ttu.edu/waterresources/index.php"]
+    assert all(u.startswith("https://www.depts.ttu.edu/waterresources/") for u in urls[1:]), urls
+    assert "https://www.depts.ttu.edu/waterresources/projects/" in urls
+
+
+def test_a_deep_page_of_its_own_site_keeps_the_whole_site():
+    pages = {**UNI_PAGES, "https://www.depts.ttu.edu/": UNI_HOME.replace(
+        "Texas Tech University Departments", "WATER Center")}
+    docs = choose_pages(lambda url: FetchedDoc.from_content(url=url, content=pages[url], content_type="text/html"),
+                        "https://www.depts.ttu.edu/waterresources/index.php", topic_terms=["water"],
+                        actor_category="research_center", max_pages=10, topic_pages=3,
+                        name="WATER Center")
+    assert any(not d.url.startswith("https://www.depts.ttu.edu/waterresources/") for d in docs[1:])

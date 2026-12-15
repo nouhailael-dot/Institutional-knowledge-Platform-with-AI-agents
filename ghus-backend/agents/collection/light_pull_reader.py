@@ -196,7 +196,8 @@ def _states_an_address(docs) -> bool:
 
 def choose_pages(fetch, website: str, *, topic_terms: Sequence[str] = (),
                  actor_category: str | None = None, want_location: bool = False,
-                 max_pages: int = MAX_LIGHT_PULL_FETCHES, topic_pages: int = 1) -> list:
+                 max_pages: int = MAX_LIGHT_PULL_FETCHES, topic_pages: int = 1,
+                 name: str = "") -> list:
     """Homepage, About page, topic or category pages, evidence pages: same site.
 
     ``max_pages`` bounds the pages (Light Pull: MAX_LIGHT_PULL_FETCHES); an
@@ -217,13 +218,28 @@ def choose_pages(fetch, website: str, *, topic_terms: Sequence[str] = (),
     # 6 Nov 2026: a unit whose website is a page of its parent's site
     # (watereuse.org/sections/watereuse-arizona) had only its parent's pages
     # read. Its own page is read right after the site's home page.
+    unit = None
     if urlsplit(website).path.strip("/") and website.rstrip("/") != home.url.rstrip("/"):
         try:
-            docs.append(fetch(website))
+            unit = fetch(website)
+            docs.append(unit)
         except Exception as exc:  # noqa: BLE001 - the parent's pages still count
             logger.info("unit page unavailable for %s: %s", website, exc)
-    about = about_link(home)
-    if about:
+    # 15 Dec 2026: the rest of a unit's pages are its own section's, chosen from its own
+    # page. Texas Tech's water center was read on the university's student-media and
+    # admissions pages, picked from the university's home page.
+    # Only on its parent's site: a deep page of its own site (imagineh2o.org/accelerator,
+    # whose site title names it) keeps the whole site.
+    title = re.search(r"<title[^>]*>(.*?)</title>", home.content or "", re.S | re.I)
+    own_site = bool(name) and bool(title) and quotes_name(name, [title.group(1)])
+    section = unit_section(website) if unit is not None and not own_site else ""
+    sources = [unit, home] if unit is not None else [home]
+
+    def in_scope(target: str) -> bool:
+        return not section or urlsplit(target).path.casefold().startswith(section)
+
+    about = about_link(unit) if unit is not None else about_link(home)
+    if about and in_scope(about):
         try:
             docs.append(fetch(about))
         except Exception as exc:  # noqa: BLE001 - the homepage alone still counts
@@ -232,9 +248,10 @@ def choose_pages(fetch, website: str, *, topic_terms: Sequence[str] = (),
     hints = _CATEGORY_PAGE_HINTS.get(actor_category or "", _GENERIC_HINTS)
     seen = {d.url.rstrip("/") for d in docs}
     scored: dict[str, tuple[int, str]] = {}
-    for href, label in _HREF.findall(home.content or ""):
-        target = urljoin(home.url, href.strip())
-        if registrable_domain(target) != site or target.rstrip("/") in seen:
+    for href, label, source in ((h, l, doc) for doc in sources
+                                for h, l in _HREF.findall(doc.content or "")):
+        target = urljoin(source.url, href.strip())
+        if registrable_domain(target) != site or target.rstrip("/") in seen or not in_scope(target):
             continue
         if re.search(r"\.(pdf|jpg|png|zip|docx?)$|^mailto:|/(login|cart|donate)", target, re.I):
             continue
@@ -255,7 +272,9 @@ def choose_pages(fetch, website: str, *, topic_terms: Sequence[str] = (),
     # funding, projects), leaving a place for the contact page when the location
     # is still unstated.
     reserve = 1 if want_location and not _states_an_address(docs) else 0
-    for target in _evidence_pages(home, site, {d.url.rstrip("/") for d in docs}):
+    evidence = [t for doc in sources for t in _evidence_pages(doc, site, {d.url.rstrip("/") for d in docs})
+                if in_scope(t)]
+    for target in dict.fromkeys(evidence):
         if len(docs) >= max_pages - reserve:
             break
         try:
@@ -276,6 +295,19 @@ def choose_pages(fetch, website: str, *, topic_terms: Sequence[str] = (),
                     logger.info("contact page unavailable for %s: %s", website, exc)
                 break
     return docs[:max_pages]
+
+
+def unit_section(website: str) -> str:
+    """The part of its parent's site a unit's pages sit under, from its own address:
+    /waterresources/index.php -> /waterresources/; /research/texas-water-research-network
+    -> /research/texas-water-research-network/."""
+    path = urlsplit(website or "").path.casefold()
+    if not path.strip("/"):
+        return ""
+    last = path.rstrip("/").rsplit("/", 1)[-1]
+    if "." in last:
+        path = path.rstrip("/").rsplit("/", 1)[0] + "/"
+    return path if path.endswith("/") else path + "/"
 
 
 def _evidence_pages(home, site: str, seen: set[str]) -> list[str]:
@@ -1099,7 +1131,8 @@ class LightPullReader:
                 docs = choose_pages(fetch, website, topic_terms=topic_terms,
                                     actor_category=actor_category,
                                     want_location="location" in wanted,
-                                    max_pages=self.max_pages, topic_pages=self.topic_pages)
+                                    max_pages=self.max_pages, topic_pages=self.topic_pages,
+                                    name=name)
             except Exception as exc:  # noqa: BLE001 - an unreachable site is a stated outcome
                 failure = failure_of(exc)
             if failure is not None and failure["kind"] in ("unreachable", "not_found", "timeout"):
@@ -1110,7 +1143,7 @@ class LightPullReader:
                                             actor_category=actor_category,
                                             want_location="location" in wanted,
                                             max_pages=self.max_pages,
-                                            topic_pages=self.topic_pages)
+                                            topic_pages=self.topic_pages, name=name)
                     except Exception:  # noqa: BLE001 - the first failure is the one reported
                         continue
                     failure = None
