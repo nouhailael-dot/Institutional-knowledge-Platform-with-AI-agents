@@ -728,4 +728,22 @@ or only part of one:
       name, or its initials, in the address; LinkedIn kept apart), and the research is told a city is never a
       region, valley, county or metro area. Still open: the water districts (the selection's judgment of the
       request; needs a look at how requirements are enforced).*
-
+- [x] **15 Dec 2026** - Directory eval (`docs/evals/runs/2026-12-15-directory.md`, O1/O4): an organization in a
+      country outside the page's list of 11 (Morocco) reads as "no country", so it is listed under Country = USA
+      and cannot be chosen in the Country filter (`normalize_country`, `_CLEAN_COUNTRIES` in `src/browse.py`). The
+      14 Dec rule (no country stays in the USA list) made it visible. N
+      *Fixed 15 Dec: a plain country name is kept as written (accents allowed; notes, numbers and words like Unknown or Global still unknown); re-run passes.*
+- [x] **15 Dec 2026** - Directory eval (R11): "Where This Record Comes From" says "Imported from the Phase 1 map"
+      for any record whose origin is Manual, Data Feed or Imported (all labelled Imported), so a record saved by
+      hand today claims to be from the Phase 1 map (quality rule Q4). N
+      *Fixed 15 Dec: the page gets the record's own origin word (`origin_raw`) and says Added by hand in Compass, Added through Data Feed, Found by Explore and Map...; re-run passes.*
+- [x] **15 Dec 2026** - Directory eval (P2/P4): people's sectors and topics are swapped on the page
+      (`load_people` in `src/browse.py`: `topics` -> the page's sectors, `sectors` -> Expertise). The Sector filter
+      lists topics; a person's tags show topics and Expertise shows the sector. Location shows the state, not the
+      city. N
+      *Fixed 15 Dec: unswapped in `load_people`; Location shows city and state; re-run passes.*
+- [x] **15 Dec 2026** - Directory eval (L8): "Back to results" clears the search and the filters. N
+      *Fixed 15 Dec: each Directory list keeps its search and filters while the page is open; re-run passes.*
+- [ ] **15 Dec 2026** - Directory eval, quality: the Edit form's Status hint ("changed in Review Results, or with
+      Delete") is out of date now that Verify and Park are on the page; an event's page shows neither its sector
+      nor its type; "USA" in lists but "United States" in an event's Location. N

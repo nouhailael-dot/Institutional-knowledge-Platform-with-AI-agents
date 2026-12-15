@@ -1447,11 +1447,16 @@ const sourceOf=r=>r.origin==="AI-Mapped"?"AI mapped":(r.origin||"");
 const US="USA";   // the one form for the country (GHUS, 24 Nov 2026)
 // Any US spelling a record may still carry counts as the US.
 const isUS=c=>["USA","US","UNITED STATES","UNITED STATES OF AMERICA"].includes(String(c||"").trim().toUpperCase());
+// Each list's search and filters while the page is open (15 Dec 2026): opening a record
+// and coming back with "Back to results" keeps them, and so does switching tabs.
+const DIR_STATE={};
 function Directory({kind,noun,plural,nameLabel="Name",rows,search,filters,more=[],columns,onOpen,onChanged,exportName,empty,note}){
-  const [q,setQ]=useState("");
+  const kept=DIR_STATE[exportName]||{};
+  const [q,setQ]=useState(kept.q||"");
   // A filter may start on a value: Country starts on USA (GHUS, 23 Nov 2026).
-  const [vals,setVals]=useState(()=>Object.fromEntries(filters.filter(f=>f.initial).map(f=>[f.key,f.initial])));
-  const [mine,setMine]=useState(false);
+  const [vals,setVals]=useState(()=>kept.vals||Object.fromEntries(filters.filter(f=>f.initial).map(f=>[f.key,f.initial])));
+  const [mine,setMine]=useState(kept.mine||false);
+  useEffect(()=>{DIR_STATE[exportName]={q,vals,mine};},[q,vals,mine,exportName]);
   // A new state or country makes the chosen city meaningless; a country outside the
   // US also clears State, Region and Hub, which it hides.
   const set=(k,v)=>setVals(x=>({...x,[k]:v,...(k==="state"||k==="country"?{city:"",location:""}:{}),
@@ -1623,9 +1628,15 @@ const RELATION_LABELS={unit_of:["Unit of","Has unit"],operated_by:["Operated by"
   portfolio_of:["In the portfolio of","Has in its portfolio"],spinout_of:["Spinout of","Spun out"],funded_by:["Funded by","Funds"],
   collaborates_with:["Collaborates with","Collaborates with"]};
 
+const ORIGIN_SENTENCES={"Explore and Map":"Found by Explore and Map","Monitor and Update":"Found by Monitor and Update",
+  "Updating agent":"Found by Monitor and Update","Hub detection":"Found by hub detection",
+  "Data Feed":"Added through Data Feed","Manual":"Added by hand in Compass","Imported":"Imported from the Phase 1 map"};
 function SourcesHistory({kind,r,profile}){
   const lines=[];
-  const origin=r.origin==="AI-Mapped"?"Found by Explore and Map or Monitor and Update":r.origin==="Imported"?"Imported from the Phase 1 map":null;
+  // Where it came from, in the database's own word (15 Dec 2026: every Manual or Data Feed
+  // record said "Imported from the Phase 1 map"). The two-word label is the fallback.
+  const origin=ORIGIN_SENTENCES[r.origin_raw]||(r.origin==="AI-Mapped"?"Found by Explore and Map or Monitor and Update"
+    :r.origin==="Imported"&&!r.origin_raw?"Imported from the Phase 1 map":null);
   if(origin) lines.push(origin);
   // What it was mapped for (2 Nov 2026): the sector and hub it sits in, and the
   // spreadsheet it came from when that is recorded.
@@ -2224,7 +2235,7 @@ function People({focus,visit}){
     strip=${[
       ["Title",sel.title],
       ["Organization",sel.organizations.filter(shown).join(", ")],
-      ["Location",sel.states.filter(shown).join(", ")],
+      ["Location",[sel.city,...sel.states].filter(shown).join(", ")],
       [/linkedin\.com/i.test(sel.profile_url||"")?"LinkedIn":"Profile",shown(sel.profile_url)?extLink(sel.profile_url):null],
     ]}
     sections=${[
@@ -2253,7 +2264,7 @@ function People({focus,visit}){
     columns=${[
       {label:"Title",text:p=>p.title||""},
       {label:"Organization",text:p=>p.organizations.join("; ")},
-      {label:"Location",text:p=>p.states.join("; ")},
+      {label:"Location",text:p=>[p.city,...p.states].filter(shown).join(", ")},
     ]}/>`;
 }
 
