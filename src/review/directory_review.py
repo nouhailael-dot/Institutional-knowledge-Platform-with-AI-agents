@@ -81,10 +81,14 @@ def _shown(column: str, value):
     from writer.boxes import ENTRY_COLUMNS, split_entries
 
     if isinstance(value, dict) and isinstance(value.get("entries"), list):
-        return value
+        value = value["entries"]
+        if column not in ENTRY_COLUMNS:
+            return {"entries": value}
     if column in ENTRY_COLUMNS:
         if isinstance(value, list):
-            return {"entries": value}
+            # An entry kept as a line of text holding several is listed one per line.
+            return {"entries": [part for entry in value for part in (
+                split_entries(entry) if isinstance(entry, str) else [entry])]}
         if isinstance(value, str) and value.strip():
             return {"entries": split_entries(value)}
     return _text(value)

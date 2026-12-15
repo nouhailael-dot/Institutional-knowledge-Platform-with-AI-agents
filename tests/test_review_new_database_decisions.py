@@ -246,11 +246,13 @@ class ParkedAndRunCardTests(unittest.TestCase):
         cid = wa.propose_value(self.db, Who.named_agent("Updating agent"), rid,
                                "initiatives_working_groups",
                                {"entries": [{"name": "Soy Challenge", "kind": "program",
-                                             "description": "funds farmer ideas"}]},
+                                             "description": "funds farmer ideas"},
+                                            "A (committee): one; B (initiative): two"]},
                                source_url="https://example.org/programs",
                                owner_user_id=self.user)["review_item_id"]
         change = self.store.get(cid)["agent_metadata"]["fact_change"]
-        self.assertEqual(change["proposed"]["value"]["entries"][0]["name"], "Soy Challenge")
+        self.assertEqual([e["name"] for e in change["proposed"]["value"]["entries"]],
+                         ["Soy Challenge", "A", "B"])
         self.assertEqual([e["name"] for e in change["current"]["value"]["entries"]],
                          ["Market Development committee", "On-Farm Trial Network"])
 
