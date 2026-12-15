@@ -1,6 +1,5 @@
 {
   "cost": { "max_usd_per_run": 0.50 },
-  "routing": { "event_fuzzy_review_threshold": 0.88 },
   "event_qualification":
     {
       "enabled": true,

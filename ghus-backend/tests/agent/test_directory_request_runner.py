@@ -158,6 +158,41 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(listed["runs"][0]["status"], "succeeded")
         self.assertEqual(listed["skip_reason"], "not_due")
 
+    def test_complete_and_update_reads_each_organization_an_import_stored(self):
+        # 15 Dec 2026: a Data Feed import on the new database, then Complete and Update.
+        site = f"https://{self.tag}-imported.example.org"
+        lab = self.org(f"Imported Water Lab {self.tag}", site=site)
+        with self.db.cursor() as cur:
+            cur.execute("INSERT INTO directory.request (kind, title, owner_user_id, scope, status) "
+                        "VALUES ('Data Feed import', %s, %s, '{}', 'Ended') RETURNING request_id",
+                        (f"Lab sheet {self.tag}", self.user))
+            imported = cur.fetchone()["request_id"]
+            cur.execute("INSERT INTO directory.run (request_id, status, trigger, started_by) "
+                        "VALUES (%s, 'Finished', 'Manual', %s) RETURNING run_id", (imported, self.user))
+            import_run = str(cur.fetchone()["run_id"])
+            cur.execute("INSERT INTO directory.run_item (run_id, record_type, payload, outcome, "
+                        "saved_record_id) VALUES (%s, 'organization', '{}', 'Saved', %s), "
+                        "(%s, 'organization', '{}', 'Not saved', NULL)", (import_run, lab, import_run))
+        answer = runner.complete_import(self.db, import_run, max_usd=0.50, config={},
+                                        reader_factory=self.reader(site), runs_dir=self.runs)
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual((answer["organizations"], answer["spent_usd"]), (1, 0.21))
+        done = answer["runs"][0]
+        request = self.get("SELECT * FROM directory.request WHERE request_id = %s", done["request_id"])
+        self.assertEqual(request["title"], f"Complete and Update: Lab sheet {self.tag}")
+        self.assertEqual(str(request["owner_user_id"]), self.user)
+        self.assertAlmostEqual(float(request["budget_usd"]), 0.50)
+        item = self.get("SELECT * FROM directory.run_item WHERE run_id = %s", done["run_id"])
+        self.assertEqual((item["outcome"], str(item["saved_record_id"])), ("Updated existing", lab))
+        # Nothing stored, nothing to complete; an unknown import is refused.
+        with self.db.cursor() as cur:
+            cur.execute("UPDATE directory.run_item SET outcome = 'Not saved', saved_record_id = NULL "
+                        "WHERE run_id = %s", (import_run,))
+        self.assertEqual(runner.complete_import(self.db, import_run, max_usd=0.5, config={},
+                                                runs_dir=self.runs)["runs"], [])
+        with self.assertRaises(runner.RunRefused):
+            runner.complete_import(self.db, str(uuid.uuid4()), max_usd=0.5, config={}, runs_dir=self.runs)
+
     def test_a_run_whose_ceiling_is_spent_stops_and_says_so(self):
         first = self.org(f"Delta Water Lab {self.tag}")
         second = self.org(f"Bay Water Lab {self.tag}")

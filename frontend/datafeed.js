@@ -6,7 +6,7 @@
 // and confirming hands the records to the GHUS backend, which stages them for
 // Review. Nothing is added to the map, or verified, without a GHUS decision.
 
-import {lightPullBoxes, formatFactValue} from "./review.js?v=20261214a";
+import {lightPullBoxes, formatFactValue} from "./review.js?v=20261215b";
 import {createDateInput, usDate, usDateTime} from "./dates.js?v=20261110b";
 
 export const RECORD_TYPES = [
@@ -23,6 +23,8 @@ export const STATUS = {
   waiting: {label: "Already waiting in Review Results", tone: "muted"},
   // Matches a record waiting in Pending Deletion: the reviewer is told, nothing is stored (24 Nov 2026).
   deleted: {label: "Matches a deleted record", tone: "warn"},
+  // The same record as an earlier row of the file: merged into it, sent once (8 Dec 2026).
+  merged: {label: "Merged into another row", tone: "muted"},
 };
 
 export const FILTERS = [
@@ -33,6 +35,7 @@ export const FILTERS = [
   {id: "possible", label: "Possible duplicates"},
   {id: "waiting", label: "Already in Review Results"},
   {id: "deleted", label: "Matches a deleted record"},
+  {id: "merged", label: "Merged into another row"},
 ];
 
 export function typeInfo(recordType) {
@@ -55,6 +58,7 @@ export function summaryTiles(counts = {}) {
       tone: ""},
     {key: "deleted_matches", label: "Match a deleted record", value: counts.deleted_matches ?? 0,
       tone: counts.deleted_matches ? "warn" : ""},
+    {key: "merged", label: "Merged into another row", value: counts.merged ?? 0, tone: ""},
     {key: "missing_optional", label: "Missing optional info",
       value: counts.missing_optional ?? 0, tone: ""},
   ];

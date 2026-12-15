@@ -503,3 +503,127 @@ def test_search_results_naming_the_organization_are_read_first_with_their_own_al
     ordered = _names_it_first(hits, "Kansas Agricultural Drone Services, llc")
     assert ordered[0].url == "https://ksn.com/y"
     assert MAX_EVIDENCE_ATTEMPTS >= 5
+
+
+# 14 Dec 2026 (agent optimization 9.2): each entry of an entry box cites its own page.
+
+def test_an_entry_on_a_second_page_is_kept_with_its_own_page_and_quotes():
+    model = Model({"funding_signal": {
+        "stated": True, "page": ABOUT_URL,
+        "value": [
+            {"amount": "$2 million", "funder": "Fund for Lake Michigan", "role": "received"},
+            {"amount": "$750,000", "funder": "Example Foundation", "role": "received",
+             "page": TOPIC_URL,
+             "quotes": ["The Water Council received $750,000 from the Example Foundation."]}],
+        "quotes": ["It received a $2 million grant from the Fund for Lake Michigan."]}})
+    saved = PAGES[TOPIC_URL]
+    PAGES[TOPIC_URL] = ("<p>The Water Council received $750,000 from the Example "
+                        "Foundation.</p>")
+    try:
+        read = LightPullReader(model, _fetch).read(
+            name="The Water Council", website="https://thewatercouncil.com",
+            actor_category="association_network", read_at=NOW, fields=["funding_signal"],
+            topic_terms=["water technology"])
+    finally:
+        PAGES[TOPIC_URL] = saved
+    got = read.evidence["funding_signal"]
+    funders = {e["funder"] for e in got["value"]["entries"]}
+    assert funders == {"Fund for Lake Michigan", "Example Foundation"}
+    pages = {s["entry"]["funder"]: s["page"] for s in got["entry_sources"]}
+    assert pages == {"Fund for Lake Michigan": ABOUT_URL, "Example Foundation": TOPIC_URL}
+    # the entry's own evidence never leaks into the stored entry
+    assert all("page" not in e and "quotes" not in e for e in got["value"]["entries"])
+
+
+def test_an_entry_citing_a_quote_its_page_does_not_hold_is_dropped_alone():
+    model = Model({"funding_signal": {
+        "stated": True, "page": ABOUT_URL,
+        "value": [
+            {"amount": "$2 million", "funder": "Fund for Lake Michigan", "role": "received"},
+            {"amount": "$9 million", "funder": "Invented Fund", "role": "received",
+             "page": ABOUT_URL, "quotes": ["It received $9 million from the Invented Fund."]}],
+        "quotes": ["It received a $2 million grant from the Fund for Lake Michigan."]}})
+    read = LightPullReader(model, _fetch).read(
+        name="The Water Council", website="https://thewatercouncil.com",
+        actor_category="association_network", read_at=NOW, fields=["funding_signal"])
+    got = read.evidence["funding_signal"]
+    assert [e["funder"] for e in got["value"]["entries"]] == ["Fund for Lake Michigan"]
+    assert got["dropped_entries"]
+
+
+def test_entry_items_in_the_answer_schema_may_carry_their_own_evidence():
+    from agents.collection.light_pull_reader import _answer_schema
+
+    schema = _answer_schema(["funding_signal"], ["https://x"])
+    item = schema["properties"]["funding_signal"]["properties"]["value"]["items"]
+    assert {"page", "quotes"} <= set(item["properties"])
+    assert "page" not in item.get("required", [])
+
+
+# 14 Dec 2026 (agent optimization 7, 8.1, 12): one organisation standard for every reader.
+
+def test_every_organisation_reader_reads_with_the_same_rules():
+    from agents.collection.deep_pull_reader import DeepPullReader
+    from agents.collection.org_rules import ORG_SYSTEM
+    from agents.collection.update_reader import DefinitionsUpdateReader, UpdateReader
+
+    assert LightPullReader.system is ORG_SYSTEM and UpdateReader.system is ORG_SYSTEM
+    assert DeepPullReader.system.startswith(ORG_SYSTEM)
+    assert DefinitionsUpdateReader.system.startswith(ORG_SYSTEM)
+    assert "never the newest by date alone" in LightPullReader.registers_note
+
+
+def test_the_light_pull_reads_the_approved_wording():
+    from agents.collection import field_definitions as fd
+
+    model = Model({})
+    reader = LightPullReader(model, _fetch)
+    reader.read(name="The Water Council", website="https://thewatercouncil.com",
+                actor_category="company", read_at=NOW, fields=["recent_activity"])
+    assert reader.criteria["recent_activity"] == fd.criteria(
+        "actor", category="company")["recent_activity"]
+
+
+def test_the_record_held_now_is_context_never_evidence():
+    from agents.collection.light_pull_reader import _recorded_context
+
+    context = _recorded_context({"city": "Milwaukee", "empty": "", "x": {"a": 1}})
+    assert context["note"].endswith("context, not evidence")
+    assert context["city"] == "Milwaukee" and "empty" not in context
+    assert _recorded_context(None) == {}
+
+
+def test_the_pages_one_search_found_are_asked_for_the_other_missing_boxes(tmp_path,
+                                                                          monkeypatch):
+    """14 Dec 2026 (agent optimization 8.2): one search can serve several boxes."""
+    monkeypatch.setitem(PAGES, FUNDER, "<p>The Fund awarded The Water Council a $500,000 grant "
+                                       "in 2026 for its BREW accelerator. "
+                                       '<a href="https://thewatercouncil.com">The Water Council</a></p>')
+    searches: list[str] = []
+    model = _TwoReads({"funding_signal": {
+        "stated": True, "page": FUNDER,
+        "value": {"amount": "$500,000", "date": "2026", "role": "received"},
+        "quote": "The Fund awarded The Water Council a $500,000 grant in 2026"},
+        "recent_activity": {"stated": False}})
+    model.answers[0] = {"funding_signal": {"stated": False}, "recent_activity": {"stated": False}}
+    read = LightPullReader(model, _fetch, fallback=_searching_fallback(
+        tmp_path, [FUNDER], searches)).read(
+        name="The Water Council", website="https://thewatercouncil.com", actor_category=None,
+        read_at=NOW, fields=["funding_signal", "recent_activity"])
+    asked = model.calls[1]["input_schema"]["properties"]
+    assert {"funding_signal", "recent_activity"} <= set(asked)
+    step = next(f for f in read.followups if f["step"] == "search")
+    assert step["found"] == ["funding_signal"]
+    assert read.evidence["funding_signal"]["collection_state"] == "found"
+
+
+def test_a_deep_item_not_in_the_quotes_is_dropped_and_the_rest_kept():
+    """14 Dec 2026 (agent optimization 8.3): each Deep Pull item is checked on its own."""
+    from agents.collection.deep_pull_reader import deep_items_supported
+
+    kept, dropped = deep_items_supported(
+        "Water Reuse Testbed - lead, 2025; Invented Project (2026)",
+        ["The Water Reuse Testbed opened in 2025."])
+    assert kept == ["Water Reuse Testbed - lead, 2025"]
+    assert dropped == ["Invented Project (2026)"]
+    assert deep_items_supported("One thing", []) == (["One thing"], [])

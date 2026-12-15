@@ -155,17 +155,24 @@ def _day(value: Any, label: str) -> str | None:
 
 
 def domain_of(url: str | None) -> str | None:
-    from agents.discovery.search.actor_quality import registrable_domain
+    """The website: its whole host, never the university's domain (the one duplicate
+    rule, 8 Dec 2026: two units of one university are two websites)."""
+    from agents.common import same_record
 
-    return registrable_domain(url) if url else None
+    return same_record.site(url) or None
 
 
 def natural_key(record_type: str, payload: Mapping[str, Any]) -> str:
     """One identity key per record, the same however often it is sent."""
     if record_type == "actor":
-        domain = domain_of(payload.get("website"))
-        if domain:
-            return f"actor|{domain}"
+        from agents.common import same_record
+
+        website = payload.get("website")
+        if same_record.site(website):
+            # A front page speaks for its whole site; a deeper page ("asu.edu/centers/
+            # water") is one unit of it, and two units are two records.
+            return (f"actor|{same_record.site(website)}" if same_record.is_front_page(website)
+                    else f"actor|{same_record.page(website)}")
         return f"actor|{slug(payload.get('name'))}|{_clean(payload.get('state_code')).upper()}"
     if record_type == "event":
         return f"{slug(payload.get('name'))}|{payload.get('start_date') or 'undated'}"
@@ -292,6 +299,14 @@ def check_actor(payload: Mapping[str, Any], *, method: str, submitted_at: str) -
     for code in [payload.get("primary_sector"), *(payload.get("sector_codes") or [])]:
         if _clean(code) and not SECTOR_CODE.match(_clean(code)):
             problems.append(f"{code!r} is not a sector code.")
+    # Two copies of one record merged in one file or map: each copy's primary sector
+    # (8 Dec 2026). Each must be one of the record's own sectors.
+    copies = payload.get("primary_sector_codes")
+    if copies is not None and (
+            not isinstance(copies, list)
+            or any(not SECTOR_CODE.match(_clean(c)) for c in copies)
+            or not {_clean(c) for c in copies} <= {_clean(c) for c in payload.get("sector_codes") or []}):
+        problems.append("primary_sector_codes must be codes of the record's own sectors.")
     topic = _clean(payload.get("topic_id"))
     if topic and not UUID_RE.match(topic):
         problems.append("topic_id must be a topic's id.")
@@ -548,12 +563,17 @@ def check_batch(session, batch: Mapping[str, Any]) -> dict[str, Any]:
             keys.append(nkey)
         rows_out.append({"row_number": row.get("row_number"), "natural_key": nkey,
                          "errors": problems, "warnings": [], "outcome": None})
-    seen: dict[str, Any] = {}
-    for out in rows_out:
-        if out["natural_key"] and out["natural_key"] in seen:
-            out["errors"].append(f"Same record as row {seen[out['natural_key']]}.")
-        elif out["natural_key"]:
-            seen[out["natural_key"]] = out["row_number"]
+    # Two rows of one batch that are one record, by the one duplicate rule (8 Dec
+    # 2026). The platform merges them before sending; anything else is refused here.
+    from agents.common import same_record
+
+    live = [(out, dict(row.get("payload") or {})) for row, out in zip(batch["rows"], rows_out)
+            if out["natural_key"]]
+    copies: set[int] = set()
+    for left, right, verdict in same_record.pairs(record_type, [p for _, p in live]):
+        if verdict.outcome == same_record.SAME and right not in copies and left not in copies:
+            copies.add(right)
+            live[right][0]["errors"].append(f"Same record as row {live[left][0]['row_number']}.")
     waiting = pending_keys(session, record_type, keys)
     match_table = record_type
     match_ids = [str((row.get("match") or {}).get("entity_id") or "") for row in batch["rows"]]
@@ -830,17 +850,25 @@ def admit_verified(session, batch: Mapping[str, Any], result: Mapping[str, Any])
     return outcomes
 
 
+_PREVIEW = object()
+
+
 def directory_decision(batch: Mapping[str, Any], batch_key: str, row: Mapping[str, Any],
-                       sent: Mapping[str, Any]) -> tuple[dict, dict | None]:
+                       sent: Mapping[str, Any], same_as: Any = _PREVIEW) -> tuple[dict, dict | None]:
     """The admission decision storing one staged record in the directory.
 
-    A record matching one already in the directory updates it (same_existing); any
-    other one is created. A new organization is verified as a labelled GHUS import.
+    A record the final check calls the same as one already in the directory
+    (``same_as``, its id) updates it (same_existing); any other one (``same_as``
+    None) is created. A new organization is verified as a labelled GHUS import.
+    Left out, ``same_as`` is the preview's match.
     """
     entity = batch["record_type"]
     uploader = _clean(batch.get("uploaded_by"))
     match = sent.get("match") or {}
-    same = match.get("kind") == "existing" and str(match.get("entity_id") or "").strip()
+    if same_as is _PREVIEW:
+        same_as = (str(match.get("entity_id") or "").strip() or None
+                   if match.get("kind") == "existing" else None)
+    same = bool(same_as)
     decision = {
         "entity_type": entity, "decision_kind": "same_existing" if same else "new",
         "source_ref": {"table": row["source_table"], "id": row["source_id"]},
@@ -851,7 +879,7 @@ def directory_decision(batch: Mapping[str, Any], batch_key: str, row: Mapping[st
         "ghus_notes": _clean((sent.get("payload") or {}).get("ghus_notes")) or None,
     }
     if same:
-        decision["target_id"] = str(match["entity_id"])
+        decision["target_id"] = str(same_as)
     verification = ({"by": uploader, "reason": import_reason(batch, row.get("row_number"))}
                     if entity == "actor" and not same else None)
     return decision, verification
@@ -868,7 +896,7 @@ def admit_directory(session, batch: Mapping[str, Any], result: Mapping[str, Any]
     transaction, idempotent on the batch and row): a record the writer refuses is
     reported with the reason and the others stand.
     """
-    from agents.review.admission import apply_review_decision
+    from agents.review.admission import apply_review_decision, directory_route
 
     by_row = {row.get("row_number"): row for row in batch["rows"]}
     outcomes = []
@@ -876,9 +904,19 @@ def admit_directory(session, batch: Mapping[str, Any], result: Mapping[str, Any]
         if row.get("outcome") != "staged":
             continue
         sent = by_row.get(row.get("row_number")) or {}
-        decision, verification = directory_decision(batch, result["batch_key"], row, sent)
         item = {"row_number": row.get("row_number"), "source_id": row.get("source_id")}
         try:
+            # The one duplicate rule decides here, not the preview (8 Dec 2026): the
+            # same record updates it, maybe-the-same waits for a person.
+            verdict, target = directory_route(session, batch["record_type"],
+                                              row["source_table"], row["source_id"])
+            session.rollback()  # the check only read; the writer opens its own transaction
+            if verdict == "possible":
+                outcomes.append({**item, "outcome": "possible_duplicate",
+                                 "reason": HELD_FOR_A_PERSON})
+                continue
+            decision, verification = directory_decision(
+                batch, result["batch_key"], row, sent, same_as=target if verdict == "same" else None)
             done = apply_review_decision(session, decision, import_verification=verification)
             if done.get("promotion_action") == "queued_for_review":
                 # The writer held it for a person: nothing was stored or updated. Its id is
@@ -958,27 +996,29 @@ def staged_run(session, run_id: str) -> tuple[dict, dict]:
 # What an import's Complete and Update may spend, per record (GHUS, 2 Dec 2026: "very
 # good and reliable data"; an organization is read like an update - own site,
 # registers, searches - so it costs more than an event or a person).
-# Raised the same day (GHUS: "upgrade the cost ceiling"): an organization gets the
-# update agent's whole per-organization budget (max_usd_per_actor), so its read is
-# never cut short; an event or a person, eight pages and two searches.
-COMPLETION_USD = {"actor": 1.50, "event": 0.40, "person": 0.40}
-COMPLETION_MAX_USD = 60.0
+# Set by GHUS on 3 Dec 2026: $1 per organization (below the update agent's $1.50,
+# which was more than an import needs) and $0.60 per event or person (room for eight
+# pages and two searches). Each record gets at most its own share.
+COMPLETION_USD = {"actor": 1.00, "event": 0.60, "person": 0.60}
+COMPLETION_MAX_USD = 20.0  # GHUS, 3 Dec 2026
 
 
 def completion_cap(record_type: str, count: int) -> float:
-    """The ceiling for one import's Complete and Update: at least $0.50, at most $60."""
+    """The ceiling for one import's Complete and Update: at least $0.50, at most $20."""
     return round(min(COMPLETION_MAX_USD,
-                     max(0.5, count * COMPLETION_USD.get(record_type, 0.40))), 2)
+                     max(0.5, count * COMPLETION_USD.get(record_type, 0.60))), 2)
 
 
 def _record_reader(config: dict, max_usd: float):
     """The event / person reader with its client, pages and search, capped."""
-    from agents.collection.complete_update import RecordReader
+    # 7 Dec 2026: plan, fetch, read in field groups, check against the definitions.
+    from agents.collection.complete_update import PlannedRecordReader
     from agents.collection.light_pull_candidates import _fallback, _reader
 
     pages_reader, meter, _model = _reader(config, max_usd)
     fallback = _fallback(config, meter)
-    return RecordReader(pages_reader.client, pages_reader.fetch, search=fallback.search), meter
+    return PlannedRecordReader(pages_reader.client, pages_reader.fetch,
+                               search=fallback.search), meter
 
 
 def _existing_values(session, record_type: str, entity_id: str | None) -> dict:
@@ -1035,15 +1075,52 @@ def _complete_staged(session, batch: dict, result: dict, *, max_usd: float, conf
         session.commit()
         sent["payload"] = completed
         reports.append({"row_number": row["row_number"], "status": "completed",
-                        "counts": done["counts"], "cost_usd": done["cost_usd"]})
+                        "counts": done["counts"], "cost_usd": done["cost_usd"],
+                        # What it proposed but did not write: raised in Review once the
+                        # record is stored (``_raise_completion_reviews``).
+                        "for_review": [f for f in done.get("fields") or []
+                                       if f.get("action") in ("conflict", "protected")],
+                        "identity": done.get("identity") or {}})
     return reports
+
+
+def _raise_completion_reviews(session, record_type: str, completion: list[dict],
+                              admissions: list[dict], run_id: str) -> None:
+    """Each stored event or person: what Complete and Update could not settle goes to
+    Review (GHUS, 7 Dec 2026) - before, it stayed in the import's report, where no one
+    decided it. A record not stored (held for a person, refused) has nothing to attach
+    to: its report keeps them, as before. One record's failure never stops the others."""
+    from agents.enrichment.decisions import raise_record_field_reviews
+
+    stored = {a.get("row_number"): a.get("entity_id") for a in admissions
+              if a.get("outcome") in ("stored", "matched_existing") and a.get("entity_id")}
+    for report in completion:
+        changes = report.pop("for_review", None) or []
+        entity_id = stored.get(report.get("row_number"))
+        if not changes:
+            continue
+        if not entity_id:
+            report["review"] = "not raised: the record was not stored"
+            continue
+        try:
+            with session.begin_nested():
+                raised = raise_record_field_reviews(
+                    session, entity_type=record_type, entity_id=entity_id, changes=changes,
+                    run_id=run_id, identity=report.get("identity"), live=True)
+            session.commit()
+            report["review_items"] = sum(r["action"] == "raised" for r in raised)
+        except Exception as exc:  # noqa: BLE001 - the record stays stored
+            session.rollback()
+            report["review"] = f"not raised: {type(exc).__name__}: {exc}"[:300]
 
 
 def _update_organizations(session, admissions: list[dict], *, max_usd: float,
                           config: dict) -> list[dict]:
     """Complete and Update each stored organization: every box read with the approved
-    definitions; old or outside values replaced, new entries added, GHUS's own values
-    proposed (``actor_updates`` with replace_policy="overwrite")."""
+    definitions. Empty boxes are filled and new entries added; a recorded value is kept,
+    and a different value is proposed in Review beside it (``actor_updates`` with
+    replace_policy="preserve": Complete and Update V3, GHUS 8 Dec 2026, replacing the
+    2 Dec rule that replaced old or outside values)."""
     from agents.collection import actor_updates
     from agents.collection.light_pull_candidates import _reader
     from agents.collection.update_reader import DefinitionsUpdateReader
@@ -1059,12 +1136,13 @@ def _update_organizations(session, admissions: list[dict], *, max_usd: float,
             reports.append({"row_number": item.get("row_number"), "status": "not_reached",
                             "reason": f"The ${max_usd:.2f} ceiling was reached."})
             continue
-        cap = min(float(limits["max_usd_per_actor"]), left)
+        # Each organization gets at most its own share, so one cannot use up the others'.
+        cap = min(COMPLETION_USD["actor"], float(limits["max_usd_per_actor"]), left)
         try:
             check = actor_updates.check_update(
                 session, actor_id=actor_id, scope="general", max_usd=cap, config=config,
                 reader_factory=lambda c: _reader(config, c, reader_class=DefinitionsUpdateReader),
-                replace_policy="overwrite", improve_description=True)
+                replace_policy="preserve", improve_description=True)
         except Exception as exc:  # noqa: BLE001 - one organization must not stop the others
             session.rollback()
             check = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
@@ -1080,10 +1158,34 @@ def _update_organizations(session, admissions: list[dict], *, max_usd: float,
         except Exception as exc:  # noqa: BLE001
             session.rollback()
             applied = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
-        reports.append({"row_number": item.get("row_number"), "actor_id": actor_id,
-                        "status": "updated" if applied.get("ok") else "not_updated",
-                        "counts": applied.get("counts") or {}, "reason": applied.get("error"),
-                        "cost_usd": round(float(check.get("cost_usd") or 0), 4)})
+        record_check = check.get("record_check") or {}
+        identity = record_check.get("identity") or {}
+        held = identity.get("writable") is False
+        row = {"row_number": item.get("row_number"), "actor_id": actor_id,
+               "status": ("held" if held and applied.get("ok")
+                          else "updated" if applied.get("ok") else "not_updated"),
+               "counts": applied.get("counts") or {},
+               "reason": applied.get("error") or (identity.get("held_because") if held else None),
+               "cost_usd": round(float(check.get("cost_usd") or 0), 4)}
+        # 8 Dec 2026: what the check found about the record itself.
+        if record_check:
+            row["identity"] = identity.get("status")
+            row["website"] = (record_check.get("website") or {}).get("status")
+            # V3: what it is, apart from whether COMPASS keeps it; and the category's fit.
+            if identity.get("entity_kind"):
+                row["entity_kind"] = identity.get("entity_kind")
+                row["compass_eligibility"] = identity.get("compass_eligibility")
+            category = record_check.get("category") or {}
+            if category.get("status"):
+                row["category_status"] = category["status"]
+                if category["status"] == "uncertain" and category.get("reason"):
+                    row["category_reason"] = category["reason"]
+        proposal = check.get("category_proposal")
+        if proposal:
+            row["category_proposal"] = {"category": proposal.get("category"),
+                                        "category_type": proposal.get("category_type"),
+                                        "reason": proposal.get("reason")}
+        reports.append(row)
     return reports
 
 
@@ -1119,6 +1221,8 @@ def complete_and_update(run_id: str, *, max_usd: float, allow_shared: bool) -> d
         if record_type in QUEUES:
             completion = _complete_staged(session, batch, result, max_usd=max_usd, config=config)
         outcomes = admit_directory(session, batch, result)
+        if record_type in QUEUES:
+            _raise_completion_reviews(session, record_type, completion, outcomes, run_id)
         if record_type == "actor":
             completion = _update_organizations(session, outcomes, max_usd=max_usd, config=config)
         summary = {"record_type": record_type, "max_usd": max_usd, "rows": completion,

@@ -161,6 +161,13 @@ GROUPS = {
     "conflict": "conflicts", "protected": "conflicts", "proposed": "conflicts",
     "unchanged": "no_change",
     "not_found": "missing", "not_yet_collected": "missing",
+    # 8 Dec 2026 (Complete and Update): not looked for further because the budget ran
+    # out - not "not found"; and found, but held because the record's identity was not
+    # confirmed (or it is not an organisation) - nothing written either way.
+    "budget_reached": "missing", "held": "conflicts",
+    # 8 Dec 2026 (V3): pages that disagree, none clearly more authoritative - every value
+    # goes to Review and none is written, even in an empty box.
+    "disputed": "conflicts",
 }
 # What the Phase 11 writer does with each finding when it is applied.
 RESOLUTION = {
@@ -176,9 +183,15 @@ RESOLUTION = {
     "unchanged": "Nothing is written; the recorded value is kept.",
     "not_found": "Recorded as not found on the organization's pages.",
     "not_yet_collected": "Not read in this update.",
+    "budget_reached": ("Nothing is written: the budget was reached before every source was "
+                       "tried, so it is looked for again next time."),
+    "held": ("Nothing is written: the pages were not confirmed to be about this exact "
+             "organization."),
+    "disputed": ("Proposed in Review with the other values the pages give: nothing becomes "
+                 "current until a person chooses."),
 }
 WRITTEN = frozenset({"new", "changed", "additional", "corroborated", "conflict", "protected",
-                     "proposed", "not_found"})
+                     "proposed", "not_found", "disputed"})
 
 DEFAULT_SETTINGS = {
     # 25 Nov 2026: an update reads up to ten pages (update_reader) and may write a
@@ -726,7 +739,11 @@ def _what_changed(outcome: str, before, after) -> str:
     }.get(outcome, "")
 
 
-REPLACE_POLICIES = ("ask", "overwrite")
+# ask: a recorded value is never changed without a person (organization pages).
+# overwrite: a newer, at least as confident value replaces it (GHUS, 2 Dec 2026).
+# preserve: a recorded value is kept; more entries are added, and a different value is
+#   proposed in Review beside it (Complete and Update V3, GHUS 8 Dec 2026).
+REPLACE_POLICIES = ("ask", "overwrite", "preserve")
 
 
 def classify(field: str, before: dict | None, evidence: dict | None, rejected: str | None,
@@ -748,13 +765,23 @@ def classify(field: str, before: dict | None, evidence: dict | None, rejected: s
     elif not found:
         outcome = "unchanged" if had else "not_found"
     elif not had:
-        outcome = "new"
+        outcome = "disputed" if evidence.get("disagreement") else "new"
     elif (comparison := compare_values(field, before.get("fact_value"),
                                        evidence.get("value")))["outcome"] == "corroborated":
         # Fact by fact: the same facts (or fewer of them) confirm the record.
         outcome = "corroborated"
     elif before.get("creator_class") == "ghus_human":
         outcome = "protected"
+    elif evidence.get("disagreement"):
+        # The pages disagree: the recorded value stays and the reading is proposed,
+        # with the other values, whatever the policy (V3).
+        outcome = "proposed"
+    elif replace_policy == "preserve":
+        # Complete and Update V3 (GHUS, 8 Dec 2026): "preserve existing information and
+        # send supported corrections or conflicts to Review". New entries beside the
+        # recorded ones are added; anything else is proposed, the recorded value kept.
+        outcome = ("additional" if field in ENTRY_BOXES or comparison["outcome"] == "additional"
+                   else "proposed")
     elif replace_policy == "overwrite":
         # Complete and Update (GHUS, 2 Dec 2026): old or outside data is replaced by a
         # newer, at least as confident value read from a page, and new entries are
@@ -818,11 +845,80 @@ def classify(field: str, before: dict | None, evidence: dict | None, rejected: s
         "resolution": ("Nothing is written: the answer failed a check."
                        if rejected and outcome == "not_found" else RESOLUTION[outcome]),
         "reason": rejected,
+        # 8 Dec 2026 (V3): the other values the pages give, each with its page and quote.
+        **({"disagreement": evidence["disagreement"]}
+           if found and evidence.get("disagreement") else {}),
         # Kept for apply; not shown.
         "_evidence": evidence,
         "_current_value": before.get("fact_value") if had else None,
         "_write_value": write_value,
     }
+
+
+def _asks(record: dict, finding: dict) -> bool:
+    """Whether the writer must ask before changing a recorded value. Under "preserve" an
+    entry box gaining entries is the one change made without asking (V3)."""
+    policy = record.get("replace_policy") or "ask"
+    if policy == "overwrite":
+        return False
+    return not (policy == "preserve" and finding.get("outcome") == "additional")
+
+
+def _flat_text(value) -> str:
+    """Every word a value holds, lower-case, for comparing boxes."""
+    if isinstance(value, dict):
+        value = " ".join(_flat_text(v) for v in value.values())
+    elif isinstance(value, (list, tuple)):
+        value = " ".join(_flat_text(v) for v in value)
+    return " ".join(re.findall(r"[a-z0-9]+", str(value or "").casefold()))
+
+
+# Boxes that may rightly hold the same words as another (a place, why it matched).
+_REPEATS_ALLOWED = frozenset({"location", "why_matched"})
+
+
+def settle_findings(findings: list[dict], read) -> dict:
+    """What the code concludes after the boxes are compared (8 Dec 2026, GHUS: "Complete
+    and Update Agent - Priority Improvements"). Returns the record check for the report.
+
+    * identity: a record whose pages were not confirmed to be this exact organisation,
+      or that is not an organisation (a programme, a place, a group), gets nothing
+      written - every box found is "held" and shown, never stored;
+    * budget: a box not found because the budget ran out before every source was
+      tried is "budget_reached", never written as not found;
+    * repeats: the same information found for two boxes is kept in the first only.
+    """
+    check = dict(getattr(read, "record_check", {}) or {})
+    identity = check.get("identity") or {}
+    held = bool(identity) and not identity.get("writable", True)
+    stopped = {box for step in getattr(read, "followups", []) or ()
+               if step.get("stopped") == "budget" for box in step.get("boxes") or ()}
+    seen: dict[str, str] = {}
+    for f in findings:
+        if held:
+            if f["outcome"] not in ("unchanged", "not_yet_collected"):
+                f.update(outcome="held", group=GROUPS["held"], resolution=RESOLUTION["held"],
+                         reason=identity.get("held_because"))
+            continue
+        if f["outcome"] == "not_found" and f["field"] in stopped and not f.get("reason"):
+            f.update(outcome="budget_reached", group=GROUPS["budget_reached"],
+                     resolution=RESOLUTION["budget_reached"])
+            continue
+        if f["outcome"] not in ("new", "changed", "additional") or f["field"] in _REPEATS_ALLOWED:
+            continue
+        text = _flat_text((f.get("proposed") or {}).get("value"))
+        if len(text) < 20:
+            continue
+        if text in seen:
+            had = f.get("previous") and f["previous"].get("value") is not None
+            f.update(outcome="unchanged" if had else "not_found",
+                     group=GROUPS["unchanged" if had else "not_found"],
+                     resolution="Nothing is written: the same information is already in "
+                                f"{_label(seen[text])}.",
+                     reason=f"the same information is already in {seen[text]}")
+        else:
+            seen[text] = f["field"]
+    return check
 
 
 def tried_sources(steps) -> dict[str, list[str]]:
@@ -897,11 +993,24 @@ def type_proposal(client, actor: dict, read) -> dict | None:
     result = classify_type_for_existing_category(
         client, name=actor["name"], self_description=words, actor_category=category,
         catalog=catalog)
+    if not result.category_type:
+        return None            # the pages do not show enough to choose a type
     label = next((item.label for item in catalog.by_code[category].types
                   if item.code == result.category_type), result.category_type)
     return {"actor_category": category, "category_type": result.category_type,
             "type_label": label, "category_note": result.category_note,
             "main_job": result.evidence.main_job[:300], "source_url": official[0]}
+
+
+def recorded_context(actor: dict, current: dict[str, dict]) -> dict:
+    """What the record holds now, for the reader as context - never as evidence
+    (agent optimization 8.1): its place, its type, and each box it already holds."""
+    out = {key: actor.get(key) for key in ("city", "state", "country", "category_type")
+           if actor.get(key)}
+    for key, fact in (current or {}).items():
+        if (fact or {}).get("collection_state") == "found" and fact.get("fact_value"):
+            out[key] = fact["fact_value"]
+    return out
 
 
 def check_update(session, *, actor_id: str, topic_code: str | None = None,
@@ -941,11 +1050,15 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
     if reader_factory is None:
         from agents.collection.deep_pull_reader import DeepPullReader
         from agents.collection.light_pull_candidates import _reader
-        from agents.collection.update_reader import UpdateReader
+        from agents.collection.update_reader import DefinitionsUpdateReader
 
-        # An update reads wider than discovery's Light Pull (update_reader).
+        # An update reads wider than discovery's Light Pull (update_reader), with
+        # Complete and Update's reader: the approved definitions, and the record
+        # check - who the pages are about, and whether its category fits
+        # (agent optimization 7 and 8.6, 14 Dec 2026).
         reader, meter, model = _reader(
-            config, cap, reader_class=DeepPullReader if depth == "deep" else UpdateReader)
+            config, cap,
+            reader_class=DeepPullReader if depth == "deep" else DefinitionsUpdateReader)
     else:
         reader, meter, model = reader_factory(cap)
 
@@ -962,8 +1075,11 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
         extra = {}
         import inspect
 
-        if "state" in inspect.signature(reader.read).parameters:
+        accepted = inspect.signature(reader.read).parameters
+        if "state" in accepted:
             extra["state"] = str(actor.get("state") or "")   # for the registers' exact-name match
+        if "recorded" in accepted:
+            extra["recorded"] = recorded_context(actor, before)
         read = reader.read(name=actor["name"], website=actor["website"],
                            actor_category=actor["actor_category"],
                            category_type=str(actor.get("category_type") or ""),
@@ -991,10 +1107,24 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
     findings = [classify(f, before.get(f), read.evidence.get(f), read.rejected.get(f),
                          read_at=read_at, topic_name=topic["name"],
                          replace_policy=replace_policy) for f in plan["fields"]]
+    record_check = settle_findings(findings, read)
+    writable = (record_check.get("identity") or {}).get("writable", True)
+    category_proposal = None
+    proposal = (record_check.get("category") or {}).get("proposal")
+    if proposal and writable:
+        # The proposed category's own boxes read in the same run: shown with the
+        # proposal, written only once a person accepts the category.
+        boxes = (record_check.get("category_boxes") or {}).get("boxes") or []
+        category_proposal = {**proposal, "fields": {
+            k: {"value": read.evidence[k].get("value"), "source_url": read.evidence[k].get("source_url"),
+                "quotes": read.evidence[k].get("quotes")}
+            for k in boxes if (read.evidence.get(k) or {}).get("collection_state") == "found"}}
     from agents.collection import related_actors
 
     related, related_error = [], None
     client = getattr(reader, "client", None)
+    if not writable:
+        client = None          # nothing proposed for a record that is not confirmed
     if client is not None and related_actors.relation_values(findings):
         try:
             named = related_actors.extract(client, actor_name=actor["name"], findings=findings)
@@ -1003,17 +1133,24 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
             related_error = f"Related organisations were not listed: {type(exc).__name__}"
     proposed_type, type_error = None, None
     try:
-        proposed_type = type_proposal(client, actor, read)
+        # A category proposed instead of the recorded one decides the type with it.
+        proposed_type = (None if category_proposal else type_proposal(client, actor, read))
     except Exception as exc:  # noqa: BLE001 - the facts stand without it; say so
         type_error = f"No Category Type was proposed: {type(exc).__name__}"
     description = None
-    if improve_description:
+    if improve_description and writable:
         from agents.collection import description_upgrade
 
         try:
+            checked = {f["field"]: (f.get("proposed") or {}).get("value") for f in findings
+                       if (f.get("proposed") or {}).get("value")
+                       and f.get("field") in ("location", "founding_year", "parent_name",
+                                              "ownership_and_size", "website")}
             description = description_upgrade.propose(
                 client, name=actor["name"], current=actor.get("description"),
-                texts=dict(getattr(read, "texts", {}) or {}), topic=topic["name"])
+                texts=dict(getattr(read, "texts", {}) or {}), topic=topic["name"],
+                signals=description_upgrade.record_signals(record_check),
+                checked_facts=checked)
         except Exception as exc:  # noqa: BLE001 - the facts stand without it; say so
             description = {"skipped": f"No description was written: {type(exc).__name__}"}
     spent = round(float(meter.spent_usd), 4)
@@ -1024,8 +1161,16 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
     unread = [classify(f, None, None, None, read_at=read_at, topic_name=topic["name"])
               for f in schema if f not in plan["fields"] and f not in others]
     check_id = uuid.uuid4().hex
+    from agents.common.outcomes import update_outcome
+
+    identity_hold = (record_check.get("identity") or {}) if not writable else {}
+    outcome = update_outcome(
+        (GROUPS.get(f.get("outcome"), "") for f in findings), pages_read=len(read.pages),
+        held=(None if writable else "eligibility"
+              if identity_hold.get("compass_eligibility") == "not_eligible" else "identity"))
     record = {
         "check_id": check_id, "created_at": read_at.isoformat(), "read_at": read_at.isoformat(),
+        "outcome": outcome,
         "actor_id": actor["actor_id"], "actor_name": actor["name"],
         "actor_category": actor["actor_category"], "topic_id": topic["topic_id"], "topic_code": topic["code"], "topic_name": topic["name"],
         "scope": scope, "depth": depth, "categories": plan["categories"], "focus": plan["focus"],
@@ -1034,7 +1179,10 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
         "sources": dict(getattr(read, "sources", {}) or {}), "attempts": attempts,
         "model": model, "summary": plan["summary"], "findings": findings,
         "applied_run_id": None, "written_fields": [],
-        "related": related, "hubs": plan["hubs"], "type_proposal": proposed_type,
+        "related": related, "hubs": plan["hubs"] if writable else {}, "type_proposal": proposed_type,
+        # 8 Dec 2026: who the pages are about, its kind, its website and its category,
+        # as the code concluded them; a category that does not fit is raised in Review.
+        "record_check": record_check, "category_proposal": category_proposal,
         "proposals_written": False,
         "improve_description": bool(improve_description),
         "description_proposal": description if description and description.get("text") else None,
@@ -1059,12 +1207,15 @@ def check_update(session, *, actor_id: str, topic_code: str | None = None,
             "findings": [public(f) for f in findings], "unread": [public(f) for f in unread],
             "tried": record["tried"],
             "counts": counts_of(findings), "cost_usd": spent, "model": model,
+            "outcome": outcome,
             "related": related, "related_error": related_error,
             "type_proposal": proposed_type, "type_error": type_error,
+            "record_check": record_check, "category_proposal": category_proposal,
             # The better description written (to be raised in Review), or why none was.
             "description": description,
-            "proposals": (_proposal_count(related, plan["hubs"], proposed_type)
-                          + (1 if record["description_proposal"] else 0)),
+            "proposals": (_proposal_count(related, record["hubs"], proposed_type)
+                          + (1 if record["description_proposal"] else 0)
+                          + (1 if category_proposal else 0)),
             "writes": sum(1 for f in findings if f["outcome"] in WRITTEN
                           and not (f["outcome"] == "not_found" and f.get("reason"))),
             "error": read.error}
@@ -1157,11 +1308,29 @@ def _write_proposals(session, record: dict, request_id: str) -> list[dict]:
     """
     from agents.enrichment.decisions import (
         propose_actor_relationship,
+        propose_category_change,
         propose_category_type,
         propose_hub_membership,
     )
 
     out = []
+    change = record.get("category_proposal")
+    if change:
+        # 8 Dec 2026: the recorded category does not fit what its pages show.
+        savepoint = session.begin_nested()
+        try:
+            result = propose_category_change(
+                session, actor_id=record["actor_id"], proposed_category=change["category"],
+                proposed_category_type=change.get("category_type"),
+                reason=change.get("reason") or "", quote=change.get("quote"),
+                source_url=change.get("source_url") or None, fields=change.get("fields"),
+                topic_id=record["topic_id"], request_id=request_id, live=True)
+            savepoint.commit()
+        except Exception as exc:  # noqa: BLE001 - one proposal must not stop the others
+            savepoint.rollback()
+            result = {"action": "failed", "error": f"{type(exc).__name__}: {exc}"[:200]}
+        out.append({"kind": "category_change", "name": change.get("category_label")
+                    or change["category"], **result})
     for item in record.get("related") or ():
         if item.get("status") != "on_map" or not item.get("source_url"):
             continue
@@ -1354,7 +1523,9 @@ def apply_check(session, check_id: str, *, runs_dir: Path = RUNS_DIR, config: di
                     source_url=evidence.get("source_url") or record["pages_read"][0],
                     date_read=read_at, source_origin="newly_found", created_by=CREATED_BY,
                     request_id=request_id,
-                ), live=True, ask_before_replacing=record.get("replace_policy") != "overwrite")
+                ), live=True, ask_before_replacing=_asks(record, finding),
+                    disagreement=(None if edited is not None else
+                                  (finding.get("_evidence") or {}).get("disagreement")))
             savepoint.commit()
         except Exception as exc:  # noqa: BLE001 - one box must not stop the others
             savepoint.rollback()
@@ -1368,6 +1539,8 @@ def apply_check(session, check_id: str, *, runs_dir: Path = RUNS_DIR, config: di
             actual = "proposed"                     # the agent's own value: asked, not kept
         if edited is not None:
             actual = "edited" if actual in ("new", "changed", "additional") else actual
+        elif finding["outcome"] == "disputed" and actual in ("protected", "proposed"):
+            actual = "disputed"                     # V3: raised in Review with every value
         elif finding["outcome"] == "not_found":
             actual = "not_found"
         elif finding["outcome"] == "additional" and actual == "changed":

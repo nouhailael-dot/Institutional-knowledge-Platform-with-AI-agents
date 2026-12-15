@@ -54,7 +54,11 @@ def test_batch_key_is_the_file_for_uploads_and_the_records_for_manual_entry():
 
 
 def test_natural_keys():
-    assert feed.natural_key("actor", {"website": "https://www.x-test.org/a"}) == "actor|x-test.org"
+    assert feed.natural_key("actor", {"website": "https://www.x-test.org/"}) == "actor|x-test.org"
+    assert feed.natural_key("actor", {"website": "https://x-test.org/about"}) == "actor|x-test.org"
+    # 8 Dec 2026, the one duplicate rule: the whole host, and a deeper page is one unit.
+    assert feed.natural_key("actor", {"website": "https://www.x-test.org/a"}) == "actor|x-test.org/a"
+    assert feed.natural_key("actor", {"website": "https://kyl.asu.edu"}) == "actor|kyl.asu.edu"
     assert feed.natural_key("actor", {"name": "No Site Co", "state_code": "tx"}) == \
         "actor|no-site-co|TX"
     assert feed.natural_key("event", {"name": "AgTech Summit", "start_date": "2027-03-04"}) == \
@@ -369,6 +373,15 @@ def test_only_new_typed_actors_are_admitted_as_verified(monkeypatch):
 
 
 # ------------------------------------------------------------------ directory (3 Nov 2026)
+def _final_check(monkeypatch, verdicts=None):
+    """The one duplicate rule's answer per staged record (8 Dec 2026), new by default."""
+    from agents.review import admission
+
+    monkeypatch.setattr(admission, "directory_route",
+                        lambda session, kind, table, source_id: (verdicts or {}).get(
+                            source_id, ("new", None)))
+
+
 def test_a_directory_import_needs_both_attestations_for_every_record_type():
     for record_type in ("actor", "event", "person"):
         ok = batch(record_type=record_type, admission="directory",
@@ -391,6 +404,7 @@ def test_a_directory_import_stores_every_record_and_updates_a_matching_one(monke
                 "promotion_action": "created"}
 
     monkeypatch.setattr(admission, "apply_review_decision", fake)
+    _final_check(monkeypatch, {"c3": ("same", "x-1")})
 
     class _Session:
         def rollback(self):
@@ -423,6 +437,7 @@ def test_people_and_events_are_stored_without_the_organization_verification_labe
     monkeypatch.setattr(admission, "apply_review_decision",
                         lambda s, d, *, import_verification=None: calls.append((d, import_verification))
                         or {"canonical_entity_id": "p-1"})
+    _final_check(monkeypatch)
     b = batch(record_type="person", admission="directory",
               attestation={"source": True, "authorized": True},
               rows=[{"row_number": 2, "payload": {"name": "Ana Ruiz"}, "match": {"kind": "new"}}])
@@ -443,6 +458,7 @@ def test_a_possible_duplicate_is_never_added_twice(monkeypatch):
             "frozen entity resolution found an existing or ambiguous match; choose same existing or defer")
 
     monkeypatch.setattr(admission, "apply_review_decision", fake)
+    _final_check(monkeypatch)
     b = batch(record_type="person", admission="directory",
               attestation={"source": True, "authorized": True},
               rows=[{"row_number": 2, "payload": {"name": "Ana Ruiz"}, "match": {"kind": "new"}}])
@@ -461,6 +477,7 @@ def test_a_record_the_writer_holds_for_review_is_not_reported_as_stored(monkeypa
     monkeypatch.setattr(admission, "apply_review_decision",
                         lambda s, d, *, import_verification=None: {
                             "canonical_entity_id": "uf-1", "promotion_action": "queued_for_review"})
+    _final_check(monkeypatch, {"c1": ("same", "uf-1")})
     b = batch(admission="directory", attestation={"source": True, "authorized": True},
               rows=[actor_row(2)])
     b["rows"][0]["match"] = {"kind": "existing", "entity_id": "uf-1"}
@@ -469,6 +486,38 @@ def test_a_record_the_writer_holds_for_review_is_not_reported_as_stored(monkeypa
     out = feed.admit_directory(type("S", (), {"rollback": lambda self: None})(), b, result)
     assert out[0]["outcome"] == "possible_duplicate" and "not added twice" in out[0]["reason"]
     assert "entity_id" not in out[0]
+
+
+def test_the_final_check_decides_a_directory_import_not_the_preview(monkeypatch):
+    """8 Dec 2026, the one duplicate rule: the preview's match only suggests. A record
+    the rule calls the same as one in the Directory updates it even if the preview
+    said new; one it calls maybe the same waits for a person even if the preview
+    said existing; one it calls new is created even if the preview said existing."""
+    from agents.review import admission
+
+    calls = []
+    monkeypatch.setattr(admission, "apply_review_decision",
+                        lambda s, d, *, import_verification=None: calls.append((d, import_verification))
+                        or {"canonical_entity_id": d.get("target_id") or "new-1",
+                            "promotion_action": "created"})
+    _final_check(monkeypatch, {"c1": ("same", "a-9"), "c2": ("possible", "a-7"),
+                               "c3": ("new", None)})
+    b = batch(admission="directory", attestation={"source": True, "authorized": True},
+              rows=[actor_row(2), actor_row(3), actor_row(4)])
+    b["rows"][0]["match"] = {"kind": "new"}
+    b["rows"][1]["match"] = {"kind": "existing", "entity_id": "a-7"}
+    b["rows"][2]["match"] = {"kind": "existing", "entity_id": "a-8"}
+    result = {"batch_key": "k", "rows": [
+        {"row_number": n, "outcome": "staged", "source_table": "search_candidate",
+         "source_id": f"c{i}"} for i, n in ((1, 2), (2, 3), (3, 4))]}
+    out = {o["row_number"]: o for o in feed.admit_directory(
+        type("S", (), {"rollback": lambda self: None})(), b, result)}
+    assert out[2]["outcome"] == "matched_existing" and out[2]["entity_id"] == "a-9"
+    assert out[3]["outcome"] == "possible_duplicate" and "not added twice" in out[3]["reason"]
+    assert out[4]["outcome"] == "stored"
+    assert [d["decision_kind"] for d, _ in calls] == ["same_existing", "new"]
+    assert calls[0][0]["target_id"] == "a-9" and calls[0][1] is None
+    assert "target_id" not in calls[1][0] and calls[1][1]["by"] == "Test Uploader"
 
 
 @needs_db

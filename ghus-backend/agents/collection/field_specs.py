@@ -137,7 +137,9 @@ SPECS: tuple[FieldSpec, ...] = (
         "international_connection", "International / Africa / Morocco Connection",
         "A named partner, office, programme, project or member outside the United States "
         "that a page states this organisation has - Africa and Morocco first. Name the "
-        "country and the partner or programme.",
+        "country, the partner, the relationship type (partnership, office, project, "
+        "programme, member, grant made abroad), the programme or project name when there "
+        "is one, one sentence on what it does, and its dates when stated.",
         excludes="international students, a global client list without names, a "
                  "translated website, or the word 'global' in its slogan.",
         example='"Partnership with the University of Nairobi on drip irrigation trials (Kenya)."',
@@ -564,7 +566,8 @@ SPECS: tuple[FieldSpec, ...] = (
     FieldSpec(
         "member_types", "Member Types",
         "The kinds of members it has (utilities, companies, universities, individuals...), "
-        "with the number of members when stated.",
+        "with the number of members when stated and the date of that count, as the page "
+        "gives it.",
         example='"About 450 members: water utilities, engineering firms and equipment makers."',
         essential_for=("association_network",),
         page_hints=("members", "membership", "join", "member-directory"),
@@ -572,7 +575,11 @@ SPECS: tuple[FieldSpec, ...] = (
     ),
     FieldSpec(
         "current_initiative_working_group", "Current Initiative or Working Group",
-        "A named current initiative, committee or working group, and what it does.",
+        "A named initiative, committee or working group active now: its kind, its name "
+        "and what it does, and under it each standard or guideline it produced, by name "
+        "with the association's role - Authored, Adopted, Endorsed or Referenced "
+        "(Authored only when the page says so).",
+        excludes="past initiatives.",
         page_hints=("initiatives", "committees", "working-groups", "programs", "councils"),
         searches=('{name} working group OR committee OR initiative',),
     ),

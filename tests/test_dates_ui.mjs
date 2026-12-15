@@ -67,7 +67,7 @@ test('Directory Edit saves through the backend writer; Delete: every type with a
   assert.doesNotMatch(page, /Saving isn't connected yet/);
   // Shown to everyone who may edit (data-needs hides it from the others, 12 Nov 2026).
   // The record page's actions (28 Nov 2026 design): shown while no panel is open.
-  assert.match(page, /const idle=!editing&&!deleting&&!deciding;/);
+  assert.match(page, /const idle=!editing&&!deleting&&!deciding&&!parking;/);
   assert.match(page, /\$\{idle&&!removed&&html`<div class="mactions">/);
   assert.match(page, /<button class="example" type="button" data-needs="records\.edit" onClick=\$\{\(\)=>\{setSaved\(null\);setEditing\(true\);\}\}>Edit<\/button>/);
   // With accounts every record type can be deleted (records.delete_permanent, 30 days to restore);

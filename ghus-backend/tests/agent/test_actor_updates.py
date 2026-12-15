@@ -400,3 +400,15 @@ def test_a_new_grant_is_added_beside_the_recorded_one_never_replacing_it():
     # GHUS's own value is still never changed by the agent.
     assert _outcome(_recorded({"amount": "$1M"}, by="ghus_human"),
                     _read({"amount": "$2M", "funder": "X"}))["outcome"] == "protected"
+
+
+def test_a_long_description_is_weak_when_the_record_check_says_it_is_outdated():
+    """14 Dec 2026 (agent optimization 8.5)."""
+    from agents.collection import description_upgrade as du
+
+    long = "Example Lab " + "works on water reuse and runs field projects " * 10
+    assert du.weakness(long) is None
+    signals = du.record_signals({"identity": {"operating_status": "renamed"}})
+    assert du.weakness(long, signals=signals).startswith("The pages say it was renamed")
+    assert du.record_signals({"category": {"proposal": {"category": "company"}}})
+    assert du.record_signals({}) == []

@@ -1,0 +1,326 @@
+{
+ "about": "The Complete and Update test set (GHUS, 7 Dec 2026). Each record is given as an import would give it; GHUS checks the values found once, in the checking workbook, and every later change to the prompts, the model or the cost settings is scored against those answers (scripts/complete_update_test_set.py). People are public professionals named on public pages, never GHUS staff.",
+ "records": [
+  {
+   "id": "org-01",
+   "type": "actor",
+   "name": "Electric Power Research Institute",
+   "website": "https://www.epri.com/",
+   "actor_category": "company",
+   "state": "CA",
+   "topic": "Energy",
+   "record_id": "560fadcd-07b9-407b-a22f-792d1a763686"
+  },
+  {
+   "id": "org-02",
+   "type": "actor",
+   "name": "Corteva Agriscience",
+   "website": "https://www.corteva.us/",
+   "actor_category": "company",
+   "state": "DE",
+   "topic": "Agriculture",
+   "record_id": "9dc13aad-6ffc-408e-9a4e-5c1cf9178351"
+  },
+  {
+   "id": "org-03",
+   "type": "actor",
+   "name": "Sunrun",
+   "website": "https://www.sunrun.com/",
+   "actor_category": "company",
+   "state": "CA",
+   "topic": "Energy",
+   "record_id": "346d9ffa-b4a3-4116-9ba1-3fbae3e4bbbd"
+  },
+  {
+   "id": "org-04",
+   "type": "actor",
+   "name": "Freeport-McMoRan",
+   "website": "http://www.fcx.com",
+   "actor_category": "company",
+   "state": "AZ",
+   "topic": "Critical Minerals",
+   "record_id": "0c8a66e1-8447-4a0b-a4e0-fbfbc9872752"
+  },
+  {
+   "id": "org-05",
+   "type": "actor",
+   "name": "Novozymes North America",
+   "website": "https://www.novonesis.com/en/about-us/subsidiaries/north-america",
+   "actor_category": "company",
+   "state": "NC",
+   "topic": "Agriculture",
+   "record_id": "9e644c46-ae06-4d47-b4a9-bf0115714f0d"
+  },
+  {
+   "id": "org-06",
+   "type": "actor",
+   "name": "Carbon Solutions LLC",
+   "website": "https://www.carbonsolutionsllc.com/",
+   "actor_category": "company",
+   "state": "MN",
+   "topic": "Energy",
+   "record_id": "1765b80c-3e03-4220-b6a9-2732b876e6ee"
+  },
+  {
+   "id": "org-07",
+   "type": "actor",
+   "name": "RMI",
+   "website": "https://rmi.org",
+   "actor_category": "foundation_nonprofit",
+   "category_type": "operating_nonprofit",
+   "state": "CO",
+   "topic": "Energy",
+   "record_id": "91888fbd-16a4-4289-8b70-205f7db81d68"
+  },
+  {
+   "id": "org-08",
+   "type": "actor",
+   "name": "Clean Energy Group",
+   "website": "https://www.cleanegroup.org",
+   "actor_category": "foundation_nonprofit",
+   "category_type": "operating_nonprofit",
+   "state": "VT",
+   "topic": "Energy",
+   "record_id": "f71a2bfe-04f9-4b45-a233-5515c0bf15c6"
+  },
+  {
+   "id": "org-09",
+   "type": "actor",
+   "name": "Texas Water Action Collaborative (TxWAC)",
+   "website": "https://texanbynature.org/projects/texas-water-action-collaborative/",
+   "actor_category": "foundation_nonprofit",
+   "state": "TX",
+   "topic": "Water",
+   "record_id": "5f812653-7240-4931-ba9a-fd76cb7095ae"
+  },
+  {
+   "id": "org-10",
+   "type": "actor",
+   "name": "California Water Efficiency Partnership",
+   "website": "https://calwep.org",
+   "actor_category": "foundation_nonprofit",
+   "category_type": "operating_nonprofit",
+   "state": "CA",
+   "topic": "Water",
+   "record_id": "6746c681-185d-4232-9c6e-39894c3f6df2"
+  },
+  {
+   "id": "org-11",
+   "type": "actor",
+   "name": "Texas Water Development Board",
+   "website": "http://www.twdb.texas.gov/",
+   "actor_category": "government",
+   "state": "TX",
+   "topic": "Water",
+   "record_id": "ba2639c3-88bb-4c1d-ab91-dc69cc196344"
+  },
+  {
+   "id": "org-12",
+   "type": "actor",
+   "name": "Massachusetts Clean Energy Center",
+   "website": "http://www.masscec.com/",
+   "actor_category": "government",
+   "state": "MA",
+   "topic": "Energy",
+   "record_id": "d1b6b9a3-01a1-4d73-9544-3080473de91f"
+  },
+  {
+   "id": "org-13",
+   "type": "actor",
+   "name": "Colorado Water Conservation Board",
+   "website": "https://cwcb.colorado.gov",
+   "actor_category": "government",
+   "state": "CO",
+   "topic": "Water",
+   "record_id": "2e365753-e9a4-4282-910c-f1da584ac295"
+  },
+  {
+   "id": "org-14",
+   "type": "actor",
+   "name": "Arizona Geological Survey",
+   "website": "http://www.azgs.az.gov/",
+   "actor_category": "government",
+   "state": "AZ",
+   "topic": "Critical Minerals",
+   "record_id": "cd65d8f4-d6d1-4d96-896c-488d675d5b8a"
+  },
+  {
+   "id": "org-15",
+   "type": "actor",
+   "name": "San Antonio Water System",
+   "website": "https://www.saws.org/",
+   "actor_category": "government",
+   "state": "TX",
+   "topic": "Water",
+   "record_id": "1599ed9e-9b56-4122-b3eb-af4aa51eb0ca"
+  },
+  {
+   "id": "org-16",
+   "type": "actor",
+   "name": "ASU Kyl Center for Water Policy",
+   "website": "https://kylcenter.asu.edu",
+   "actor_category": "research_center",
+   "state": "AZ",
+   "topic": "Water",
+   "record_id": "043c4936-25e6-42a1-96dc-f76408a3c914"
+  },
+  {
+   "id": "org-17",
+   "type": "actor",
+   "name": "Allen Institute for AI (Ai2)",
+   "website": "https://allenai.org/",
+   "actor_category": "research_center",
+   "state": "WA",
+   "topic": "Artificial Intelligence",
+   "record_id": "3e97492f-20fc-47bb-bc2e-f1fc7ad86493"
+  },
+  {
+   "id": "org-18",
+   "type": "actor",
+   "name": "Bureau of Economic Geology",
+   "website": "https://www.beg.utexas.edu",
+   "actor_category": "research_center",
+   "state": "TX",
+   "topic": "Energy",
+   "record_id": "76523e11-ee12-47a3-aad9-5f9476cf26a9"
+  },
+  {
+   "id": "org-19",
+   "type": "actor",
+   "name": "Atkinson Center for Sustainability",
+   "website": "https://atkinson.cornell.edu",
+   "actor_category": "research_center",
+   "state": "NY",
+   "topic": "Climate",
+   "record_id": "37cdc148-c0d4-4d08-af8f-3e2b4af22d34"
+  },
+  {
+   "id": "org-20",
+   "type": "actor",
+   "name": "Agricultural Sustainability Institute",
+   "website": "https://asi.ucdavis.edu/",
+   "actor_category": "research_center",
+   "state": "CA",
+   "topic": "Agriculture",
+   "record_id": "d6ee8ecf-0636-4525-9dcb-34066b804707"
+  },
+  {
+   "id": "event-01",
+   "type": "event",
+   "name": "WateReuse California Annual Conference 2027",
+   "start_date": "2027-10-27",
+   "website": "https://watereuse.org/sections/watereuse-california/meetings-events/",
+   "record_id": "c1508483-530b-4a4a-bfb6-bfb089f51816",
+   "end_date": "2027-10-29",
+   "organizer": "WateReuse California (WateReuse Association)"
+  },
+  {
+   "id": "event-02",
+   "type": "event",
+   "name": "Indonesia Critical Minerals Conference & Expo 2027",
+   "start_date": "2027-06-16",
+   "website": "https://indonesia-critical-minerals.metal.com",
+   "record_id": "c032cf71-9cdd-4014-82ad-39a9520dac2c"
+  },
+  {
+   "id": "event-03",
+   "type": "event",
+   "name": "Next Generation Water Summit 2027",
+   "start_date": "2027-06-10",
+   "website": "https://www.nextgenerationwatersummit.org/",
+   "record_id": "46494e3d-371c-4c31-80ac-ec0735d8451e",
+   "end_date": "2027-06-11",
+   "organizer": "Next Generation Water Summit"
+  },
+  {
+   "id": "event-04",
+   "type": "event",
+   "name": "2027 ARPA-E Energy Innovation Summit",
+   "start_date": "2027-04-26",
+   "website": "https://www.arpae-summit.com/Agenda/Summit-Agenda",
+   "record_id": "51035fb9-e634-44f1-a438-f4d01b071a1e"
+  },
+  {
+   "id": "event-05",
+   "type": "event",
+   "name": "World Agri-Tech Innovation Summit San Francisco",
+   "start_date": "2027-03-09",
+   "website": "https://worldagritechusa.com/",
+   "record_id": "6f8605f1-f896-4e25-b9a4-bc528ca96436",
+   "end_date": "2027-03-10"
+  },
+  {
+   "id": "event-06",
+   "type": "event",
+   "name": "42nd Annual WateReuse Symposium",
+   "start_date": "2027-03-01",
+   "website": "https://watereuse.org/news-events/conferences/2027-watereuse-symposium/",
+   "record_id": "0e84a0f6-aba1-4bcb-a50e-e0bda689169c",
+   "end_date": "2027-03-04",
+   "organizer": "WateReuse Association, in partnership with the Water Research Foundation"
+  },
+  {
+   "id": "event-07",
+   "type": "event",
+   "name": "ASTE 2027 Conference: Build IT Here",
+   "start_date": "2027-02-13",
+   "website": "https://www.aste.org/conference/",
+   "record_id": "bdeb51a0-f438-470e-9a73-140f283f0cd4",
+   "end_date": "2027-02-15"
+  },
+  {
+   "id": "event-08",
+   "type": "event",
+   "name": "CLIMATE WEEK NYC 2026",
+   "start_date": "2026-09-27",
+   "website": "https://www.climateweeknyc.org/",
+   "record_id": "49f7bf89-b175-45f2-bef6-980d4c996660"
+  },
+  {
+   "id": "event-09",
+   "type": "event",
+   "name": "Science Summit 2026",
+   "start_date": "2026-09-25",
+   "website": "https://sciencesummitnyc.org/",
+   "record_id": "51b11f27-0562-4709-8e01-dd7309fcab21"
+  },
+  {
+   "id": "event-10",
+   "type": "event",
+   "name": "Climate, Energy, and the Political Divide",
+   "start_date": "2026-09-24",
+   "website": "https://policyintegrity.org/news/event/conference-climate-and-energy-progress-across-the-political-divide",
+   "record_id": "23c2b262-5070-4465-bd5d-b6c5872bc82d"
+  },
+  {
+   "id": "person-01",
+   "type": "person",
+   "name": "Sarah Porter",
+   "affiliation": "Kyl Center for Water Policy, Arizona State University"
+  },
+  {
+   "id": "person-02",
+   "type": "person",
+   "name": "Peter Gleick",
+   "affiliation": "Pacific Institute"
+  },
+  {
+   "id": "person-03",
+   "type": "person",
+   "name": "Jon Creyts",
+   "affiliation": "RMI"
+  },
+  {
+   "id": "person-04",
+   "type": "person",
+   "name": "Oren Etzioni",
+   "affiliation": "Allen Institute for AI (Ai2)"
+  },
+  {
+   "id": "person-05",
+   "type": "person",
+   "name": "Scott Tinker",
+   "affiliation": "Bureau of Economic Geology, The University of Texas at Austin"
+  }
+ ]
+}

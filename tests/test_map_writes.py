@@ -232,8 +232,9 @@ class MapSaveTests(unittest.TestCase):
         self.assertEqual((out["sector"], out["sector_new"], out["sector_typed"]), ("Water", None, "WATERS"))
 
     def test_a_possible_duplicate_is_held_for_review_once(self):
-        other = self.org(f"Prairie Soil Laboratory {self.tag}x", None)
-        card = self.card(name=f"Prairie Soil Laboratory {self.tag}", website="")
+        # The one duplicate rule (8 Dec 2026): a similar name is a possible duplicate.
+        other = self.org(f"Prairie Soil Laboratory {self.tag}", None)
+        card = self.card(name=f"Prairie Soil Lab {self.tag}", website="")
         out = mw.save([("actor", card, "Water")], map_id="m5", map_name="x")[0]
         self.assertEqual(out["outcome"], "not_saved")
         self.assertIn("Review Results", out["reason"])
@@ -362,7 +363,7 @@ class MapSaveTests(unittest.TestCase):
         other = self.org(f"Delta Water Center {self.tag}", None, state="TX")
         out = self.saved(self.plain(f"Delta Water Center {self.tag}"))
         self.assertEqual(out["outcome"], "not_saved")
-        self.assertIn("different state (TX)", out["reason"])
+        self.assertIn("different states (CA, TX)", out["reason"])
         self.assertEqual(self.get("SELECT other_record_id::text FROM directory.review_item WHERE other_record_id=%s",
                                   other)[0], other)
 
@@ -453,12 +454,14 @@ class MapSaveTests(unittest.TestCase):
                                   out["record_id"]), ("unit of", parent))
         self.assertNotIn("kept as text", out["reason"])
 
-    def test_rule_5_same_main_domain_other_name_waits_for_a_person(self):
+    def test_rule_5_same_main_domain_other_name_is_its_own_record(self):
+        # The one duplicate rule (8 Dec 2026): units on their own subdomains of one
+        # university are two organizations, not a possible duplicate.
         other = self.org(f"Gator Research Center {self.tag}", f"https://research.gator{self.tag}.edu")
         out = self.saved(self.plain(f"Gator Soil Department {self.tag}", f"https://soils.gator{self.tag}.edu"))
-        self.assertEqual(out["outcome"], "not_saved")
-        self.assertIn(f"same main website (gator{self.tag}.edu)", out["reason"])
-        self.assertEqual(self.get("SELECT count(*) FROM directory.review_item WHERE other_record_id=%s", other)[0], 1)
+        self.assertEqual(out["outcome"], "directory")
+        self.assertNotEqual(out["record_id"], other)
+        self.assertEqual(self.get("SELECT count(*) FROM directory.review_item WHERE other_record_id=%s", other)[0], 0)
 
     def test_rule_6_a_blog_address_never_makes_two_organizations_one(self):
         self.org(f"Gator Extension {self.tag}", f"https://blogs.gator{self.tag}.edu/extension")

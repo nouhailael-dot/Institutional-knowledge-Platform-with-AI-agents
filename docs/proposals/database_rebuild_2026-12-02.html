@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compass Database Rebuild</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: an engineering proposal, exact and calm; finding first, then what to decide.
+   IDEA: a datasheet that redraws the wiring diagram of the database.
+   PICTURE: before/after board: 54 tables in their tangle on the left, 22 in five groups on the right.
+   COLOUR and TYPE: cobalt title strip, white, black, pale cobalt zones; Space Grotesk + Inter.
+   LAYOUT: title strip, the board, then the mapping table, problems, phases, decisions. */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d14,#e8ecf8);--mute:light-dark(#4a5168,#9aa3bf);
+--zone:light-dark(#eef2ff,#121a33);--line:light-dark(#d5dcf2,#26304f);--cobalt:#1240e0;
+--chip:light-dark(#ffffff,#0f1530);--old:light-dark(#f4f5f8,#151a2b);--warn:light-dark(#9a3412,#fdba74);--ok:light-dark(#166534,#86efac)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1;text-wrap:balance;margin:0}
+.strip{background:var(--cobalt);color:#fff;padding:clamp(28px,4vw,52px) max(5vw,16px)}
+.strip h1{font-size:clamp(30px,4.4vw,48px);max-width:900px}
+.strip p{margin:14px 0 0;max-width:760px;font-size:17px;color:#dfe6ff}
+.kpis{display:flex;flex-wrap:wrap;gap:12px 36px;margin-top:24px}
+.kpis div{font-size:14px;color:#dfe6ff}.kpis b{display:block;font:600 clamp(26px,3vw,34px)/1.1 "Space Grotesk",sans-serif;color:#fff}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px);max-width:1240px;margin:0 auto}
+.band>h2{font-size:clamp(24px,2.6vw,32px);margin-bottom:8px}.lead{color:var(--mute);max-width:760px;margin:0 0 22px}
+.board{display:grid;grid-template-columns:minmax(0,1fr) 56px minmax(0,1.25fr);gap:16px;align-items:stretch}
+.arrow{display:flex;align-items:center;justify-content:center;font:600 34px "Space Grotesk",sans-serif;color:var(--cobalt)}
+.side{background:var(--zone);border:1px solid var(--line);border-radius:10px;padding:18px}
+.side h3{font-size:18px;margin-bottom:4px}.side .sub{font-size:13px;color:var(--mute);margin-bottom:12px}
+.tangle{display:flex;flex-wrap:wrap;gap:5px}
+.tangle span{background:var(--old);border:1px solid var(--line);border-radius:5px;padding:2px 7px;font-size:12.5px;color:var(--mute)}
+.tangle span.dead{text-decoration:line-through;opacity:.7}
+.groups{display:grid;gap:10px}
+.grp{background:var(--chip);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.grp h4{margin:0 0 6px;font:600 15px "Space Grotesk",sans-serif;display:flex;justify-content:space-between;gap:8px}
+.grp h4 small{font:500 13px Inter,sans-serif;color:var(--mute)}
+.grp .t{display:flex;flex-wrap:wrap;gap:6px}
+.grp .t span{border:1px solid var(--cobalt);color:var(--ink);border-radius:5px;padding:2px 8px;font-size:13.5px;font-weight:500}
+.grp p{margin:8px 0 0;font-size:13.5px;color:var(--mute)}
+table{width:100%;border-collapse:collapse;font-size:14.5px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font:600 13px Inter,sans-serif;color:var(--mute);background:var(--zone)}
+td:first-child{font-weight:600;white-space:nowrap}td.n{text-align:right;white-space:nowrap}
+.why{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:14px}
+.why div{border-top:3px solid var(--cobalt);padding-top:10px}.why b{display:block;margin-bottom:4px}
+.why p{margin:0;font-size:15px;color:var(--mute)}
+ol.phases{list-style:none;padding:0;margin:0;display:grid;gap:10px}
+ol.phases li{display:grid;grid-template-columns:110px minmax(0,1fr);gap:14px;padding:14px;border:1px solid var(--line);border-radius:8px}
+ol.phases li b{font:600 15px "Space Grotesk",sans-serif;color:var(--cobalt)}
+ol.phases li p{margin:4px 0 0;font-size:14.5px;color:var(--mute)}
+.flag{color:var(--warn);font-weight:600}.good{color:var(--ok);font-weight:600}
+ul.dec{padding-left:20px;margin:0}ul.dec li{margin-bottom:10px}
+.note{font-size:13.5px;color:var(--mute);margin-top:14px}
+.scroll{overflow-x:auto}
+@media(max-width:760px){.board{grid-template-columns:minmax(0,1fr)}.arrow{transform:rotate(90deg);height:40px}
+ol.phases li{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-weight:500}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:no-preference){.grp{transition:border-color .2s}.grp:hover{border-color:var(--cobalt)}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="strip">
+  <h1>Compass's database can do the same job with 22 tables instead of 54</h1>
+  <p>A proposal to rebuild the shared Supabase database as if it were designed today for the current platform. Every record, source and decision is kept; what goes is the repetition left by three months of additions. Nothing changes until Ismail and Nouhaila approve it.</p>
+  <div class="kpis">
+    <div><b>54 → 22</b>tables</div>
+    <div><b>4 → 1</b>review queues</div>
+    <div><b>3 → 1</b>places a verification is kept</div>
+    <div><b>2 → 0</b>data files on the Render disk</div>
+  </div>
+</header>
+
+<section class="band">
+  <h2>The whole database, before and after</h2>
+  <p class="lead">Left: today's tables, as read from Supabase on 2 Dec 2026 (crossed out: empty). Right: the same data in five groups, each table named for what it holds.</p>
+  <div class="board">
+    <div class="side">
+      <h3>Today: 54 tables</h3>
+      <div class="sub">plus 9 views, 21 functions, 29 triggers, the <code>compass</code> accounts schema, and two SQLite files on the Render disk</div>
+      <div class="tangle" id="old"></div>
+    </div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div class="side">
+      <h3>Proposed: 22 tables</h3>
+      <div class="sub">the <code>compass</code> accounts schema (11 tables, built in November) stays as it is</div>
+      <div class="groups" id="new"></div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <h2>Why it became complicated</h2>
+  <p class="lead">Each step made sense when it was added. Together they mean the same thing is often stored, checked or queued in two or three places.</p>
+  <div class="why">
+    <div><b>Every organization value is stored twice</b><p>The 58 box columns on <code>actor</code> are copies of 13,173 rows in <code>actor_fact</code>, kept in step by triggers through a pointer table, plus separate conflict and corroboration tables. Events and people have their own fact tables too.</p></div>
+    <div><b>Three ways to record a verification</b><p><code>actor_verification_event</code> for organizations, <code>record_verification</code> for people and events, and the decision tables of Review, one in Supabase and one in a file on the Render disk.</p></div>
+    <div><b>Four review queues</b><p><code>review_item</code>, <code>event_review_queue</code>, <code>person_review_queue</code> and the Review store's own candidate table, each with its own columns for the same idea.</p></div>
+    <div><b>Five tables for "an agent ran"</b><p><code>collection_request</code>, <code>collection_run</code>, <code>scrape_run</code>, <code>actor_update_subscription</code> and its runs, plus Explore and Map's runs in a second disk file.</p></div>
+    <div><b>Reference lists split up</b><p>Categories and category types in two tables, regions in three (definitions, state to region, state spellings), link types and origins in tables of their own.</p></div>
+    <div><b>Tables built for plans that changed</b><p>Hub proposals, field proposals and the person change log hold nothing; the actor–person link table is empty, so the 7 people have no organization.</p></div>
+  </div>
+</section>
+
+<section class="band">
+  <h2>Where each of today's tables goes</h2>
+  <p class="lead">The 22 proposed tables, what each replaces, and how many rows move into it today.</p>
+  <div class="scroll"><table class="stack" id="map"><thead><tr><th>New table</th><th>Holds</th><th>Replaces</th><th>Rows today</th></tr></thead><tbody></tbody></table></div>
+  <p class="note">Rows are the sum of the tables it replaces, before removing repeats. Empty tables and the 9 views are dropped. The <code>compass</code> schema (accounts, roles, audit, ownership, usage, notifications, deletions) is unchanged.</p>
+</section>
+
+<section class="band">
+  <h2>Gaps in today's data the rebuild would close</h2>
+  <p class="lead">Found while reading the database. Each would be fixed while moving the data, not left behind.</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>What</th><th>Today</th><th>After the rebuild</th></tr></thead><tbody>
+    <tr><td>People's organization</td><td><span class="flag">0 links</span>: <code>actor_person</code> is empty, so none of the 7 people shows where they work</td><td>Each person has their organization in <code>relationship</code>, filled from their staged record</td></tr>
+    <tr><td>Parent organizations</td><td>Only 17 <code>parent_connection</code> facts; <code>entity_edge</code> holds no "unit of" or "operated by" link at all</td><td>Parents are links in <code>relationship</code>, shown and filterable in the Directory</td></tr>
+    <tr><td>Event organizers</td><td>75 of 364 events link to their organizer's record; the others keep it as text only</td><td>Organizer linked wherever it is an organization in the Directory</td></tr>
+    <tr><td>Hub membership</td><td>641 of 651 memberships are "legacy membership preserved" from the Phase 1 sheet</td><td>One membership table with its reason and distance, re-checked once</td></tr>
+    <tr><td>Review decisions</td><td>Kept in a SQLite file on the Render disk, with no backup yet (task list #239)</td><td>In Supabase with everything else, inside the daily backup</td></tr>
+    <tr><td>Open review work</td><td>154 geocode reviews, 61 fact conflicts and 43 relationship reviews pending in a queue nobody sees on the platform</td><td>One queue, shown in Review Results, or closed as no longer needed</td></tr>
+  </tbody></table></div>
+</section>
+
+<section class="band">
+  <h2>How it would be done without breaking the live platform</h2>
+  <p class="lead">One phase at a time, each a numbered migration with a fresh backup, a rehearsal on a local copy, the ledger entry, and both your approvals. During each phase the old table names stay readable as views, so the parts of the code not yet moved keep working.</p>
+  <ol class="phases">
+    <li><b>Phase 0</b><div>Agree this design with Nouhaila; settle the open decisions below; freeze new tables until the rebuild ends.<p>No database change.</p></div></li>
+    <li><b>Phase 1</b><div>Reference lists: <code>sector</code>, <code>category</code>, <code>us_state</code>, <code>us_city</code>.<p>Small and low-risk; proves the method. About 20 files read these lists.</p></div></li>
+    <li><b>Phase 2</b><div>The Directory: <code>organization</code> (from <code>actor</code>), <code>person</code>, <code>event</code>, <code>hub</code>, their sectors, <code>relationship</code> and <code>hub_member</code>; one plain value per column, no copies kept by triggers.<p>The largest phase: "actor" appears in about 196 code files, "event" in 227, "person" in 173. Done behind views named <code>actor</code>, <code>event</code> and <code>person</code>.</p></div></li>
+    <li><b>Phase 3</b><div>Sources and checks: <code>source</code>, <code>field_evidence</code>, <code>verification</code>.<p>Replaces the fact tables, pointer, resolution and corroboration tables and both verification tables.</p></div></li>
+    <li><b>Phase 4</b><div>Review: <code>review_task</code> and <code>review_decision</code>, with the Render disk's Review store moved in.<p>Review Results and the Directory's Verify switch to it.</p></div></li>
+    <li><b>Phase 5</b><div>Agents: <code>agent_request</code>, <code>agent_run</code>, <code>candidate</code>, <code>page_cache</code>, with Explore and Map's run file moved in.<p>Monitor and Update, Explore and Map and the Dashboard switch to it.</p></div></li>
+    <li><b>Phase 6</b><div>After 30 days with nothing reading them: archive the old tables to <code>GHUS-data\backups</code>, then drop them and the compatibility views.<p>Each drop is its own migration, as for 810, 820 and 830.</p></div></li>
+  </ol>
+</section>
+
+<section class="band">
+  <h2>Decisions needed before Phase 1</h2>
+  <ul class="dec">
+    <li><b>Name: organization or actor?</b> Recommended: <code>organization</code>, since the platform already says Organization everywhere and the rebuild touches every query anyway.</li>
+    <li><b>One table per record type for evidence, or one shared <code>field_evidence</code>?</b> Recommended: one shared table, since organizations, people and events record a source the same way.</li>
+    <li><b><code>partnership_profile</code> (28 rows):</b> fold into <code>organization</code> as a few columns, or drop if Ask no longer needs it.</li>
+    <li><b><code>us_city_coord</code> (32,058 rows):</b> keep as <code>us_city</code> for geocoding, or read the Census file the agents already use.</li>
+    <li><b>Page cache (1,319 pages):</b> keep 30 days of fetched pages, or keep none.</li>
+    <li><b>Hub columns:</b> 46 today; the platform shows about 15. Keep only those, the rest archived.</li>
+    <li><b>When:</b> after the pilot's first week, so no live request is running during Phases 2 to 5.</li>
+  </ul>
+  <p class="note">Read from the shared Supabase database (read-only) and the code on <code>main</code> at f699ffd, 2 Dec 2026. Row counts change daily.</p>
+</section>
+
+<script>
+{
+const old=[["us_city_coord"],["search_candidate"],["actor_fact"],["staged_record"],["source"],["raw_document"],["actor_verification_event"],["search_doc"],["actor"],["actor_sector"],["fact_resolution"],["discovered_domain"],["actor_fact_current_pointer"],["hub_actor"],["review_item"],["record_verification"],["event"],["review_item_decision"],["scrape_run"],["index_dirty"],["hub_assignment_evidence"],["us_state_alias"],["actor_category_type_definition"],["event_sector"],["actor_merge_log"],["entity_edge"],["collection_run"],["collection_request"],["architecture_v2_migration_ledger"],["actor_update_subscription_run"],["actor_update_subscription"],["region_state"],["event_fact"],["hub"],["hub_sector"],["event_review_queue"],["review_admission_decision"],["partnership_profile"],["person_review_queue"],["person_fact"],["actor_category_definition"],["entity_edge_type_definition"],["sector"],["fact_corroboration"],["person"],["region_definition"],["source_origin_definition"],["actor_person",1],["field_proposal",1],["hub_detection_run",1],["person_change_log",1],["proposed_hub",1],["proposed_hub_decision",1],["proposed_hub_member",1]];
+const groups=[
+ ["The Directory","8 tables",["organization","person","event","hub","organization_sector","event_sector","relationship","hub_member"],"What the team sees and edits: one row per record, one plain value per column, in the template's order."],
+ ["Sources and checks","3 tables",["source","field_evidence","verification"],"Where each value came from and who verified each record, for all three record types."],
+ ["Review","2 tables",["review_task","review_decision"],"One queue for everything waiting for a person, and every decision taken on it."],
+ ["Agents","4 tables",["agent_request","agent_run","candidate","page_cache"],"What was asked, each run with its cost, and everything a run found."],
+ ["Lists, Ask and system","5 tables",["sector","category","us_state","us_city","migration_ledger"],"The fixed lists, plus Ask's index (search_doc, index_dirty), which stays as it is."]];
+const map=[
+ ["organization","Every organization: identity, place, category, description and its category's boxes","actor, partnership_profile, actor_merge_log (as merged_into)",982],
+ ["person","Every person","person",7],
+ ["event","Every event, with its place and dates in their own columns","event",364],
+ ["hub","Each GHUS hub and the fields the platform shows","hub",48],
+ ["organization_sector","An organization's sectors, primary first","actor_sector",781],
+ ["event_sector","An event's sectors","event_sector, hub_sector (hubs get a sector column)",139],
+ ["relationship","Unit of, operated by, organizes, works at, member of: every link between records","entity_edge, actor_person, entity_edge_type_definition, event.host_actor_id",85],
+ ["hub_member","Which organizations belong to which hub, with distance and reason","hub_actor, hub_assignment_evidence",799],
+ ["source","Each page or file a value came from","source",2446],
+ ["field_evidence","Each value found for a record's field: value, source, found by, date, current or replaced","actor_fact, actor_fact_current_pointer, fact_resolution, fact_corroboration, event_fact, person_fact, source_origin_definition",14631],
+ ["verification","Each Verify or Reject, for every record type: who, when, why","actor_verification_event, record_verification",1615],
+ ["review_task","Everything waiting for a person: new record, possible duplicate, proposed change, category doubt","review_item, event_review_queue, person_review_queue, Review store (Render disk)",589],
+ ["review_decision","Every decision taken on a review task","review_item_decision, review_admission_decision, Review store decisions",256],
+ ["agent_request","What someone asked an agent to do, once or on a schedule","collection_request, actor_update_subscription",123],
+ ["agent_run","Each run: status, counts, spending","collection_run, scrape_run, actor_update_subscription_run, Explore and Map run file",352],
+ ["candidate","Everything a run found, and what happened to it","search_candidate, staged_record, discovered_domain",22462],
+ ["page_cache","Pages a run fetched, kept for 30 days","raw_document",1319],
+ ["sector","The GHUS sectors","sector",10],
+ ["category","The 12 categories, each with its category types","actor_category_definition, actor_category_type_definition",118],
+ ["us_state","Each state with its region and other spellings","region_definition, region_state, us_state_alias",166],
+ ["us_city","City coordinates for placing records on hubs","us_city_coord",32058],
+ ["migration_ledger","Every migration applied","architecture_v2_migration_ledger",66]];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+document.getElementById('old').innerHTML=old.map(([n,d])=>`<span class="${d?'dead':''}">${esc(n)}</span>`).join('');
+document.getElementById('new').innerHTML=groups.map(([h,c,t,p])=>`<div class="grp"><h4>${esc(h)}<small>${esc(c)}</small></h4><div class="t">${t.map(x=>`<span>${esc(x)}</span>`).join('')}</div><p>${esc(p)}</p></div>`).join('');
+document.querySelector('#map tbody').innerHTML=map.map(([n,h,r,c])=>`<tr><td><code>${esc(n)}</code></td><td>${esc(h)}</td><td>${esc(r)}</td><td class="n">${Number(c).toLocaleString('en-US')}</td></tr>`).join('');
+}
+</script>
+</body>
+</html>

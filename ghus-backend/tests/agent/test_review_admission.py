@@ -177,7 +177,10 @@ def test_admission_matches_an_existing_actor_by_website_domain(monkeypatch):
                                       "website": "https://thewatercouncil.com/"}},
         "actor", {})
     decision = {"entity_type": "actor", "decision_kind": "new", "hub_ids": []}
-    with pytest.raises(admission.AdmissionConflict, match="website_domain: Water Council Inc."):
+    # The one duplicate rule (8 Dec 2026) reads the names first: "The Water Council"
+    # and "Water Council Inc." are one name, on one website.
+    with pytest.raises(admission.AdmissionConflict,
+                       match="name_or_alternate_name: Water Council Inc."):
         admission._promotion_route(object(), decision, staged)
 
 

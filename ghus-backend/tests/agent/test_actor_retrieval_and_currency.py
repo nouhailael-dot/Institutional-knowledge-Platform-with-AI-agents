@@ -248,11 +248,13 @@ def test_leads_are_names_never_inventions():
         def extract_with_tool(self, **kwargs):
             return {"organisations": [
                 {"name": "NineDot Energy", "website": "ninedotenergy.com",
-                 "source_url": "https://canarymedia.com/x", "why": "NYC storage developer"},
+                 "source_url": "https://canarymedia.com/x", "why": "NYC storage developer",
+                 "website_status": "shown_in_result"},
                 {"name": "NineDot  Energy", "website": None, "source_url": "x", "why": "dup"},
                 {"name": "", "website": None, "source_url": "x", "why": "empty"},
             ]}
-    leads = harvest_leads(Model(), [{"url": "https://canarymedia.com/x", "title": "t", "snippet": "s"}],
+    leads = harvest_leads(Model(), [{"url": "https://canarymedia.com/x", "title": "t",
+                                     "snippet": "NineDot Energy (ninedotenergy.com) builds."}],
                           topic="Energy", area="New York")
     assert [lead.name for lead in leads] == ["NineDot Energy"]
     assert leads[0].website == "https://ninedotenergy.com/"
@@ -304,10 +306,10 @@ def test_official_reads_and_leads_find_more_actors_and_say_why_for_the_rest(tmp_
     class LeadModel:
         def extract_with_tool(self, **kwargs):
             return {"organisations": [
-                {"name": "Acme Storage", "website": "acme.example", "source_url": "https://news.example/a", "why": "named"},
-                {"name": "Gone Corp", "website": "gone.example", "source_url": "https://news.example/a", "why": "named"},
+                {"name": "Acme Storage", "website": "acme.example", "source_url": "https://news.example/a", "why": "named", "snippet": "", "website_status": "shown_in_result"},
+                {"name": "Gone Corp", "website": "gone.example", "source_url": "https://news.example/a", "why": "named", "snippet": "", "website_status": "shown_in_result"},
                 {"name": "NoSite Org", "website": None, "source_url": "https://news.example/a", "why": "named"},
-                {"name": "Mapped Org", "website": "mapped.example", "source_url": "https://news.example/a", "why": "named"},
+                {"name": "Mapped Org", "website": "mapped.example", "source_url": "https://news.example/a", "why": "named", "snippet": "", "website_status": "shown_in_result"},
             ]}
 
     source = Source(
@@ -326,7 +328,10 @@ def test_official_reads_and_leads_find_more_actors_and_say_why_for_the_rest(tmp_
         _candidate("direct", "https://profiles.example/beta"),
         _candidate("news", "https://news.example/a", verdict="rejected",
                    reason="news article, a third-party publication",
-                   title="Acme Storage and Gone Corp expand in Vermont"),
+                   title="Acme Storage and Gone Corp expand in Vermont",
+                   # 14 Dec 2026: a lead's name and website must be in the result itself.
+                   snippet="Acme Storage (acme.example), Gone Corp (gone.example), NoSite Org "
+                           "and Mapped Org (mapped.example) are expanding."),
     ]
     stats = _empty_stats()
     outcome = fetch_score_stage_actors(

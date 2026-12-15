@@ -1032,6 +1032,22 @@ test('a fact conflict is a choice between the value on the map and the one found
   assert.ok(labels.fact_conflict && labels.pending_update);
 });
 
+test('an event Complete and Update could not settle shows the value on the record and the quote found', async () => {
+  const {factChangeRows, isFactReview, decisionOptions: options} = await import('../frontend/review.js');
+  const candidate = {status: 'pending_review', entity_type: 'event', agent_metadata: {
+    source_table: 'review_item', review_kind: 'fact_conflict', complete_and_update: true, fact_change: {
+      field_key: 'end_date', current: {value: '2026-09-25', set_by: 'record'},
+      proposed: {value: '2026-09-30', source_url: 'https://summit.example/2026', quote: '14 - 30 September'},
+      note: 'the pages disagree. Value 1 of 2 found for this field: using one closes the others.'}}};
+  assert.equal(isFactReview(candidate), true);
+  assert.deepEqual(options('event', candidate).slice(0, 2).map(x => x.value), ['new', 'reject']);
+  const {rows, note} = factChangeRows(candidate);
+  assert.deepEqual(rows.map(r => [r.label, r.value, r.set_by, r.quote]), [
+    ['In the Directory now', '09/25/2026', 'The record', null],
+    ['Found by Complete and Update', '09/30/2026', 'Agent', '14 - 30 September']]);
+  assert.match(note, /Value 1 of 2/);
+});
+
 test('a proposed link and a hub proposal are each a choice between two answers', async () => {
   const {twoWayKind, twoWaySummary, decisionOptions: options, canSubmitReview: canSubmit} =
     await import('../frontend/review.js');

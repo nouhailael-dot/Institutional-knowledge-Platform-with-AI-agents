@@ -161,6 +161,29 @@ def grounded_sentences(text: object, page: str) -> str | None:
     return " ".join(kept) or None
 
 
+ITEM_QUOTE_CHARS = 240
+
+
+def item_quote(item: str, text: str, shared_quote: str | None) -> str | None:
+    """One list item's own evidence: the sentence of the page where it (or, for a speaker,
+    their name) appears, at most ITEM_QUOTE_CHARS; else the list's shared quote, which
+    supports it word for word. Never text that is not on the page."""
+    flat = " ".join(str(text or "").split())
+    low = flat.casefold()
+    for probe in (item, item.split(",")[0]):
+        probe = " ".join(probe.split()).casefold()
+        at = low.find(probe) if len(probe) >= 3 else -1
+        if at < 0:
+            continue
+        start = max(flat.rfind(". ", 0, at) + 2, flat.rfind("\n", 0, at) + 1, 0)
+        if at - start > ITEM_QUOTE_CHARS // 2:
+            start = max(0, at - ITEM_QUOTE_CHARS // 2)
+        end = flat.find(". ", at + len(probe))
+        end = len(flat) if end < 0 else end + 1
+        return flat[start:min(end, start + ITEM_QUOTE_CHARS)].strip()
+    return shared_quote
+
+
 def _item_supported(item: str, text: str, quote: str | None) -> bool:
     head = item.split(",")[0].strip()
     if quote_on_page(item, text) or (head and quote_on_page(head, text)):
@@ -265,6 +288,11 @@ def verify_facts(facts: object, *, html: str, source_url: str, read_at: datetime
             kept[key] = items
             evidence[key] = {"quote": supported_quote, "source_url": source_url,
                              "date_read": read_at.isoformat(),
+                             # 14 Dec 2026: each item its own evidence - the page's words
+                             # around it, cut by code (no extra model output).
+                             "items": [{"item": item,
+                                        "quote": item_quote(item, text, supported_quote)}
+                                       for item in items],
                              **({"items_dropped": len(value) - len(items)}
                                 if len(items) < len(value) else {})}
             continue

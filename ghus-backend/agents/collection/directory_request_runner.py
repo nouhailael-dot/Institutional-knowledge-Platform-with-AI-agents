@@ -566,6 +566,7 @@ def run_request(conn, request_id: str, *, trigger: str = "Manual", started_by: s
         else:
             if matcher is None:
                 matcher, own = matcher_for()
+            matcher.forget()            # the Directory as it is now, not as an earlier run read it
             out = run_find(conn, run_id, row, trigger=trigger, config=config,
                            discover=discover or default_discover(), matcher=matcher,
                            reader_factory=reader_factory)
@@ -591,6 +592,67 @@ def run_request(conn, request_id: str, *, trigger: str = "Manual", started_by: s
     return answer
 
 
+# ------------------------------------------------------------------ Data Feed: Complete and Update
+
+def import_organizations(cur, import_run_id: str) -> tuple[list[str], dict]:
+    """The organizations a Data Feed import stored or updated, and the import's request."""
+    cur.execute("SELECT q.owner_user_id, q.title, q.kind FROM directory.run u "
+                "JOIN directory.request q ON q.request_id = u.request_id WHERE u.run_id = %s",
+                (import_run_id,))
+    head = cur.fetchone()
+    if head is None:
+        raise RunRefused("That import was not found.")
+    cur.execute("SELECT DISTINCT i.saved_record_id::text AS record_id FROM directory.run_item i "
+                "JOIN directory.organization o ON o.record_id = i.saved_record_id "
+                "WHERE i.run_id = %s AND i.outcome IN ('Saved', 'Updated existing') ORDER BY 1",
+                (import_run_id,))
+    return [r["record_id"] for r in cur.fetchall()], head
+
+
+def complete_import(conn, import_run_id: str, *, max_usd: float, config: dict | None = None,
+                    reader_factory=None, runs_dir: Path = du.RUNS_DIR) -> dict:
+    """Complete and Update a Data Feed import on the new database (GHUS, 15 Dec 2026).
+
+    The import is already stored. Each organization it stored is then read like an update
+    run - every field, with the approved definitions: empty fields are filled with their
+    page as source, and a field that holds something else waits in Review Results as a new
+    value. It is an update request of its own ("Complete and Update: <import>"), so its
+    spending, its cards and its history are those of any update run. ``max_usd`` is the
+    whole import's limit; at most ``max_actors_per_request`` organizations per request."""
+    if config is None:
+        from agents.discovery.search.run import load_open_web_config
+        config = dict(load_open_web_config(du.ROOT))
+    limits = au.settings(config)
+    most = int(limits["max_actors_per_request"])
+    with conn.cursor() as cur:
+        ids, head = import_organizations(cur, import_run_id)
+    if not ids:
+        return {"ok": True, "import_run_id": import_run_id, "runs": [],
+                "note": "The import stored no organization: nothing to complete."}
+    owner = str(head["owner_user_id"]) if head.get("owner_user_id") else None
+    left, runs = round(float(max_usd), 4), []
+    for start in range(0, len(ids), most):
+        chunk = ids[start:start + most]
+        if left < 0.01:
+            runs.append({"ok": False, "error": f"The ${float(max_usd):.2f} limit was reached; "
+                                               f"{len(ids) - start} organization(s) not completed."})
+            break
+        ceiling = round(min(left, float(limits["max_usd_per_request_run"])), 2)
+        with conn.cursor() as cur:
+            created = du.create_request(cur, {
+                "title": f"Complete and Update: {head['title']}"[:160], "actor_ids": chunk,
+                "scope": "general", "cadence": "once", "max_actors_per_run": len(chunk),
+                "max_usd_per_run": ceiling}, owner=owner, config=config, live=True,
+                runs_dir=runs_dir)
+        answer = run_request(conn, created["subscription_id"], started_by=owner, config=config,
+                             reader_factory=reader_factory, runs_dir=runs_dir, notify=False)
+        left = round(left - float(answer.get("spent_usd") or 0), 4)
+        runs.append({**answer, "request_id": created["subscription_id"], "organizations": chunk})
+    return {"ok": all(r.get("ok") for r in runs), "import_run_id": import_run_id,
+            "organizations": len(ids), "max_usd": float(max_usd),
+            "spent_usd": round(float(max_usd) - left, 4), "runs": runs}
+
+
 # ------------------------------------------------------------------ CLI
 
 def _local_test_database(url: str) -> bool:
@@ -604,6 +666,10 @@ def main(argv: list[str] | None = None) -> int:
     which = parser.add_mutually_exclusive_group(required=True)
     which.add_argument("--request-id", help="Run now: this request, even before it is due")
     which.add_argument("--due", action="store_true", help="every request whose next run has come")
+    which.add_argument("--complete-import", metavar="RUN_ID",
+                       help="Complete and Update the organizations a Data Feed import stored")
+    parser.add_argument("--max-usd", type=float, default=None,
+                        help="--complete-import: the whole import's spending limit")
     parser.add_argument("--started-by", default=None, help="the account that pressed Run now")
     parser.add_argument("--live", action="store_true", help="run for real (paid searches and reads)")
     parser.add_argument("--allow-shared-database", action="store_true")
@@ -617,6 +683,14 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"ok": False, "error": "A live run outside a local *_test database needs "
                                                 "--allow-shared-database."}))
         return 2
+    if args.complete_import:
+        if not args.live or not args.max_usd:
+            print(json.dumps({"ok": False, "error": "Complete and Update needs --live and --max-usd."}))
+            return 2
+        with du.connect() as conn:
+            print(json.dumps(complete_import(conn, args.complete_import, max_usd=args.max_usd),
+                             default=str))
+        return 0
     with du.connect() as conn:
         with conn.cursor() as cur:
             rows = ([load_request(cur, args.request_id)] if args.request_id else due_requests(cur))

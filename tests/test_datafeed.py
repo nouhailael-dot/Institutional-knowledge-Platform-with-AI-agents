@@ -302,11 +302,42 @@ def test_people_need_an_organisation_a_checkable_link_and_a_real_linkedin():
         **person, "Public LinkedIn URL": "", "Source URL": "https://a.edu/x"})["warnings"])
 
 
-def test_duplicate_rows_in_one_file_are_named():
-    rows = [check("actor", ACTOR, 2), check("actor", {**ACTOR, "Website":
-                                                      "https://www.prairiewaterlab-test.org/x"}, 7)]
+def test_the_same_record_twice_in_one_file_is_merged_and_gains_the_other_sector():
+    """8 Dec 2026, the one duplicate rule: a copy is merged into the first row, not
+    sent back for correction; a sector only the copy had is added, never swapped."""
+    rows = [check("actor", ACTOR, 2),
+            check("actor", {**ACTOR, "Official name": "Prairie Water Lab",
+                            "Website": "https://www.prairiewaterlab-test.org/",
+                            "Sector": "Energy", "City": ""}, 7)]
     validate.file_duplicates("actor", rows)
-    assert rows[1]["errors"] == ["Row 7: same record as row 2 (website)."]
+    first, copy = rows
+    assert copy["errors"] == [] and copy["merged_into"] == 2
+    assert first["payload"]["primary_sector"] == "WATER"
+    assert first["payload"]["sector_codes"] == ["WATER", "ENERGY"]
+    assert "sectors added: ENERGY" in first["warnings"][-1]
+    assert first["payload"]["city"] == "Wichita"            # the first row's values stay
+    # "It will have both become primary" (8 Dec 2026): each copy's primary sector.
+    assert first["payload"]["primary_sector_codes"] == ["WATER", "ENERGY"]
+    assert "primary sectors: WATER, ENERGY" in first["warnings"][-1]
+
+
+def test_copies_under_the_same_primary_sector_bring_one_primary():
+    rows = [check("actor", ACTOR, 2),
+            check("actor", {**ACTOR, "Official name": "Prairie Water Lab",
+                            "Other Sectors": "Energy"}, 3)]
+    validate.file_duplicates("actor", rows)
+    assert rows[1]["merged_into"] == 2
+    assert rows[0]["payload"]["sector_codes"] == ["WATER", "ENERGY"]
+    assert "primary_sector_codes" not in rows[0]["payload"]   # Energy was only an other sector
+
+
+def test_rows_that_may_be_one_record_are_both_kept_and_flagged():
+    # The same name on two different websites: perhaps two places - Review decides.
+    rows = [check("actor", ACTOR, 2),
+            check("actor", {**ACTOR, "Website": "https://prairie-water-lab.example"}, 3)]
+    validate.file_duplicates("actor", rows)
+    assert not rows[1].get("merged_into") and rows[1]["errors"] == []
+    assert "may be the same record as row 2" in rows[1]["warnings"][-1]
 
 
 # ------------------------------------------------------------------ service
@@ -391,6 +422,39 @@ def test_the_uploader_is_named_confirms_the_source_and_attests_for_verified(serv
         service.confirm(events["preview_id"], import_name="E", accept_left_out=False,
                         uploaded_by="Ana", attest_source=True, admission="verified",
                         attest_authorized=True)
+
+
+def test_a_map_card_merged_from_copies_keeps_each_copys_primary_sector(service):
+    card = {"name": "Prairie Water Lab Inc.", "website": "https://prairiewaterlab-test.org",
+            "actor_category": "Company / Corporate Organization", "category_type": "SME",
+            "description": "A company that builds water sensors for farms.",
+            "primary_sector": "Water", "additional_sectors": "Energy; Mining",
+            "city": "Wichita", "state_code": "Kansas",
+            "source_url": "https://prairiewaterlab-test.org/about",
+            "map_primary_sectors": ["Water", "Energy"]}
+    preview = service.validate_manual("actor", [card], method="map")
+    assert preview["rows"][0]["payload"]["primary_sector_codes"] == ["WATER", "ENERGY"]
+    # Only Explore and Map sends it; a primary the card does not have is left out.
+    with pytest.raises(DataFeedError, match="Unknown fields"):
+        service.validate_manual("actor", [card], method="manual")
+    odd = service.validate_manual("actor", [{**card, "map_primary_sectors": ["Water", "Health"]}],
+                                  method="map")
+    assert "primary_sector_codes" not in odd["rows"][0]["payload"]
+
+
+def test_a_copy_merged_in_the_preview_is_not_sent_on_its_own(service):
+    copy = {**ACTOR, "Official name": "Prairie Water Lab", "Sector": "Energy"}
+    preview = service.validate_upload("actor", "a.csv", csv_bytes("actor", [ACTOR, copy]))
+    assert [r["status"] for r in preview["rows"]] == ["new", "merged"]
+    assert preview["counts"]["valid"] == 1 and preview["counts"]["merged"] == 1
+    assert preview["counts"]["needs_correction"] == 0
+    assert preview["rows"][1]["merged_into"] == preview["rows"][0]["row_number"]
+    assert [r["row_number"] for r in service.bridge.checked[-1]["rows"]] == [
+        preview["rows"][0]["row_number"]]
+    service.confirm(preview["preview_id"], import_name="Merged", accept_left_out=False,
+                    uploaded_by="Test Uploader", attest_source=True, attest_authorized=True)
+    sent = service.bridge.staged[-1]["rows"]
+    assert len(sent) == 1 and sent[0]["payload"]["sector_codes"] == ["WATER", "ENERGY"]
 
 
 def test_a_preview_needs_a_name_and_expires(service, monkeypatch):
@@ -690,9 +754,9 @@ def test_a_directory_import_is_stored_and_organizations_are_completed_first(serv
     assert batch["admission"] == "directory" and batch["attestation"]["authorized"] is True
     assert "stored in the Ecosystem Directory" in batch["attestation"]["text"]
     # Complete and Update (2 Dec 2026): stored, then each organization is read like an
-    # update, within a capped spend ($1.50 per organization).
-    assert done["enriching"] == {"started": True, "max_usd": 1.5}
-    assert service.bridge.enriched == ("00000000-0000-0000-0000-00000000abcd", 1.5)
+    # update, within a capped spend ($1 per organization).
+    assert done["enriching"] == {"started": True, "max_usd": 1.0}
+    assert service.bridge.enriched == ("00000000-0000-0000-0000-00000000abcd", 1.0)
     people = service.validate_manual("person", [{"first_name": "Ana", "last_name": "Ruiz",
                                                  "affiliation": "University of Arizona",
                                                  "linkedin_url": "https://www.linkedin.com/in/ana-t"}])
@@ -715,7 +779,8 @@ def test_the_completion_ceiling_is_the_same_in_the_platform_and_the_backend():
               and getattr(node.targets[0], "id", "") in ("COMPLETION_USD", "COMPLETION_MAX_USD")}
     assert values == {"COMPLETION_USD": module.COMPLETION_USD,
                       "COMPLETION_MAX_USD": module.COMPLETION_MAX_USD}
-    assert module.enrichment_cap(10, "actor") == 15.0 and module.enrichment_cap(1000, "event") == 60.0
+    assert module.enrichment_cap(10, "actor") == 10.0 and module.enrichment_cap(3, "person") == 1.8
+    assert module.enrichment_cap(1000, "event") == 20.0
 
 
 def test_ai_enrichment_runs_only_when_the_uploader_ticks_it(service):
