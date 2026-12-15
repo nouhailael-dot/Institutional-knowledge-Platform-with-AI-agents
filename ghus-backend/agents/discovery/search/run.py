@@ -128,10 +128,15 @@ def run_search_triage(
     person_candidates=None,
     actor_resolver=None,
     run_date: date | None = None,
+    reference: dict | None = None,
 ) -> dict[str, object]:
     root = root or project_root()
     full_config = load_sources_config(root)
     config = dict(full_config.get("open_web_discovery", {}))
+    # A run with no database session (the new database's request runner) is given the
+    # organization categories and hubs it classifies against (15 Dec 2026).
+    if config and reference:
+        config.update({key: list(value) for key, value in reference.items() if value})
     if not config:
         raise RuntimeError("agents/config/sources.yaml must define open_web_discovery")
 
@@ -432,6 +437,9 @@ def run_search_triage(
                     for hub in (bundle.metadata or {}).get("selected_hubs", []) or []
                     if isinstance(hub, dict) and str(hub.get("name") or "").strip()
                 ]
+            if not hub_names:
+                hub_names = [str(name).strip() for name in config.get("hub_names", []) or []
+                             if str(name).strip()]
             actor_types = [
                 str(value).strip()
                 for value in (bundle.metadata or {}).get("actor_type_enum", []) or []

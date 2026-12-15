@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 
@@ -468,3 +469,45 @@ def test_a_lead_without_a_linked_website_is_found_by_one_search_and_its_own_page
     assert stats["actor_lead_websites_found_by_search"] == 1
     assert _search_lead_websites([Lead("X", None, "")], None, source, limit=4, known=set(),
                                  stats={})[0].website is None
+
+
+def test_a_run_without_a_session_scores_against_the_categories_and_hubs_it_is_given(
+        monkeypatch, tmp_path):
+    """15 Dec 2026: the new database's runner has no session, so a New Request for
+    organizations stopped at the page scorer. It now passes the database's lists."""
+    from argparse import Namespace
+    from pathlib import Path
+
+    from agents.common.run_log import InMemoryRunLog
+    from agents.discovery.search import run as search_run
+    from agents.discovery.search.query_generation import QueryGenerator
+    from agents.discovery.search.store import InMemorySearchCandidateStore
+    from tests.agent.test_agents_open_web_discovery import (
+        RecordingTriageClient,
+        StaticSearchProvider,
+        _install_open_web_config,
+    )
+
+    _install_open_web_config(monkeypatch, request_query_limit=4, fetch_enabled=True)
+    given = {}
+
+    def scorer(**kw):
+        given.update(actor_types=kw["actor_types"], hub_names=kw["hub_names"])
+        return SimpleNamespace(candidates=kw["candidates"], attention_reasons=[])
+
+    monkeypatch.setattr(search_run, "fetch_score_stage_actors", scorer)
+    monkeypatch.setattr(search_run, "_lead_context", lambda *a, **k: {})
+    args = Namespace(entity="actor", live=False, offline=True,
+                     discovery_request=DiscoveryRequest.from_subscription(_subscription()),
+                     report_out=str(tmp_path / "r.md"),
+                     rejection_report_out=str(tmp_path / "rej.md"),
+                     audit_out=str(tmp_path / "a.csv"))
+    search_run.run_search_triage(
+        args, root=Path(__file__).resolve().parents[2], run_log=InMemoryRunLog(),
+        store=InMemorySearchCandidateStore(), search_provider=StaticSearchProvider({}),
+        query_generator=QueryGenerator(None, {"request_query_limit": 4}),
+        triage_client=RecordingTriageClient(),
+        reference={"actor_type_enum": ["university_academic", "company"],
+                   "hub_names": ["Central Valley Agriculture Hub"]})
+    assert given == {"actor_types": ["university_academic", "company"],
+                     "hub_names": ["Central Valley Agriculture Hub"]}

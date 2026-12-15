@@ -299,7 +299,27 @@ def run_update(conn, run_id: str, row: dict, *, trigger: str, config: dict, read
 
 # ------------------------------------------------------------------ find runs
 
-def default_discover(*, runs_dir: Path = RUNS_DIR) -> Callable:
+class DiscoverFailed(RuntimeError):
+    """The pipeline stopped; ``spent_usd`` is what its cost meter had counted by then."""
+
+    def __init__(self, message: str, spent_usd: float):
+        super().__init__(message)
+        self.spent_usd = spent_usd
+
+
+def find_reference(conn) -> dict:
+    """What the page scorer classifies against, from the new database itself (15 Dec 2026):
+    its organization categories and its hubs. The pipeline reads these from a database
+    session, which a new-database run does not have."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT code FROM directory.category ORDER BY code")
+        categories = [r["code"] for r in cur.fetchall()]
+        cur.execute("SELECT name FROM directory.hub WHERE coalesce(name, '') <> '' ORDER BY name")
+        hubs = [r["name"] for r in cur.fetchall()]
+    return {"actor_type_enum": categories, "hub_names": hubs}
+
+
+def default_discover(*, runs_dir: Path = RUNS_DIR, conn=None) -> Callable:
     """The open-web pipeline, in memory: it searches, reads and scores, and writes nothing.
     Its search provider and its model calls share one cost meter capped at the ceiling."""
     def discover(request, *, max_usd: float) -> dict:
@@ -308,6 +328,7 @@ def default_discover(*, runs_dir: Path = RUNS_DIR) -> Callable:
         from agents.discovery.search.run import load_open_web_config, run_search_triage
 
         config = load_open_web_config(du.ROOT)
+        reference = find_reference(conn) if conn is not None else None
         meter = CostMeter(max_usd=max_usd)
         stem = f"directory-request-{request.subscription_id[:8]}"
         runs_dir.mkdir(parents=True, exist_ok=True)
@@ -321,8 +342,12 @@ def default_discover(*, runs_dir: Path = RUNS_DIR) -> Callable:
                                # A people request searches people (rule 4: each one still waits
                                # in Review for a person's decision).
                                enable_people_for_run=request.entity == "person")
-        result = run_search_triage(args, session=None, root=du.ROOT, cost_meter=meter,
-                                   search_provider=build_search_provider(config, cost_meter=meter))
+        try:
+            result = run_search_triage(args, session=None, root=du.ROOT, cost_meter=meter,
+                                       search_provider=build_search_provider(config, cost_meter=meter),
+                                       reference=reference)
+        except Exception as exc:  # noqa: BLE001 - re-raised with what the meter counted
+            raise DiscoverFailed(f"{type(exc).__name__}: {exc}", float(meter.spent_usd)) from exc
         return {**result, "cost_usd": meter.spent_usd}
 
     return discover
@@ -436,7 +461,11 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
     try:
         result = discover(request, max_usd=budget)
     except Exception as exc:  # noqa: BLE001 - said on the run, never a traceback on the page
-        settle(conn, usage, None, error=f"{type(exc).__name__}: {exc}"[:300])
+        # What the pipeline's own meter counted when it knows it (15 Dec 2026: a run that
+        # never reached the service was booked at its whole $3.00 hold); otherwise the hold.
+        spent = getattr(exc, "spent_usd", None)
+        settle(conn, usage, None if spent is None else float(spent),
+               error=(str(exc) if spent is not None else f"{type(exc).__name__}: {exc}")[:300])
         raise
     settle(conn, usage, float(result.get("cost_usd") or 0))
     stats = dict(result.get("stats") or {})
@@ -568,7 +597,7 @@ def run_request(conn, request_id: str, *, trigger: str = "Manual", started_by: s
                 matcher, own = matcher_for()
             matcher.forget()            # the Directory as it is now, not as an earlier run read it
             out = run_find(conn, run_id, row, trigger=trigger, config=config,
-                           discover=discover or default_discover(), matcher=matcher,
+                           discover=discover or default_discover(conn=conn), matcher=matcher,
                            reader_factory=reader_factory)
     except Exception as exc:  # noqa: BLE001 - the run says it failed; the next one is still set
         logger.exception("Request %s failed", request_id)

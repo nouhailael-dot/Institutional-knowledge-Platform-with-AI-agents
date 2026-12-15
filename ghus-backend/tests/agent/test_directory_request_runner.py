@@ -372,6 +372,34 @@ class RunnerTests(unittest.TestCase):
         usage = self.get("SELECT * FROM directory.usage WHERE run_id = %s", answer["run_id"])
         self.assertEqual((usage["status"], float(usage["cost_usd"])), ("complete", 2.0))
 
+    def test_a_failed_pipeline_is_counted_at_what_its_meter_spent(self):
+        # 15 Dec 2026: a run whose search never reached the service was booked at its whole
+        # $3.00 hold. The real pipeline says what its meter counted, and that is settled.
+        rid = self.find_request()
+
+        def stopped(request, *, max_usd):
+            raise runner.DiscoverFailed("APITimeoutError: could not connect", 0.12)
+
+        answer = self.run_now(rid, discover=stopped)
+        self.assertFalse(answer["ok"])
+        usage = self.get("SELECT * FROM directory.usage WHERE run_id = %s", answer["run_id"])
+        self.assertEqual((usage["status"], float(usage["cost_usd"])), ("complete", 0.12))
+        self.assertIn("could not connect", usage["error"])
+
+    def test_the_page_scorer_is_given_the_new_databases_categories_and_hubs(self):
+        # 15 Dec 2026: a New Request for organizations stopped at "actor rubric pipeline
+        # requires actor types loaded from the database": the runner has no session.
+        with psycopg.connect(URL, row_factory=dict_row) as conn:
+            reference = runner.find_reference(conn)
+            with conn.cursor() as cur:
+                cur.execute("SELECT count(*) AS n FROM directory.category")
+                categories = cur.fetchone()["n"]
+                cur.execute("SELECT count(*) AS n FROM directory.hub WHERE coalesce(name, '') <> ''")
+                hubs = cur.fetchone()["n"]
+        self.assertEqual(len(reference["actor_type_enum"]), categories)
+        self.assertIn("university_academic", reference["actor_type_enum"])
+        self.assertEqual(len(reference["hub_names"]), hubs)
+
     def test_an_event_request_holds_events_with_their_sponsor_linked(self):
         sponsor = self.org(f"Western Water Council {self.tag}")
         known = f"Desal Week {uuid.uuid4().hex}"
