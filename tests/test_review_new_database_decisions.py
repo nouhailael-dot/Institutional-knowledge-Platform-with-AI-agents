@@ -233,6 +233,27 @@ class ParkedAndRunCardTests(unittest.TestCase):
         self.assertEqual(meta["alt_names"], ["SGA"])
         self.assertEqual(meta["review_kind"], "pending_update")
 
+    def test_an_update_to_an_entry_box_shows_entries_not_their_code(self):
+        # 15 Dec 2026: "Found by the update" showed {"entries": [...]} as raw JSON.
+        rid = str(uuid.uuid4())
+        name = f"Soy Board {self.tag}"
+        self.db.execute("INSERT INTO directory.record (record_id, record_type, name, origin, status) "
+                        "VALUES (%s, 'organization', %s, 'Manual', 'Verified')", (rid, name))
+        self.db.execute("INSERT INTO directory.organization (record_id, name, initiatives_working_groups) "
+                        "VALUES (%s, %s, %s)", (rid, name, Jsonb(
+                            "Market Development committee (committee): sets priorities; "
+                            "On-Farm Trial Network (initiative): field-scale crop trials")))
+        cid = wa.propose_value(self.db, Who.named_agent("Updating agent"), rid,
+                               "initiatives_working_groups",
+                               {"entries": [{"name": "Soy Challenge", "kind": "program",
+                                             "description": "funds farmer ideas"}]},
+                               source_url="https://example.org/programs",
+                               owner_user_id=self.user)["review_item_id"]
+        change = self.store.get(cid)["agent_metadata"]["fact_change"]
+        self.assertEqual(change["proposed"]["value"]["entries"][0]["name"], "Soy Challenge")
+        self.assertEqual([e["name"] for e in change["current"]["value"]["entries"]],
+                         ["Market Development committee", "On-Farm Trial Network"])
+
     def test_a_detected_hub_is_listed_in_hub_recommendations(self):
         fingerprint = uuid.uuid4().hex
         out = wa.propose_hub(self.db, Who.named_agent("Hub detection"),

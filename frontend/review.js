@@ -1461,6 +1461,10 @@ export function formatEntries(entries) {
     const {status, ...rest} = entry;
     const tag = FUNDING_STATUS_WORDS[status] ? `[${FUNDING_STATUS_WORDS[status]}] ` : "";
     if (rest.date && rest.description) return `${tag}${usDate(rest.date)} — ${rest.description}`;
+    // A named entry (an initiative, a program): "Name (kind): description" (15 Dec 2026).
+    if (rest.name && rest.description) {
+      return `${tag}${rest.name}${rest.kind ? ` (${rest.kind})` : ""}: ${rest.description}`;
+    }
     const line = formatFactValue(rest).split("\n").join(" · ");
     return line && line !== "No value recorded" ? tag + line : "";
   }).filter(line => line && line !== "No value recorded");
@@ -3446,7 +3450,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
             ${cardField(html, cardView, "primary_technical_focus", draft.primary_technical_focus, edit,
               !pending || busy, draftErrors.primary_technical_focus, "Technical Focus")}
             ${(() => {
-              // Funding the Light Pull found shows in the Funding box itself when the
+              // One Funding box (15 Dec 2026: a second "Funding found on its pages" line repeated it). Funding the Light Pull found shows in the Funding box itself when the
               // record has none of its own (4 Nov 2026: the box said Not Found while
               // the funding sat on a separate line below it).
               const read = lightBoxes.common.find(row => row.key === "funding_signal" && !row.state && row.value);
@@ -3454,8 +3458,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
               const own = draft.funding_summary;
               return html`${cardField(html, cardView, "funding_summary",
                 own === undefined || own === null || own === "" ? found : own, edit,
-                !pending || busy, draftErrors.funding_summary, "Funding")}
-                ${read && own && lightLine(html, {...read, label: "Funding found on its pages"})}`;
+                !pending || busy, draftErrors.funding_summary, "Funding")}`;
             })()}
             ${cardField(html, cardView, "current_activities", draft.current_activities, edit,
               !pending || busy, draftErrors.current_activities, "Current Activities")}

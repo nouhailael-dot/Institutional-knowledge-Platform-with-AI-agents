@@ -94,6 +94,12 @@ NEEDS_ONE_OF: dict[str, tuple[str, ...]] = {
     "pilot_customer_evidence": ("customer", "project"),
     "published_fund_size": ("amount",),
     "scale_indicator": ("figure",),
+    # A project, program or initiative is known by its name (15 Dec 2026: two nameless
+    # readings were proposed as new initiatives beside the named ones recorded).
+    "current_project": ("name",),
+    "current_initiative": ("name",),
+    "relevant_program": ("name",),
+    "current_initiative_working_group": ("name",),
 }
 
 
@@ -288,6 +294,27 @@ def _same_part(before, after) -> bool:
     return same_text(before, after)
 
 
+# One line of text holding several entries, as a spreadsheet writes them (15 Dec 2026):
+# "Market Development committee (committee): sets priorities; On-Farm Trial Network
+# (initiative): field-scale crop trials". Split at "; " before a capital or a figure, and
+# "Name (kind): description" read as those parts. Twin: writer/boxes.py split_entries.
+_ENTRY_SPLIT = re.compile(r";\s+(?=[A-Z0-9])")
+_NAMED_ENTRY = re.compile(r"^(?P<name>[^():;]{2,120}?)\s*\((?P<kind>[^()]{1,40})\)\s*:\s*(?P<description>.+)$",
+                          re.S)
+
+
+def split_entries(text: str) -> list:
+    out: list = []
+    for part in _ENTRY_SPLIT.split(str(text or "").strip()):
+        part = part.strip().rstrip(";").strip()
+        if not part:
+            continue
+        named = _NAMED_ENTRY.match(part)
+        out.append({key: named.group(key).strip() for key in ("name", "kind", "description")}
+                   if named else part)
+    return out
+
+
 def entries_of(value) -> list:
     """An entry box's entries, whatever shape was stored: a list, one item, or none."""
     value = _decode(value)
@@ -297,6 +324,8 @@ def entries_of(value) -> list:
         return [e for e in value[ENTRIES] if e not in (None, "", [], {})]
     if isinstance(value, list):
         return [e for e in value if e not in (None, "", [], {})]
+    if isinstance(value, str):
+        return split_entries(value)
     return [value]
 
 
@@ -404,6 +433,7 @@ def compare_entries(before, after, key: str | None = None) -> dict:
     beside the others. The merged value keeps every recorded entry.
     """
     old, new = entries_of(before), entries_of(after)
+    new = [e for e in new if not (key and missing_core(key, e))]
     added = [e for e in new if not any(same_entry(o, e) for o in old)]
     added = [e for i, e in enumerate(added) if not any(same_entry(p, e) for p in added[:i])]
     if not added:

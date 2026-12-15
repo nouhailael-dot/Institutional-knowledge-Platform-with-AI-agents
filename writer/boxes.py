@@ -10,6 +10,7 @@ silently. No database import here: the backend's agents use it too (the backend 
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 # A box of the template -> the organization column it fills: the approved field
@@ -67,3 +68,28 @@ def shape_value(kind: str | None, value) -> Any:
     if isinstance(value, list) and kind != "jsonb":
         value = "; ".join(t for t in (text_of(v) for v in value if not isinstance(v, (dict, list))) if t)
     return text_of(value)
+
+
+# The boxes that hold several dated or named entries, by their column (15 Dec 2026). Their
+# values are {"entries": [...]}; one imported from a spreadsheet may be a line of text.
+ENTRY_COLUMNS = frozenset({"recent_activity", "funding_signal", "international_connections",
+                           "commercial_validation", "initiatives_working_groups"})
+
+_ENTRY_SPLIT = re.compile(r";\s+(?=[A-Z0-9])")
+_NAMED_ENTRY = re.compile(r"^(?P<name>[^():;]{2,120}?)\s*\((?P<kind>[^()]{1,40})\)\s*:\s*(?P<description>.+)$",
+                          re.S)
+
+
+def split_entries(text: str) -> list:
+    """One line of text holding several entries, as a spreadsheet writes them: split at
+    "; " before a capital or a figure, "Name (kind): description" read as those parts.
+    Twin: ghus-backend agents/common/fact_parts.py split_entries."""
+    out: list = []
+    for part in _ENTRY_SPLIT.split(str(text or "").strip()):
+        part = part.strip().rstrip(";").strip()
+        if not part:
+            continue
+        named = _NAMED_ENTRY.match(part)
+        out.append({key: named.group(key).strip() for key in ("name", "kind", "description")}
+                   if named else part)
+    return out

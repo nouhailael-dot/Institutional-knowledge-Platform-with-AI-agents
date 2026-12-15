@@ -75,6 +75,21 @@ PAGE_FIELDS = {
 }
 
 
+def _shown(column: str, value):
+    """A value as the page lists it (15 Dec 2026): entries stay entries, one per line on the
+    page, never their JSON; a line of text in an entry box is read as its entries."""
+    from writer.boxes import ENTRY_COLUMNS, split_entries
+
+    if isinstance(value, dict) and isinstance(value.get("entries"), list):
+        return value
+    if column in ENTRY_COLUMNS:
+        if isinstance(value, list):
+            return {"entries": value}
+        if isinstance(value, str) and value.strip():
+            return {"entries": split_entries(value)}
+    return _text(value)
+
+
 def _epoch(value) -> float | None:
     if value is None:
         return None
@@ -316,8 +331,8 @@ class DirectoryReviewStore:
                              "pipeline": {"field_key": field, "state": "pending_update"},
                              "fact_change": {
                                  "field_key": field,
-                                 "current": {"value": _text(row.get("current_value"))},
-                                 "proposed": {"value": _text(row.get("proposed_value")),
+                                 "current": {"value": _shown(row["field_name"], row.get("current_value"))},
+                                 "proposed": {"value": _shown(row["field_name"], row.get("proposed_value")),
                                               "source_url": row.get("source_url")}}})
                 if row.get("source_url"):
                     evidence = [{"url": row["source_url"], "supports": field, "evidence_type": ""}]
