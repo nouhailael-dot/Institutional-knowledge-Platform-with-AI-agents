@@ -518,7 +518,7 @@
   .map-head{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;
     padding:6px 0 14px;border-bottom:1px solid var(--line);margin-bottom:14px}
   .map-title{font-family:var(--serif);font-size:22px;font-weight:600;color:var(--ink)}
-  .map-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .map-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;max-width:100%;min-width:0}
   .map-select{max-width:420px}
   .saved-maps{position:relative}
   .saved-toggle{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;cursor:pointer;
@@ -2856,8 +2856,10 @@ function SavedSector({e,saved,sectors,jobId,onReviewed,disabled}){
   const adding=value===NEW_SECTOR;
   const isNew=saved.saved_as==="new";
   const added=/New sector added to the list/i.test(saved.reason||"");
-  // A typed name matched to a listed sector, or a sector Edit took off the list (14 Dec 2026).
-  const sectorNotes=(saved.reason||"").match(/[^.]*(is close to|was removed from the sector list)[^.]*\./g)||[];
+  // Everything the save said about a record the map added (15 Dec 2026: a parent kept as
+  // text or an event type off the list was stored but never shown): the whole note, less
+  // the new-sector sentence, which has its own line below.
+  const savedNote=(saved.reason||"").replace(/New sector added to the list:[^.]*\.\s*/i,"").trim();
   async function save(){
     const missing=otherMissing(value,newName,newDef);
     if(missing){ setFailed(missing); return; }
@@ -2876,12 +2878,12 @@ function SavedSector({e,saved,sectors,jobId,onReviewed,disabled}){
   return html`<div class="msector msaved">
     ${!editing?html`<div class="msector-row">
         <span>✓ ${isNew?"Saved to the Directory":"Already in the Directory"}${saved.sector
-          ?html` ${isNew?"under":"; sector added:"} <strong>${saved.sector}</strong>`:isNew?" with no sector":""}.</span>
+          ?html`${isNew?" under":"; sector added:"} <strong>${saved.sector}</strong>`:isNew?" with no sector":""}.</span>
         ${isNew&&sectors.length>0&&html`<button class="example" type="button" disabled=${disabled}
           onClick=${()=>{setValue(saved.sector||"");setNewName("");setNewDef("");setFailed(null);setEditing(true);}}>Edit sector</button>`}
       </div>
       ${added&&html`<div class="hint msector-def">${saved.sector} was added to the sector list.</div>`}
-      ${isNew&&sectorNotes.map(t=>html`<div key=${t} class="hint msector-def">${t}</div>`)}
+      ${isNew&&savedNote&&html`<div class="hint msector-def">${savedNote}</div>`}
       ${!isNew&&saved.reason&&html`<div class="hint msector-def">${saved.reason}</div>`}`
     :html`<${SectorChoice} sectors=${sectors} pick=${null}
         choice=${value} setChoice=${v=>{setFailed(null);setValue(v);}}

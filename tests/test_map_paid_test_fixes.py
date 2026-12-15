@@ -76,3 +76,20 @@ class PeopleFieldTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FromTheExploreMapEvalTests(unittest.TestCase):
+    """The Explore and Map eval of 15 Dec 2026 (docs/evals/runs/2026-12-15-explore_map.md)."""
+
+    def test_a_stored_plan_written_as_code_reads_as_its_summary(self):
+        from src.map_agent.planner import HIDDEN_PLAN, readable_reply
+        code = '="submit_plan"\n\n.submit_plan({\n "map_type": "actor",\n "summary": "I\'ll look for \\"labs\\" in Arizona."\n})'
+        self.assertEqual(readable_reply(code), 'I\'ll look for "labs" in Arizona.')
+        self.assertEqual(readable_reply('submit_plan({"tasks": []})'), HIDDEN_PLAN)
+        self.assertEqual(readable_reply("Which state should I cover?"), "Which state should I cover?")
+
+    def test_filled_fields_are_named_in_words(self):
+        from src.map_writes import field_words
+        self.assertEqual(field_words(["category_type", "description", "match_reason", "source_urls",
+                                      "website_domain", "other_sectors"]),
+                         ["category type", "description", "why it matched", "sources", "other sectors"])

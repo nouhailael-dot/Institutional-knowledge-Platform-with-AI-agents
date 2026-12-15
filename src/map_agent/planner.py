@@ -4,6 +4,7 @@ map_chat returns a prose reply or a structured, bounded search plan. Each turn
 uses one tracked model request without web tools.
 """
 
+import json
 import os
 import re
 from datetime import date
@@ -242,6 +243,25 @@ FIRST_QUESTION = ("Before I start: which area should I cover (a state, a region 
 def looks_like_a_call(text: str) -> bool:
     """True when a reply is a tool call written out as text rather than words."""
     return bool(_CALL_TEXT.search(text or ""))
+
+
+_SUMMARY = re.compile(r'"summary"\s*:\s*"((?:[^"\\]|\\.)*)"')
+HIDDEN_PLAN = "(A search plan was written here as code; it is not shown.)"
+
+
+def readable_reply(text: str) -> str:
+    """A stored reply as the page shows it (15 Dec 2026): maps saved before the fix above
+    keep a plan written as code. Its own summary is shown in its place, or a plain line
+    when there is none; the stored conversation is not changed."""
+    if not looks_like_a_call(text):
+        return text
+    found = _SUMMARY.search(text or "")
+    if found:
+        try:
+            return json.loads(f'"{found.group(1)}"').strip() or HIDDEN_PLAN
+        except ValueError:
+            pass
+    return HIDDEN_PLAN
 
 # What the ACTOR FOCUS rule says, per the caller's actor_focus setting.
 # "research" is the DEFAULT — this platform maps partners for a university, so

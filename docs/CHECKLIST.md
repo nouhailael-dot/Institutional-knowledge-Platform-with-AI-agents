@@ -747,3 +747,19 @@ or only part of one:
 - [ ] **15 Dec 2026** - Directory eval, quality: the Edit form's Status hint ("changed in Review Results, or with
       Delete") is out of date now that Verify and Park are on the page; an event's page shows neither its sector
       nor its type; "USA" in lists but "United States" in an event's Location. N
+- [x] **15 Dec 2026** - Explore and Map eval (`docs/evals/runs/2026-12-15-explore_map.md`, M7): a map saved before
+      the 14 Dec planner fix still shows the plan as code in its conversation (`="submit_plan" .submit_plan(...)`).
+      The fix stops new ones; the page should not show a stored message that looks like a call. N
+      *Fixed 15 Dec: such a message is shown as the plan's own summary in words (or a plain line when it has none); the stored conversation is unchanged.*
+- [x] **15 Dec 2026** - Explore and Map eval (C6, V4): a new record's save note is stored on its card
+      (`run_item.outcome_note`) but not shown: "Not in the Directory yet, kept as text: …" and 'Event type "…" is not
+      on the list…' never reach the person. The card shows only sector notes for a record the map added. N
+      *Fixed 15 Dec: a new record's card shows its whole save note (less the new-sector sentence, which has its own line), also after a reload.*
+- [x] **15 Dec 2026** - Explore and Map eval (W2): at 375 px the page scrolls sideways by 3 px (the saved maps
+      dropdown in a map's header). N
+      *Fixed 15 Dec: the map header's tools stay within the screen.*
+- [ ] **15 Dec 2026** - Explore and Map eval, quality: "Already in the Directory" lists column names ("filled:
+      category_type, match_reason, …") and has a space before its semicolon; a saved record's decision note is the
+      map's whole conversation start, not its title; a region can still be saved as a city (the save does not
+      check the city list); `/api/maps` is requested about 60 times in one session. N
+      *Partly fixed 15 Dec: the filled fields are named in words and the stray space is gone. Still open: the decision note, the city check, the /api/maps requests.*
