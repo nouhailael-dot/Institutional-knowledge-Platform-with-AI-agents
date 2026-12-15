@@ -101,3 +101,34 @@ def test_an_analysis_cached_for_one_request_is_never_reused_for_another():
     a = _with_request("v7", {"topics": ["water reuse"]})
     b = _with_request("v7", {"topics": ["solar"]})
     assert a != b and a.startswith("v7.r")
+
+
+def test_the_organisation_scorer_is_sent_the_whole_request_and_must_answer_the_checks():
+    """15 Dec 2026: the runtime call itself, as the scorer sends it."""
+    import json
+
+    from agents.discovery.sources.base import FetchedDoc
+    from agents.discovery.search.actor_scoring import ActorRubricExtractor, REQUEST_RULE
+    from agents.discovery.search.discovery_request import DiscoveryRequest
+    from tests.agent.test_agents_actor_rubric_pipeline import StubToolClient, _analysis_payload
+
+    request = DiscoveryRequest(subscription_id="s", title="Water reuse in Arizona",
+                               sector_codes=("WATER",), focus_terms=("water reuse",),
+                               states=("AZ",), city="Tucson",
+                               brief="Utilities and labs running reuse pilots",
+                               criteria=(("organization_types", ("utility", "laboratory")),))
+    payload = {**_analysis_payload(), "checks": {"identity": "own_page", "requirements": [
+        {"requirement": "in Arizona", "met": "yes", "evidence": "Tucson, Arizona"}]}}
+    client = StubToolClient(payload)
+    analysis = ActorRubricExtractor(client).extract(
+        FetchedDoc.from_content(url="https://example.org/about", content="Example Utility"),
+        actor_types=["company"], sector_codes=["WATER"], hub_names=["Hub"],
+        request_context=request.scoring_context())
+    call = client.calls[0]
+    sent = json.loads(call["cached_user"])
+    assert sent["request"]["city"] == "Tucson" and sent["request"]["places"] == ["AZ"]
+    assert sent["request"]["description"] == "Utilities and labs running reuse pilots"
+    assert sent["request"]["organization_types"] == ["utility", "laboratory"]
+    assert sent["request_rule"] == REQUEST_RULE
+    assert "checks" in call["input_schema"]["required"]
+    assert analysis.checks["identity"] == "own_page"

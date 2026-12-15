@@ -233,6 +233,13 @@ class DiscoveryRequest:
                                       "sectors": list(self.sector_codes)}
         if self.states:
             context["places"] = list(self.states)
+        if self.city:
+            context["city"] = self.city
+        if self.entity != "person":
+            # 15 Dec 2026: every request is judged against all it states - its own
+            # description and criteria too, not only a People request's.
+            context.update({**{key: list(items) for key, items in self.criteria},
+                            **({"description": self.brief} if self.brief else {})})
         if self.entity == "event":
             context.update({
                 "date_from": self.date_from.isoformat() if self.date_from else None,
