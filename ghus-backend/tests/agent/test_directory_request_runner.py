@@ -226,6 +226,44 @@ class RunnerTests(unittest.TestCase):
                                    "actor_category": "research_center",
                                    "match_reason": "Runs a desalination pilot in Fresno."}}
 
+    def test_a_new_card_keeps_its_category_type_and_what_its_page_said(self):
+        # 15 Dec 2026: seven New Request cards reached Review with no category type and
+        # empty Technical Focus and Current Activities, though the page scorer read them.
+        fresh = f"Desal Field Lab {self.tag}"
+        found = self.candidate(fresh, "auto_high")
+        found["record_preview"].update({
+            "category_type": "independent_institute", "category_note": "No parent organization.",
+            "primary_technical_focus": "Brackish groundwater desalination",
+            "technical_approach": "Pilot-scale reverse osmosis trials",
+            "current_activities": "Runs a 2026 pilot with Fresno growers"})
+        found["hub_matches"] = ("Central Valley Water Hub",)
+        rid = self.find_request()
+        answer = self.run_now(rid, discover=self.discover([found]))
+        self.assertTrue(answer["ok"], answer)
+        item = self.get("SELECT * FROM directory.run_item WHERE run_id = %s", answer["run_id"])
+        columns = self.get("SELECT payload FROM directory.review_item WHERE run_item_id = %s",
+                           item["run_item_id"])["payload"]["columns"]
+        self.assertEqual(columns["category"], LAB)
+        self.assertEqual(columns["category_type"], "Independent")
+        self.assertEqual(columns["technical_focus"], "Brackish groundwater desalination")
+        self.assertEqual(columns["technical_approach"], "Pilot-scale reverse osmosis trials")
+        self.assertTrue(columns["current_activities"])
+        payload = self.get("SELECT payload FROM directory.review_item WHERE run_item_id = %s",
+                           item["run_item_id"])["payload"]
+        self.assertEqual(payload["suggested_hubs"], ["Central Valley Water Hub"])
+        self.assertEqual(payload["links"], [])                          # a suggestion, never a link
+
+    def test_a_category_type_from_another_category_is_left_empty(self):
+        fresh = f"Desal Other Lab {self.tag}"
+        found = self.candidate(fresh, "auto_high")
+        found["record_preview"]["category_type"] = "medical_school"   # a university's type
+        rid = self.find_request()
+        answer = self.run_now(rid, discover=self.discover([found]))
+        item = self.get("SELECT * FROM directory.run_item WHERE run_id = %s", answer["run_id"])
+        columns = self.get("SELECT payload FROM directory.review_item WHERE run_item_id = %s",
+                           item["run_item_id"])["payload"]["columns"]
+        self.assertNotIn("category_type", columns)
+
     def discover(self, candidates, cost=0.37, seen=None):
         def run(request, *, max_usd):
             if seen is not None:

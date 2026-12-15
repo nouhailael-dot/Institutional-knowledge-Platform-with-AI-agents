@@ -381,18 +381,40 @@ def _organization(cur, candidate, row: dict) -> tuple[dict, dict]:
     # Its two-letter code, as for events and people (14 Dec 2026: a full name such as
     # "California" reached Review and failed there when approved).
     state = _state_code(cur, preview.get("state") or preview.get("state_code"))
+    # Its category type, by the classifier's code or name within its category (15 Dec 2026:
+    # every card from a New Request reached Review with no category type).
+    category_type = None
+    if category and preview.get("category_type"):
+        cur.execute("SELECT name FROM directory.category_type WHERE category = %s AND active "
+                    "AND (code = %s OR lower(name) = lower(%s)) LIMIT 1",
+                    (category, str(preview["category_type"]), str(preview["category_type"])))
+        found = cur.fetchone()
+        category_type = found["name"] if found else None
+    # What the page scorer read on its page: technical focus and approach, current
+    # activities (15 Dec 2026: read for all seven cards, put on none of them).
+    read = {column: value for column, value in (
+        ("technical_focus", preview.get("primary_technical_focus")),
+        ("technical_approach", preview.get("technical_approach")),
+        ("current_activities", preview.get("current_activities"))) if value not in (None, "", [])}
+    if read:
+        from writer.boxes import shape_value
+        kinds = du.column_kinds(cur)
+        read = {column: shape_value(kinds[column], value) for column, value in read.items()
+                if column in kinds}
     columns = {"name": name, "website": website, "description": preview.get("description"),
                "city": preview.get("location_city") or preview.get("city"),
                "state": state, "country": preview.get("country"), "category": category,
-               "primary_sector": sector,
+               "category_type": category_type,
+               "classification_note": preview.get("category_note") if category_type else None,
+               "primary_sector": sector, **read,
                "match_reason": preview.get("match_reason") or _get(candidate, "triage_reason")}
     payload = {"name": name, "website": website, "url": _get(candidate, "url"),
                "description": preview.get("description"), "city": columns["city"], "state": state,
                "country": preview.get("country"), "category": category,
+               "category_type": category_type,
                "primary_technical_focus": preview.get("primary_technical_focus"),
-               "recent_activity": preview.get("current_activities"),
-               "funding_signal": preview.get("funding_summary")}
-    return {k: v for k, v in columns.items() if v not in (None, "")}, payload
+               "current_activities": preview.get("current_activities")}
+    return {k: v for k, v in columns.items() if v not in (None, "", [])}, payload
 
 
 def default_reader(config: dict):
@@ -532,7 +554,8 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
         card = Card(record_type=record_type, columns=columns, origin=ORIGIN, sector=sector,
                     sources=[Source(url=_get(candidate, "url"), supports="found by the request's search",
                                     title=_get(candidate, "title")), *extra_sources],
-                    links=links, source_ref=f"request:{row['request_id']}", note=note)
+                    links=links, source_ref=f"request:{row['request_id']}", note=note,
+                    suggested_hubs=list(_get(candidate, "hub_matches") or ()))
         item_id = run_item(conn, run_id, **item)
         try:
             if match.get("kind") == "possible":

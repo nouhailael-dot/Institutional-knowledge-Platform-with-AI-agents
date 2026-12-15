@@ -69,6 +69,9 @@ class Card:
     # A sector a person added from the card (11 Dec 2026): ``sector`` is its name and this
     # its one-line definition. Saving the card adds it to the sector list, approved.
     sector_definition: str | None = None
+    # Hubs the agent matched on its pages, by name (15 Dec 2026): shown on the card as
+    # suggestions only; a hub membership is a person's choice, never added from this.
+    suggested_hubs: list[str] = field(default_factory=list)
 
     def name(self) -> str:
         return " ".join(str(self.columns.get(NAME_COLUMN[self.record_type]) or "").split())

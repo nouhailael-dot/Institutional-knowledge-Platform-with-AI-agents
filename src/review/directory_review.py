@@ -292,6 +292,10 @@ class DirectoryReviewStore:
                 meta.update(_column_facts(columns, p.get("sources") or [], row.get("created_at")))
                 if columns.get("other_names"):
                     meta["alt_names"] = list(columns["other_names"])
+                # Hubs the agent matched on its pages, shown as suggestions (15 Dec 2026).
+                if p.get("suggested_hubs"):
+                    meta["hub_suggestions"] = [{"name": h, "reason": "matched on its pages"}
+                                               for h in p["suggested_hubs"]]
             if kind == "Possible duplicate":
                 match = {"entity_id": str(row["other_record_id"]), "name": row.get("other_name"),
                          "reason": p.get("reason")}

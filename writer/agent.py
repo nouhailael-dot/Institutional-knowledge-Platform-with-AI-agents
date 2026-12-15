@@ -201,6 +201,8 @@ def _held(cur, kind, card: save.Card, *, reason, other_record_id=None, run_id=No
                "source_ref": card.source_ref, "sector": card.sector, "reason": reason, "note": card.note,
                "columns": {k: (v.obj if isinstance(v, Jsonb) else v) for k, v in columns.items()},
                "sources": [s.__dict__ for s in card.sources], "links": [l.__dict__ for l in card.links]}
+    if card.suggested_hubs:
+        payload["suggested_hubs"] = list(dict.fromkeys(str(h) for h in card.suggested_hubs if h))
     item = _card(cur, kind, other_record_id=other_record_id, payload=payload, run_id=run_id,
                  run_item_id=run_item_id, owner_user_id=owner_user_id)
     if run_item_id:
