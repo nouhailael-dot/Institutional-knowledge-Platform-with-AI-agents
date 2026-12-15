@@ -74,6 +74,7 @@ the screen showed. A Fail also goes into `docs/CHECKLIST.md`, dated, owner N.
 | R10 | Unlinked parent | Open "Eval Irrigation Lab" | "Unit of Eval Missing Parent University · not in the Directory yet", not clickable, not counted |
 | R11 | Where This Record Comes From | Open the box | Source, the source link, and who verified it and when |
 | R12 | Nothing linked | Open "Eval No Category Center" | No Connections section at all |
+| R13 | After following a link | Open "Eval Desert Field Station", click "Eval Desert Water University" under Connections, go back to the list, open another record and Delete it | Back on the list with the message naming the deleted record; the linked record does not open again |
 
 ### D. Buttons on a record
 

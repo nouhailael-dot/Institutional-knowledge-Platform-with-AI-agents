@@ -744,9 +744,10 @@ or only part of one:
       *Fixed 15 Dec: unswapped in `load_people`; Location shows city and state; re-run passes.*
 - [x] **15 Dec 2026** - Directory eval (L8): "Back to results" clears the search and the filters. N
       *Fixed 15 Dec: each Directory list keeps its search and filters while the page is open; re-run passes.*
-- [ ] **15 Dec 2026** - Directory eval, quality: the Edit form's Status hint ("changed in Review Results, or with
+- [x] **15 Dec 2026** - Directory eval, quality: the Edit form's Status hint ("changed in Review Results, or with
       Delete") is out of date now that Verify and Park are on the page; an event's page shows neither its sector
       nor its type; "USA" in lists but "United States" in an event's Location. N
+      *Fixed 15 Dec: Status hint names Verify, Park and Delete; an event's page shows its type and sectors as tags; event places write USA; Connections shows no 0.*
 - [x] **15 Dec 2026** - Explore and Map eval (`docs/evals/runs/2026-12-15-explore_map.md`, M7): a map saved before
       the 14 Dec planner fix still shows the plan as code in its conversation (`="submit_plan" .submit_plan(...)`).
       The fix stops new ones; the page should not show a stored message that looks like a call. N
@@ -763,3 +764,8 @@ or only part of one:
       map's whole conversation start, not its title; a region can still be saved as a city (the save does not
       check the city list); `/api/maps` is requested about 60 times in one session. N
       *Partly fixed 15 Dec: the filled fields are named in words and the stray space is gone. Still open: the decision note, the city check, the /api/maps requests.*
+- [x] **15 Dec 2026** - Directory eval, second run (`docs/evals/runs/2026-12-15-directory-rerun.md`, R13): after
+      following a Connections link, every later Verify, Park, Edit or Delete in that tab re-opens the linked record
+      and its success message is never seen. The link sets the tab's focus record and `useFocus`
+      (`frontend/index.html`) applies it again each time the list reloads. The change itself is saved. N
+      *Fixed 15 Dec: each request to open a record is applied once; re-run passes.*

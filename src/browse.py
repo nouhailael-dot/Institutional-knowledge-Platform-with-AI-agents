@@ -629,7 +629,9 @@ def load_events() -> list[dict]:
         for row in cur.fetchall():
             r = dict(zip(cols, row))
             mine = links.get(str(r["record_id"]), [])
-            place = ", ".join(p for p in (r["venue"], r["city"], r["state"], r["country"]) if p)
+            # The country in the Directory's one form ("USA", as the lists write it; 15 Dec 2026).
+            country = normalize_country(r["country"]) or r["country"]
+            place = ", ".join(p for p in (r["venue"], r["city"], r["state"], country) if p)
             out.append({
                 "id": str(r["record_id"]),
                 "name": r["name"],

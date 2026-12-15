@@ -1737,7 +1737,7 @@ function Connections({groups}){
   if(!kept.length) return null;
   const count=kept.reduce((n,g)=>n+g.rows.reduce((m,r)=>m+r.count,0),0);
   return html`<section class="conn" aria-label="Connections">
-    <div class="conn-h">${LINK_ICON}<span class="conn-t">Connections</span><span class="conn-n">${count}</span></div>
+    <div class="conn-h">${LINK_ICON}<span class="conn-t">Connections</span>${count>0&&html`<span class="conn-n">${count}</span>`}</div>
     <p class="conn-sub">Other records in the Directory linked to this one. Click a name to open it.</p>
     ${kept.map(g=>html`<div class="conn-g" key=${g.title}><div class="conn-gt">${g.title}</div>${g.rows.map(r=>r.node)}</div>`)}
   </section>`;
@@ -1912,7 +1912,7 @@ function RecordEditor({kind,record,options,onClose,onSaved}){
     <div class="edit-group">
       <div class="edit-h">Review</div>
       <div class="edit-field"><label>Status</label><div class="edit-ro">${statusOf(record)}
-        <span class="hint" style=${{margin:"0 0 0 8px"}}>changed in Review Results, or with Delete</span></div></div>
+        <span class="hint" style=${{margin:"0 0 0 8px"}}>changed with Verify, Park or Delete on the record's page, or in Review Results</span></div></div>
       <div class="edit-field"><label>Source</label><div class="edit-ro">${record.origin||html`<span class="dash">—</span>`}</div></div>
       <div class="edit-field"><label>Owner</label><div class="edit-ro">${ownerOf(record)}</div></div>
       ${HAS_NOTES[kind]&&html`<div class="edit-field"><label>GHUS Notes</label>
@@ -1934,9 +1934,14 @@ function RecordEditor({kind,record,options,onClose,onSaved}){
 
 /* ------------------------------------------------- The four tabs */
 // The Dashboard opens one record: select it once the list has loaded.
+// Each request to open a record is applied once (15 Dec 2026): it was applied again every
+// time the list reloaded, so after a Connections link every Verify, Park, Edit or Delete
+// re-opened the linked record and hid its message.
 function useFocus(focus,rows,setSel){
-  useEffect(()=>{if(!focus||!rows) return;
-    const row=rows.find(r=>String(r.id)===String(focus.id)); if(row) setSel(row);},[focus,rows]);
+  const applied=useRef(null);
+  useEffect(()=>{if(!focus||!rows||applied.current===focus) return;
+    const row=rows.find(r=>String(r.id)===String(focus.id));
+    if(row){applied.current=focus; setSel(row);}},[focus,rows]);
 }
 
 function Actors({focus,visit}){
@@ -2168,7 +2173,10 @@ function Events({focus,visit}){
   const eventState=e=>stateInText(e.location);
   const eventRegion=e=>regionOfState(eventState(e));
   // Attended stays off the page until GHUS records it (its dropdown is planned).
+  // Its type and sectors as tags, like an organization's category and sectors (15 Dec 2026).
+  const eventTags=e=>[e.event_type,...(e.sectors||[])].filter(shown);
   if(sel) return html`<${RecordPage} kind="event" r=${sel} onBack=${()=>setSel(null)} onChanged=${changed} onSaved=${v=>{setSel(x=>({...x,...v}));setVersion(n=>n+1);}}
+    tags=${eventTags(sel).length>0&&html`<div class="mtags">${eventTags(sel).map(x=>html`<span class="mtag" key=${x}>${x}</span>`)}</div>`}
     strip=${[
       [sel.end_date?"Dates":"Date",sel.start_date?eventDates(sel.start_date,sel.end_date)+(when(sel)==="Past"?" (Past)":""):null],
       ["Location",sel.location],

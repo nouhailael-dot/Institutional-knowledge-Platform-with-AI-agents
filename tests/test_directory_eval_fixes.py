@@ -63,6 +63,13 @@ class PeopleAndOriginTests(unittest.TestCase):
         self.assertEqual((person["topics"], person["research_areas"]), (["Water"], ["irrigation"]))
         self.assertEqual((person["city"], person["states"]), ("Tucson", ["Arizona"]))
 
+    def test_an_events_place_writes_the_country_as_the_lists_do(self):
+        us = self.record("event", f"Eval Event {uuid.uuid4().hex}", "Manual", city="Phoenix", state="AZ",
+                         country="United States")
+        abroad = self.record("event", f"Eval Event {uuid.uuid4().hex}", "Manual", city="Rabat", country="Morocco")
+        places = {e["id"]: e["location"] for e in browse.load_events()}
+        self.assertEqual((places[us], places[abroad]), ("Phoenix, AZ, USA", "Rabat, Morocco"))
+
     def test_the_page_gets_the_records_own_origin_word(self):
         rid = self.record("organization", f"Eval Org {uuid.uuid4().hex}", "Manual")
         row = next(a for a in browse.load_actors() if a["id"] == rid)
