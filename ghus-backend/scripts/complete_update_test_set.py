@@ -110,11 +110,12 @@ def _commit() -> str:
         return "unknown"
 
 
-def _run_actor(record: dict, config: dict) -> dict:
+def _run_actor(record: dict, config: dict, ceiling: float | None = None) -> dict:
     from agents.collection.light_pull_candidates import _reader
     from agents.collection.update_reader import DefinitionsUpdateReader
 
-    reader, meter, model = _reader(config, CEILING_USD["actor"], reader_class=DefinitionsUpdateReader)
+    reader, meter, model = _reader(config, ceiling or CEILING_USD["actor"],
+                                   reader_class=DefinitionsUpdateReader)
     read = reader.read(name=record["name"], website=record["website"],
                        actor_category=record.get("actor_category"),
                        category_type=record.get("category_type") or "",
@@ -164,15 +165,16 @@ def _run_actor(record: dict, config: dict) -> dict:
             "record_check": check, "steps": steps}
 
 
-def _run_record(record: dict, config: dict) -> dict:
+def _run_record(record: dict, config: dict, ceiling: float | None = None) -> dict:
     from agents.collection import complete_update as cu
     from agents.collection.light_pull_candidates import _fallback, _reader
 
     kind = record["type"]
-    reader0, meter, model = _reader(config, CEILING_USD[kind])
+    ceiling = ceiling or CEILING_USD[kind]
+    reader0, meter, model = _reader(config, ceiling)
     reader = cu.PlannedRecordReader(reader0.client, reader0.fetch,
                                     search=_fallback(config, meter).search,
-                                    max_usd=CEILING_USD[kind])
+                                    max_usd=ceiling)
     given = {k: v for k, v in record.items() if k not in ("id", "type", "record_id", "topic")}
     _completed, report = cu.complete_record(kind, given, reader)
     fields = {}
@@ -196,6 +198,9 @@ def run(args) -> int:
         wanted = {i.strip() for i in args.ids.split(",") if i.strip()}
         records = [r for r in records if r["id"] in wanted]
     most = sum(CEILING_USD[r["type"]] for r in records)
+    if args.max_usd is not None:
+        # 15 Dec 2026: one limit for the whole run; each record stops within what is left.
+        most = min(most, args.max_usd)
     if args.spend and not args.ids and not args.all_records:
         # GHUS, 7 Dec 2026: a live run covers only the records named for it.
         print(f"Refused: --spend would read {len(records)} records (up to ${most:.2f}). Name "
@@ -220,18 +225,27 @@ def run(args) -> int:
     out = Path(args.out)
     results = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {
         "run_at": datetime.now(UTC).isoformat(timespec="seconds"), "code": _commit(), "records": {}}
+    spent = sum(float(r.get("cost_usd") or 0) for r in results["records"].values())
     for record in records:
         if record["id"] in results["records"] and not results["records"][record["id"]].get("error"):
             continue                            # resume: a finished record is not paid for twice
+        ceiling = CEILING_USD[record["type"]]
+        if args.max_usd is not None:
+            ceiling = min(ceiling, round(args.max_usd - spent, 4))
+            if ceiling <= 0.01:
+                print(f"{record['id']:10} not run: the run's ${args.max_usd:.2f} limit is reached")
+                continue
         started = time.time()
         try:
-            done = _run_actor(record, config) if record["type"] == "actor" else _run_record(record, config)
+            done = (_run_actor(record, config, ceiling) if record["type"] == "actor"
+                    else _run_record(record, config, ceiling))
         except Exception as exc:  # noqa: BLE001 - one record must not stop the set
             done = {"error": f"{type(exc).__name__}: {exc}"[:300], "fields": {}, "cost_usd": 0.0}
         done.update({"type": record["type"], "name": record["name"],
                      "given": {k: v for k, v in record.items() if k not in ("id", "type")},
                      "seconds": round(time.time() - started)})
         results["records"][record["id"]] = done
+        spent += float(done.get("cost_usd") or 0)
         out.write_text(json.dumps(results, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
         filled = sum(1 for f in done["fields"].values() if f.get("value") not in (None, "", [], {}))
         print(f"{record['id']:10} ${done.get('cost_usd', 0):.3f}  {filled:2} values  "
@@ -502,6 +516,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ids", help="only these record ids, comma-separated")
     p.add_argument("--all-records", action="store_true",
                    help="with --spend and no --ids: every record (only when asked for)")
+    p.add_argument("--max-usd", type=float,
+                   help="one spending limit for the whole run; each record stops within what is left")
     p = sub.add_parser("sheet", help="the checking workbook for a run")
     p.add_argument("results")
     p.add_argument("out")
