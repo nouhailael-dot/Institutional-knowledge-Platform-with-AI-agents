@@ -293,9 +293,13 @@ export const SENTENCES = {
   pendingClassification:
     "This legacy record has no category type. It is not being treated as Not Applicable.",
   noDeletion: "Record will be kept, not deleted.",
+  // 14 Dec 2026: Verify only saves the record (new database); the old flow's profile and
+  // hub steps are left out, so the sentence is true on both platforms.
+  parkedInDirectory:
+    "This record was parked into the Directory: verify or reject it here, and edit it in the Directory.",
   verifyConsequences:
-    "Verifying adds this organization to the Ecosystem Directory, collects its full profile " +
-    "for this topic, and lets it join a hub. The decision is kept in history permanently.",
+    "Verifying saves this organization to the Ecosystem Directory. " +
+    "The decision is kept in history permanently.",
   reviewerRequired:
     "There is no authenticated identity yet, so the reviewer name is recorded as typed. " +
     "It is never defaulted or guessed.",

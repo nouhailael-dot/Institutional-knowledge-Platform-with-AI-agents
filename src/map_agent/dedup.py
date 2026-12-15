@@ -89,9 +89,48 @@ def _match(a: dict, b: dict):
     return FLAG if outcome == same_record.POSSIBLE else None
 
 
+def _core(name) -> str:
+    # A leading "The" does not make another organization (29 Nov 2026).
+    return re.sub(r"^the\s+", "", _norm(re.sub(r"\([^)]*\)", " ", str(name or ""))))
+
+
+def _unit_name(name) -> tuple[str, str]:
+    """(the unit's own name, what names its parent) for names written "Unit, Parent",
+    "Unit - Parent" or "PARENT/ACRONYM Unit" (14 Dec 2026): "Everglades Research and
+    Education Center, University of Florida" and "UF/IFAS Everglades Research and
+    Education Center" are one center written two ways."""
+    text = re.sub(r"\([^)]*\)", " ", str(name or ""))
+    unit, parent = text, ""
+    for sep in (",", " - ", " – ", " — "):
+        if sep in unit:
+            unit, parent = unit.split(sep, 1)
+            break
+    lead = re.match(r"^\s*((?:[A-Z][A-Z&]{1,7}(?:/[A-Z][A-Z&]{1,7})*\s+)+)", unit)
+    if lead and len(unit[lead.end():].split()) >= 2:
+        parent = (parent + " " + lead.group(1)).strip()
+        unit = unit[lead.end():]
+    return _core(unit), _norm(parent)
+
+
+def _same_unit_written_twice(a, b) -> bool:
+    """The same unit's name with its parent written differently, or only once. Two
+    different parents written out ("..., University of Arizona" and "..., Oregon State
+    University") are two places."""
+    (unit_a, parent_a), (unit_b, parent_b) = _unit_name(a), _unit_name(b)
+    if not unit_a or unit_a != unit_b or len(unit_a.split()) < 3 or (not parent_a and not parent_b):
+        return False
+    both_spelled = len(parent_a) > 8 and len(parent_b) > 8 and " " in parent_a and " " in parent_b
+    return not (both_spelled and parent_a != parent_b)
+
+
 def _actor_match(a: dict, b: dict):
     """MERGE, FLAG or None for two organization records."""
-    return _match({**a, "_entity_type": "actor"}, {**b, "_entity_type": "actor"})
+    verdict = _match({**a, "_entity_type": "actor"}, {**b, "_entity_type": "actor"})
+    # One unit with its parent written two ways, or only once (14 Dec 2026): shown on both
+    # cards as a possible duplicate, never merged.
+    if verdict is None and _same_unit_written_twice(a.get("name"), b.get("name")):
+        return FLAG
+    return verdict
 
 
 def _event_match(a: dict, b: dict):
@@ -257,6 +296,14 @@ def mark_possible_duplicates(groups: list[dict]) -> None:
         for left, right, verdict in same_record.pairs(kind, records):
             if verdict.outcome == same_record.POSSIBLE:
                 a, b = records[left], records[right]
+                a.setdefault("_possible_duplicates", []).append(_label(b))
+                b.setdefault("_possible_duplicates", []).append(_label(a))
+    # One unit with its parent written two ways, or only once (14 Dec 2026): flagged too.
+    actors = [g for g in groups if g.get("_entity_type") == "actor"]
+    for i, a in enumerate(actors):
+        for b in actors[i + 1:]:
+            if _label(b) not in a.get("_possible_duplicates", []) and \
+                    _same_unit_written_twice(a.get("name"), b.get("name")):
                 a.setdefault("_possible_duplicates", []).append(_label(b))
                 b.setdefault("_possible_duplicates", []).append(_label(a))
 

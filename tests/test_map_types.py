@@ -78,6 +78,54 @@ class PlannerTests(unittest.TestCase):
             self.assertIn(word, rule)
 
 
+class PlanWrittenAsCodeTests(unittest.TestCase):
+    """The paid test of 14 Dec 2026: the first reply was the plan written out as code."""
+    CODE = SimpleNamespace(content=[Block(type="text", text='="submit_plan" .submit_plan({"tasks": []})')])
+    WORDS = SimpleNamespace(content=[Block(type="text", text="Which state should I cover?")])
+
+    def first(self, *replies):
+        with patch.object(planner, "paid_message", side_effect=list(replies)) as call:
+            out = planner.map_chat([{"role": "user", "content": "water for farming in Arizona"}])
+        return out, call
+
+    def test_the_first_turn_is_told_it_has_no_tools(self):
+        self.assertIn("never a function call", " ".join(planner.FIRST_MESSAGE_RULE.split()))
+
+    def test_code_is_asked_again_and_never_shown(self):
+        out, call = self.first(self.CODE, self.WORDS)
+        self.assertEqual(out, {"status": "reply", "message": "Which state should I cover?"})
+        self.assertEqual(call.call_count, 2)
+        self.assertIn("written as code", call.call_args.kwargs["system"])
+
+    def test_code_twice_gives_a_plain_question(self):
+        out, call = self.first(self.CODE, self.CODE)
+        self.assertEqual(out, {"status": "reply", "message": planner.FIRST_QUESTION})
+        self.assertEqual(call.call_count, 2)
+
+    def test_plain_words_are_asked_once(self):
+        out, call = self.first(self.WORDS)
+        self.assertEqual(call.call_count, 1)
+        self.assertEqual(out["message"], "Which state should I cover?")
+
+    def test_a_later_turn_never_shows_code_either(self):
+        built = {"map_type": "organizations", "entities": {"actor": [{"name": "Lab"}]}}
+        with patch.object(planner, "paid_message", side_effect=[self.CODE, self.CODE]):
+            out = planner.map_chat([{"role": "user", "content": "more"}], result=built)
+        self.assertEqual(out["status"], "reply")
+        self.assertNotIn("submit_plan", out["message"])
+
+
+class PeopleSectorTests(unittest.TestCase):
+    def test_a_people_map_names_one_listed_sector(self):
+        tool = submit_entities_tool("map_person", ["Water", "Agriculture"])
+        sector = tool["input_schema"]["properties"]["entities"]["items"]["properties"]["sector"]
+        self.assertEqual(sector["enum"], ["Water", "Agriculture", "Not found"])
+
+    def test_without_the_list_people_have_no_sector_field(self):
+        tool = submit_entities_tool("map_person")
+        self.assertNotIn("sector", tool["input_schema"]["properties"]["entities"]["items"]["properties"])
+
+
 class DateAndEvidenceTests(unittest.TestCase):
     def test_the_planner_is_told_todays_date_and_to_search_current_years(self):
         with patch.object(planner, "paid_message", return_value=PLAN_TEXT) as call:

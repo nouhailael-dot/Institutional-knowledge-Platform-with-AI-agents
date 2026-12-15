@@ -169,11 +169,22 @@ def _spells_the_name(part, name):
         return False
     return len(part) >= 6 and walk(part, 0, 0, False)
 
+# A blog, news or press page is never an organization's own website, even on its own
+# site (8 Dec 2026: blogs.ifas.ufl.edu was a UF/IFAS unit's website). The same words
+# as Data Feed's matching (src/datafeed/matching.py).
+_NOT_A_HOMEPAGE = {'blog', 'blogs', 'news', 'newsroom', 'press', 'media', 'stories', 'magazine'}
+
+
 def website_matches(url, entity):
-    """True when the web address carries the organization's own name."""
+    """True when the web address carries the organization's own name, and is not a
+    blog, news or press page."""
     try:
-        host = urlsplit(canonical_url(url)).hostname or ''
+        parts_of = urlsplit(canonical_url(url))
+        host = parts_of.hostname or ''
     except (ValueError, TypeError, AttributeError):
+        return False
+    first_path = parts_of.path.strip('/').split('/')[0].lower()
+    if set(host.lower().split('.')) & _NOT_A_HOMEPAGE or first_path in _NOT_A_HOMEPAGE:
         return False
     ending = host.rsplit('.', 1)[-1].lower()
     if len(ending) == 2 and ending not in _OPEN_ENDINGS and _is_us(entity):

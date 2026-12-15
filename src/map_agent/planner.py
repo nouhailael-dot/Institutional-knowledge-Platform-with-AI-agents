@@ -227,7 +227,21 @@ they have only made a request. When the request names several kinds of organizat
 (startups and labs, research centers and companies), never ask which to start with:
 every kind named is searched. Never promise what one search will not do: each
 search looks for one type, so do not say you will "get both" or find the experts
-too; you may say you can look for them next."""
+too; you may say you can look for them next.
+You have no tools on this turn: write plain sentences only, never a function call,
+code, JSON or the name of a tool."""
+
+# The first planner reply of the paid test (14 Dec 2026) was the plan written out as
+# code ('="submit_plan" .submit_plan({...})'): the prompt says "call submit_plan",
+# but that turn has no tool. Text like that is never shown to the user.
+_CALL_TEXT = re.compile(r"submit_plan|\"(?:tasks|map_type|requirements)\"\s*:")
+FIRST_QUESTION = ("Before I start: which area should I cover (a state, a region or the "
+                  "whole US), and which parts of this topic matter most?")
+
+
+def looks_like_a_call(text: str) -> bool:
+    """True when a reply is a tool call written out as text rather than words."""
+    return bool(_CALL_TEXT.search(text or ""))
 
 # What the ACTOR FOCUS rule says, per the caller's actor_focus setting.
 # "research" is the DEFAULT — this platform maps partners for a university, so
@@ -479,11 +493,20 @@ def map_chat(messages: list[dict], doc_text: str | None = None,
         system += FIRST_MESSAGE_RULE
     tools = {} if first else {"tools": [_SUBMIT_PLAN]}
 
-    try:
-        resp = paid_message(_get_client(), run, "Planning",
+    def ask(system):
+        return paid_message(_get_client(), run, "Planning",
             model=MODEL, max_tokens=MAX_TOKENS, system=system,
             messages=msgs, **tools, **kwargs,
         )
+
+    try:
+        resp = ask(system)
+        # A plan written out as text instead of a real call: ask once more, plainly.
+        if any(b.type == "text" and looks_like_a_call(b.text) for b in resp.content) \
+                and not any(b.type == "tool_use" for b in resp.content):
+            resp = ask(system + ("\n\nYour last reply was written as code. Reply again "
+                                 "in plain sentences only" + (
+                                     "." if first else ", or make a real submit_plan call.")))
     except MapStopped:
         raise
     except Exception as e:
@@ -509,9 +532,15 @@ def map_chat(messages: list[dict], doc_text: str | None = None,
                                               (result or {}).get("round_types") or []),
                     "tasks": tasks,
                     "requirements": {**_EMPTY_REQS, **reqs}}
-        if block.type == "text" and block.text.strip():
+        if block.type == "text" and block.text.strip() and not looks_like_a_call(block.text):
             text.append(block.text.strip())
 
     if text:
         return {"status": "reply", "message": "\n\n".join(text)}
+    if first:
+        return {"status": "reply", "message": FIRST_QUESTION}
+    if any(b.type == "text" and b.text.strip() for b in resp.content):
+        return {"status": "reply", "message":
+                "I couldn't turn that into a search. Say which organizations, "
+                "people or events you'd like me to look for."}
     return {"status": "error", "message": "the planner returned nothing"}

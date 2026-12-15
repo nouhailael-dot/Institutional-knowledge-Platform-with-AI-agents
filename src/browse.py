@@ -495,6 +495,16 @@ def load_actor_profile(actor_id: str) -> dict:
         # The other record's id: its name opens its own page (Part 2.9, link, don't copy).
         relationships = [{"type": t.replace(" ", "_"), "outgoing": bool(out), "name": n, "id": i}
                          for t, out, n, i in cur.fetchall()]
+        # A parent named on the record but not linked to one in the Directory (14 Dec 2026):
+        # shown as text, with no id, so the page says it and opens nothing. When a parent of
+        # that kind is linked, the text is that link, perhaps spelled otherwise: not repeated.
+        cur.execute("SELECT parent_organization, operated_by FROM organization WHERE record_id = %s::uuid",
+                    (actor_id,))
+        row = cur.fetchone() or (None, None)
+        for kind, typed in zip(("unit_of", "operated_by"), row):
+            typed = " ".join(str(typed or "").split())
+            if typed and not any(x["outgoing"] and x["type"] == kind for x in relationships):
+                relationships.append({"type": kind, "outgoing": True, "name": typed, "id": None})
         cur.execute("SELECT origin FROM record WHERE record_id = %s::uuid", (actor_id,))
         row = cur.fetchone()
         origin_source = {"type": row[0], "description": None} if row else None

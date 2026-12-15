@@ -265,6 +265,12 @@ def verify(record_id: str, *, verified: bool, reason: str = "") -> dict:
             "current_status": "verified" if verified else "rejected"}
 
 
+def park(record_id: str, reason: str = "") -> dict:
+    """Park from the Directory (14 Dec 2026): kept for a later decision, through the writer."""
+    out = _run(buttons.park, record_id, reason=reason or None)
+    return {**out, "status": "unchanged" if out.get("unchanged") else "applied", "current_status": "parked"}
+
+
 # --------------------------------------------------------------- Remove / Restore
 def remove(record_id: str, reason: str) -> dict:
     return {**_run(buttons.remove_from_directory, record_id, reason=reason), "status": "applied"}

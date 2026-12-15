@@ -23,7 +23,7 @@ import {
 import {
   BADGES, BUTTONS, CADENCES, FACTS, FIELDS, QUEUE, SECTIONS, SENTENCES,
   TRIGGERS,
-} from "./labels.js?v=20261211a";
+} from "./labels.js?v=20261214a";
 import {isoFromUs, usDate, usDateTime} from "./dates.js?v=20261110b";
 import {askConfirm} from "./dialog.js?v=20261123a";
 
@@ -3291,9 +3291,14 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
                 <span key=${index} class=${"review-status " + badge.tone}
                   title=${badge.hint || ""}>${badge.label}</span>`)}
             </div>
-            ${pending && twoWayKind(selected) !== "update" && html`<div class="review-edit-bar">
+            ${/* 14 Dec 2026: a card whose record was parked into the Directory is edited there,
+                 so it offers no Edit here (the server refuses it). */ ""}
+            ${pending && twoWayKind(selected) !== "update" && !selected.agent_metadata?.parked_record
+              && html`<div class="review-edit-bar">
               <button class=${"review-act" + (editing ? " chosen" : "")} disabled=${busy}
                 onClick=${() => setEditing(!editing)}>${editing ? "Done Editing" : "Edit"}</button></div>`}
+            ${pending && selected.agent_metadata?.parked_record && html`<p class="review-hint" role="status">
+              ${SENTENCES.parkedInDirectory}</p>`}
             ${isMigratedBaseline(selected) && html`<div class="review-notice" role="status">
               <strong>${BADGES.migratedBaseline}.</strong> ${SENTENCES.migratedBaseline}
             </div>`}
@@ -3725,10 +3730,11 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
                 decisionKind: "reject", busy, admissionConfigured: data.admission_configured})}
               onClick=${() => decide("reject")}>${twoWayKind(selected)
                 ? TWO_WAY_ANSWERS[twoWayKind(selected)][1] : BUTTONS.reject}</button>
-            <button class="review-act"
+            ${/* A card already parked offers no Park (14 Dec 2026: it answered "already parked"). */ ""}
+            ${!isParkedByReviewer(selected) && html`<button class="review-act"
               disabled=${!pending || busy || writerDown || !canSubmitReview({candidate: selected, reviewer,
                 decisionKind: "defer", busy, admissionConfigured: data.admission_configured})}
-              onClick=${() => decide("defer")}>${BUTTONS.park}</button>
+              onClick=${() => decide("defer")}>${BUTTONS.park}</button>`}
             <button class="review-act primary" onClick=${() => decide()} disabled=${!canSubmitReview({
               candidate: selected, reviewer, decisionKind: verifyKind(decisionKind),
               targetId, busy, admissionConfigured: data.admission_configured, draftErrors,

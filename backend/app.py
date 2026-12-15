@@ -784,6 +784,26 @@ def directory_verify(kind: str, record_id: str, payload: DirectoryVerification):
     return outcome
 
 
+class DirectoryPark(BaseModel):
+    reason: str = Field(default="", max_length=500)
+    confirm: bool = False
+
+
+@app.post("/api/browse/{kind}/{record_id}/park")
+def directory_park(kind: str, record_id: str, payload: DirectoryPark):
+    """Park a record from the Ecosystem Directory (14 Dec 2026): kept, marked Parked, for a
+    later decision. The reason is optional and kept with the decision."""
+    if kind not in _VERIFY_KINDS:
+        raise HTTPException(status_code=404, detail="Only organizations, events and people are parked here.")
+    if payload.confirm is not True:
+        raise HTTPException(status_code=400, detail="Confirm the decision first.")
+    reason = " ".join(payload.reason.split())[:500]
+    outcome = _writer_call(dw.park, record_id, reason)
+    activity.note(result=outcome["status"], decision="parked", reason=reason or None)
+    _lists_read_again()
+    return outcome
+
+
 class RecordDeletion(BaseModel):
     reason: str = Field(default="", max_length=500)
     confirm: bool = False

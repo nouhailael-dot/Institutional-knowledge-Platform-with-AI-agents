@@ -36,6 +36,8 @@ class WithoutDatabaseTests(unittest.TestCase):
             (lambda: app.directory_delete("sectors", "x", app.RecordDeletion(confirm=True)), 404),
             (lambda: app.directory_delete("actors", "x", app.RecordDeletion()), 400),
             (lambda: app.review_restore_deleted("x", app.RestoreRequest()), 400),
+            (lambda: app.directory_park("hubs", "x", app.DirectoryPark(confirm=True)), 404),
+            (lambda: app.directory_park("actors", "x", app.DirectoryPark()), 400),
         ]
         with patch.object(dw, "get_connection", side_effect=AssertionError("no database call")):
             for call, status in cases:
@@ -54,7 +56,7 @@ class WithoutDatabaseTests(unittest.TestCase):
 
     def test_the_routes_never_write_a_table_themselves(self):
         for route in (app.directory_remove, app.directory_restore, app.directory_edit,
-                      app.directory_verify, app.directory_delete, app.review_restore_deleted):
+                      app.directory_verify, app.directory_park, app.directory_delete, app.review_restore_deleted):
             source = inspect.getsource(route)
             self.assertIn("_writer_call(dw.", source)
             for word in ("UPDATE ", "INSERT ", "execute(", "bridge"):
@@ -66,6 +68,7 @@ class WithoutDatabaseTests(unittest.TestCase):
     def test_permissions_stay_on_the_routes(self):
         rule = {(r.method, r.template): r.permission for r in ROUTE_POLICY}
         self.assertEqual(rule[("POST", "/api/browse/{kind}/{record_id}/verify")], "review.decide")
+        self.assertEqual(rule[("POST", "/api/browse/{kind}/{record_id}/park")], "review.decide")
         self.assertEqual(rule[("POST", "/api/browse/{kind}/{record_id}/delete")], "records.delete_permanent")
 
     def test_the_record_page_offers_verify_edit_and_delete_but_no_reject(self):
@@ -140,6 +143,15 @@ class ThroughTheRoutesTests(unittest.TestCase):
         again = app.directory_verify("actors", rid, app.DirectoryVerification(verified=True, confirm=True))
         self.assertEqual(again["status"], "unchanged")
         self.assertEqual(self.get("SELECT by_user_id::text FROM directory.decision WHERE record_id=%s", rid)[0], self.user)
+
+    def test_park_keeps_the_record_with_its_reason_then_already_parked(self):
+        rid = self.record()
+        out = app.directory_park("actors", rid, app.DirectoryPark(reason="  Waiting for  the IT meeting ", confirm=True))
+        self.assertEqual((out["status"], out["current_status"]), ("applied", "parked"))
+        self.assertEqual(self.get("SELECT status FROM directory.record WHERE record_id=%s", rid)[0], "Parked")
+        self.assertEqual(self.get("SELECT action, reason, by_user_id::text FROM directory.decision WHERE record_id=%s", rid),
+                         ("Park", "Waiting for the IT meeting", self.user))
+        self.assertEqual(app.directory_park("actors", rid, app.DirectoryPark(confirm=True))["status"], "unchanged")
 
     def test_edit_maps_the_page_fields_onto_the_new_columns(self):
         rid = self.record()

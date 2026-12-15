@@ -64,8 +64,12 @@ agent, backend), **G** a GHUS decision.
       (`ghus-backend/agents/discovery/page_facts.py:102`). N + I
 - [ ] **2 Dec 2026** - Format words: the Map says In-person / Virtual, the document In
       person / Online. N
-- [ ] **2 Dec 2026** - Event type: free text in the Map (e.g. "demo day"); a type off
+- [x] **2 Dec 2026** - Event type: free text in the Map (e.g. "demo day"); a type off
       the list is dropped without a word when saved (`save.py`, `event_type`). N
+      *Seen again 14 Dec (paid test): "field workshop" saved with no event type.*
+      *Fixed 14 Dec on the new database: the research is given the nine listed types; a longer type
+      naming one of them is saved as it ("field workshop" -> Workshop); one naming none, or two, is
+      left empty and the save note says so ('Event type "demo day" is not on the list...').*
 - [ ] **2 Dec 2026** - Place: the Map asks for one "Location" text and the code splits
       it; it never asks for the country. The document has Venue, City, State, Country. N
 - [ ] **2 Dec 2026** - Editions: the Map makes one record per edition ("give each its
@@ -576,20 +580,29 @@ or only part of one:
       "Not Found", refused by the database - saved as empty; (4) a wrong Access value got a vague
       message - now lists the allowed values; (5) Region took any text ("Somewhere") - now only
       the regions of the state list. N
-- [ ] **8 Dec 2026** - Park has no Directory button or route (the writer has it; Review
+- [x] **8 Dec 2026** - Park has no Directory button or route (the writer has it; Review
       Results parks today). N
+      *Fixed 14 Dec: Park on a Directory page waiting for a decision (Pending Review), with an optional reason;
+      route POST /api/browse/{kind}/{id}/park (permission review.decide) -> writer.directory.park. A Verified
+      record offers no Park (Delete if it should not be kept); a Parked one offers Verify.*
 - [x] **8 Dec 2026** - **Shown on real map data**: matching treats every address on one main
       domain as the same organization. Saving 3 UF cards from the Florida phosphate map (all on
       ifas.ufl.edu) added SWES, then merged UF/IFAS (its own parent) and Everglades REC into it
       (local test database only). Fixed 8 Dec with the new matching rules: rerun, the 5 UF cards
       gave 4 separate records and 1 possible, none merged. N
-- [ ] **8 Dec 2026** - Several map cards give a blog page as the website (blogs.ifas.ufl.edu,
+- [x] **8 Dec 2026** - Several map cards give a blog page as the website (blogs.ifas.ufl.edu,
       mosaicfloridaphosphate.com for FIPR): the 29 Nov "website must be its own" rule does not
       catch them. N
-- [ ] **8 Dec 2026** - A map can hold the same organization twice under two names
+      *Fixed 14 Dec for blogs, news and press pages (blogs.ifas.ufl.edu, .../news/...): never kept as a
+      website. Another organization's site sharing a word of the name (mosaicfloridaphosphate.com for FIPR,
+      through "phosphate") is still accepted.*
+- [x] **8 Dec 2026** - A map can hold the same organization twice under two names
       ("Everglades Research and Education Center, University of Florida" and "UF/IFAS
       Everglades Research and Education Center"): their names are under 90% similar, so both
       are saved. Catching it belongs to the map's own de-duplication (src/map_agent/dedup). N
+      *Fixed 14 Dec: a unit whose own name is the same and whose parent is written once as initials and once
+      in full ("..., University of Florida" / "UF/IFAS ...") is marked as a possible duplicate on both cards,
+      never merged; two parents both written out stay two places.*
 - [x] **8 Dec 2026** - On the new database, Review Results' background sync
       (`retire_map_copies` in src/review/store.py) still opens the SQLite map file; it fails
       (logged, caught) until Review Results moves. N *Fixed 9 Dec: no sync on the new database.*
@@ -614,14 +627,18 @@ or only part of one:
 - [x] **9 Dec 2026** - Explore and Map's "Possible duplicate" cards on the new database are
       not linked to their run item (`hold_possible` has no run_item_id), so deciding one in
       Review does not update the map's card. N *Fixed 9 Dec.*
-- [ ] **9 Dec 2026** - Review's Verify confirmation still says it "collects its full profile for
+- [x] **9 Dec 2026** - Review's Verify confirmation still says it "collects its full profile for
       this topic, and lets it join a hub" (the old flow). On the new database Verify only saves
       the record; the sentence should say so (`frontend/review.js`, shared with the live
       platform, so a wording for both). N
       *Still open 14 Dec: the sentence is in `frontend/labels.js:297`, not `review.js`.*
-- [ ] **9 Dec 2026** - Review on the new database still offers Park on a card already parked
+      *Fixed 14 Dec: "Verifying saves this organization to the Ecosystem Directory. The decision is kept in
+      history permanently." True on both platforms (`frontend/labels.js`).*
+- [x] **9 Dec 2026** - Review on the new database still offers Park on a card already parked
       (it answers "already parked") and the Edit form on it (refused: edit it in the
       Directory). Hiding both for a parked card is a page change (`frontend/review.js`). N
+      *Fixed 14 Dec: a parked card offers no Park; a card whose record was parked into the Directory offers no
+      Edit and says to edit it in the Directory (`frontend/review.js`).*
 - [x] **11 Dec 2026** - A map's possible duplicate decided "Same as" in Review Results gets the
       run_item outcome `Updated existing` (`writer/review.py`), but the map's store read only
       Saved and Rejected (`src/map_agent/pg_run_store.py`), so the map card never showed it was
@@ -670,12 +687,46 @@ or only part of one:
 - [x] **14 Dec 2026** - On a map card, "No sector yet" (11 Dec) did not save the record with no sector: the server
       filled the empty sector with its own pick (`_save_picks`, `auto_sector`), so the card said "with no sector"
       while the record got one. N *Fixed 14 Dec: a sector confirmed at Verify is kept as chosen, empty included.*
-- [ ] **14 Dec 2026** - An organization with no Category did not appear in the Directory's list on the test
+- [x] **14 Dec 2026** - An organization with no Category did not appear in the Directory's list on the test
       database (found by searching for one by name; it opened directly by its id). Real saves always give a
       category, but the load or a hand-made record might not: check whether the list hides records with no
       category, and show them as "No Category Yet" if so. N
+      *Checked 14 Dec: the category was not the cause, the country was. The list starts on Country = USA,
+      which hid any organization with no country (or one the page cannot read). Fixed: those now stay in
+      the USA list. A record with no category was always shown.*
 - [ ] **14 Dec 2026** - The new database holds 16 made-up example records (names ending "(example)": 9
       organizations, 4 people, 3 events, 23 links), added 14 Dec to try the linked records. Remove them with the
       Directory's Delete before the real load; their history (decisions, change log) stays, as the safety rules
       want. Until then they show in the Directory for anyone signed in, and in Ask if its index is rebuilt. N
+- [x] **14 Dec 2026** - Paid Explore and Map test (test database, 3 maps, $1.82): on the first message of a new
+      map the planner showed its plan as raw text (`="submit_plan" .submit_plan({...})`) instead of asking or
+      planning. The first turn is given no plan tool (questions first, 29 Oct), but the instructions still say
+      "Call submit_plan exactly once", so the model wrote the call as text (`src/map_agent/planner.py`). A
+      reply got it going; the events and people maps asked their questions properly. Fixed 14 Dec: the first
+      turn is told it has no tools and to write plain sentences; a reply that looks like a written-out call is
+      asked again once, and is never shown (a plain question about area and sub-topics stands in). N
+- [x] **14 Dec 2026** - Same test: people get no sector suggestion; the research is given the sector list for
+      organizations and events only (`research.py`, `not people_map`), so every person card opens on
+      "No sector for now". N *Fixed 14 Dec: a people map's research names one listed sector (or Not
+      found), and the card suggests it. "Find relevant people" on an organization card is unchanged.*
+- [ ] **14 Dec 2026** - Same test: an organization's second sector from the research ("Agriculture; Water") is
+      not saved; only the confirmed sector is (Other Sectors on the card, not built). N
+- [x] **14 Dec 2026** - Same test: a saved person is linked to their organization only on an exact name match;
+      "University of Arizona Cooperative Extension, Maricopa Agricultural Center" did not link to the saved
+      "University of Arizona Maricopa Agricultural Center". People also came without state or bio. N
+      *Fixed 14 Dec (the link): when no name matches exactly, a record counts if every word of one name is
+      in the other (two words at least for the record, three for the person's); the one sharing the most
+      words is linked, and a tie leaves the name as text. State and bio: fixed 14 Dec too (city, state, country, bio, relevant work and the year last seen there are now saved).*
+- [x] **14 Dec 2026** - Same test: a parent that is not in the Directory ("University of Arizona") is kept only as
+      text in `parent_organization` and shown nowhere on the Directory page (Connections lists linked records
+      only). Show it as text under Connections, or in the record's details. N *Fixed 14 Dec: Connections shows it under
+      Organizations as "Unit of University of Arizona · not in the Directory yet" (or "Operated by"), as text that
+      opens nothing and is not counted; once a parent of that kind is linked, only the link shows.*
+- [ ] **14 Dec 2026** - Same test: some person profile links are third-party pages (a contractor listing site,
+      another university's expert page, Wikipedia); "San Luis Valley" (a region) saved as a city; two water
+      districts excluded as "no agricultural efficiency work shown" although the request named water districts. N
+      *Fixed 14 Dec: a profile link must be on the person's organization's own site (a distinctive word of its
+      name, or its initials, in the address; LinkedIn kept apart), and the research is told a city is never a
+      region, valley, county or metro area. Still open: the water districts (the selection's judgment of the
+      request; needs a look at how requirements are enforced).*
 

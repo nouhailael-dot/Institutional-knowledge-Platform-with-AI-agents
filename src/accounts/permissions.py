@@ -113,6 +113,8 @@ ROUTE_POLICY: list[Rule] = [
     *_rules("records.edit", "POST /api/browse/{kind}/{record_id}/edit"),
     # Re-review (25 Nov 2026): verify or reject a record from the Directory.
     *_rules("review.decide", "POST /api/browse/{kind}/{record_id}/verify"),
+    # Park from the Directory (14 Dec 2026): a decision, like Verify.
+    *_rules("review.decide", "POST /api/browse/{kind}/{record_id}/park"),
     *_rules("records.remove", "POST /api/browse/actors/{actor_id}/remove",
             "POST /api/browse/actors/{actor_id}/restore"),
     # Deletion with 30-day retention (Phase 6): delete, list (Pending Deletion), restore.
