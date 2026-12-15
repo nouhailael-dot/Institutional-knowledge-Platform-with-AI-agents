@@ -275,6 +275,8 @@ class DirectoryReviewStore:
                          "parked_record": kind == "New record" and bool(row.get("record_id"))})
             if record_type == "organization":
                 meta.update(_column_facts(columns, p.get("sources") or [], row.get("created_at")))
+                if columns.get("other_names"):
+                    meta["alt_names"] = list(columns["other_names"])
             if kind == "Possible duplicate":
                 match = {"entity_id": str(row["other_record_id"]), "name": row.get("other_name"),
                          "reason": p.get("reason")}
@@ -300,6 +302,13 @@ class DirectoryReviewStore:
             original = dict(reviewed)
             name = row.get("record_name") or "Unnamed"
             meta["entity_id"] = str(row["record_id"])
+            if record_type == "organization":
+                # The record's own boxes and other names (15 Dec 2026): an update card showed
+                # Not Found for what the record already holds (Illinois Soybean Association's
+                # member types, network scope, "ISA").
+                meta.update(_column_facts(current, [], None))
+                if current.get("other_names"):
+                    meta["alt_names"] = list(current["other_names"])
             if kind == "New value":
                 field = next((f for f, (c, _h) in PAGE_FIELDS[record_type].items()
                               if c == row["field_name"]), row["field_name"])

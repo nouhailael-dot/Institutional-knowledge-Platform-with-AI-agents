@@ -13,6 +13,7 @@ import uuid
 from unittest.mock import patch
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from src.review import directory_review as dr
 from src.review.store import ReviewConflict, ReviewValidationError
@@ -211,6 +212,26 @@ class ParkedAndRunCardTests(unittest.TestCase):
         plain = self.store.get(self.held_new())["agent_metadata"]
         self.assertTrue(plain["from_columns"])
         self.assertNotIn("light_pull_read", plain)
+
+    def test_an_update_card_shows_what_the_record_already_holds(self):
+        # 15 Dec 2026: Illinois Soybean Association's update card said Not Found for its
+        # member types, network scope and other name, which the record holds.
+        rid = str(uuid.uuid4())
+        name = f"Soy Growers {self.tag}"
+        self.db.execute("INSERT INTO directory.record (record_id, record_type, name, origin, status) "
+                        "VALUES (%s, 'organization', %s, 'Manual', 'Verified')", (rid, name))
+        self.db.execute("INSERT INTO directory.organization (record_id, name, other_names, member_types, "
+                        "network_scope) VALUES (%s, %s, %s, %s, %s)",
+                        (rid, name, ["SGA"], Jsonb("Illinois soybean farmers"), "Illinois (state)"))
+        cid = wa.propose_value(self.db, Who.named_agent("Updating agent"), rid, "description",
+                               "A farmer-led association.", source_url="https://example.org/about",
+                               owner_user_id=self.user)["review_item_id"]
+        meta = self.store.get(cid)["agent_metadata"]
+        facts = {f["fact_key"]: f["value"] for f in meta["facts"]}
+        self.assertEqual((facts["member_types"], facts["network_scope_locations"]),
+                         ("Illinois soybean farmers", "Illinois (state)"))
+        self.assertEqual(meta["alt_names"], ["SGA"])
+        self.assertEqual(meta["review_kind"], "pending_update")
 
     def test_a_detected_hub_is_listed_in_hub_recommendations(self):
         fingerprint = uuid.uuid4().hex
