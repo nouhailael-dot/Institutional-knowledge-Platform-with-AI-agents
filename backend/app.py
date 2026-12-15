@@ -49,7 +49,7 @@ from src.map_agent.discovery_brief import propose_discovery
 from src.map_agent.export import to_pptx, to_xlsx
 from src.map_agent.pipeline import build_map
 from src.map_agent.people_research import research_people
-from src.map_agent.planner import map_chat
+from src.map_agent.planner import map_chat, readable_reply
 from src.map_agent.verify import summarize, verify
 from src.map_agent.run_store import RunStore, RunContext, MapStopped
 from src.map_agent.search_backend import availability as research_availability
@@ -971,6 +971,9 @@ def public_map(job_id):
     mark_possible_duplicates(actors)
     out = {k: record[k] for k in ("id", "status", "stage", "description", "result", "error",
                                   "cost", "messages", "plan", "created", "updated")}
+    # A plan written as code in a map saved before 14 Dec is shown as its summary (15 Dec 2026).
+    out["messages"] = [{**m, "content": readable_reply(m.get("content") or "")}
+                       if m.get("role") == "assistant" else m for m in out["messages"] or []]
     if entities:
         sectors = _map_sectors()
         sector_picks(entities, record.get("description") or "", sectors)

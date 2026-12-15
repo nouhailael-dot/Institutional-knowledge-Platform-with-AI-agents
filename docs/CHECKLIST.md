@@ -729,4 +729,44 @@ or only part of one:
       name, or its initials, in the address; LinkedIn kept apart), and the research is told a city is never a
       region, valley, county or metro area. Still open: the water districts (the selection's judgment of the
       request; needs a look at how requirements are enforced).*
-
+- [x] **15 Dec 2026** - Directory eval (`docs/evals/runs/2026-12-15-directory.md`, O1/O4): an organization in a
+      country outside the page's list of 11 (Morocco) reads as "no country", so it is listed under Country = USA
+      and cannot be chosen in the Country filter (`normalize_country`, `_CLEAN_COUNTRIES` in `src/browse.py`). The
+      14 Dec rule (no country stays in the USA list) made it visible. N
+      *Fixed 15 Dec: a plain country name is kept as written (accents allowed; notes, numbers and words like Unknown or Global still unknown); re-run passes.*
+- [x] **15 Dec 2026** - Directory eval (R11): "Where This Record Comes From" says "Imported from the Phase 1 map"
+      for any record whose origin is Manual, Data Feed or Imported (all labelled Imported), so a record saved by
+      hand today claims to be from the Phase 1 map (quality rule Q4). N
+      *Fixed 15 Dec: the page gets the record's own origin word (`origin_raw`) and says Added by hand in Compass, Added through Data Feed, Found by Explore and Map...; re-run passes.*
+- [x] **15 Dec 2026** - Directory eval (P2/P4): people's sectors and topics are swapped on the page
+      (`load_people` in `src/browse.py`: `topics` -> the page's sectors, `sectors` -> Expertise). The Sector filter
+      lists topics; a person's tags show topics and Expertise shows the sector. Location shows the state, not the
+      city. N
+      *Fixed 15 Dec: unswapped in `load_people`; Location shows city and state; re-run passes.*
+- [x] **15 Dec 2026** - Directory eval (L8): "Back to results" clears the search and the filters. N
+      *Fixed 15 Dec: each Directory list keeps its search and filters while the page is open; re-run passes.*
+- [x] **15 Dec 2026** - Directory eval, quality: the Edit form's Status hint ("changed in Review Results, or with
+      Delete") is out of date now that Verify and Park are on the page; an event's page shows neither its sector
+      nor its type; "USA" in lists but "United States" in an event's Location. N
+      *Fixed 15 Dec: Status hint names Verify, Park and Delete; an event's page shows its type and sectors as tags; event places write USA; Connections shows no 0.*
+- [x] **15 Dec 2026** - Explore and Map eval (`docs/evals/runs/2026-12-15-explore_map.md`, M7): a map saved before
+      the 14 Dec planner fix still shows the plan as code in its conversation (`="submit_plan" .submit_plan(...)`).
+      The fix stops new ones; the page should not show a stored message that looks like a call. N
+      *Fixed 15 Dec: such a message is shown as the plan's own summary in words (or a plain line when it has none); the stored conversation is unchanged.*
+- [x] **15 Dec 2026** - Explore and Map eval (C6, V4): a new record's save note is stored on its card
+      (`run_item.outcome_note`) but not shown: "Not in the Directory yet, kept as text: …" and 'Event type "…" is not
+      on the list…' never reach the person. The card shows only sector notes for a record the map added. N
+      *Fixed 15 Dec: a new record's card shows its whole save note (less the new-sector sentence, which has its own line), also after a reload.*
+- [x] **15 Dec 2026** - Explore and Map eval (W2): at 375 px the page scrolls sideways by 3 px (the saved maps
+      dropdown in a map's header). N
+      *Fixed 15 Dec: the map header's tools stay within the screen.*
+- [ ] **15 Dec 2026** - Explore and Map eval, quality: "Already in the Directory" lists column names ("filled:
+      category_type, match_reason, …") and has a space before its semicolon; a saved record's decision note is the
+      map's whole conversation start, not its title; a region can still be saved as a city (the save does not
+      check the city list); `/api/maps` is requested about 60 times in one session. N
+      *Partly fixed 15 Dec: the filled fields are named in words and the stray space is gone. Still open: the decision note, the city check, the /api/maps requests.*
+- [x] **15 Dec 2026** - Directory eval, second run (`docs/evals/runs/2026-12-15-directory-rerun.md`, R13): after
+      following a Connections link, every later Verify, Park, Edit or Delete in that tab re-opens the linked record
+      and its success message is never seen. The link sets the tab's focus record and `useFocus`
+      (`frontend/index.html`) applies it again each time the list reloads. The change itself is saved. N
+      *Fixed 15 Dec: each request to open a record is applied once; re-run passes.*

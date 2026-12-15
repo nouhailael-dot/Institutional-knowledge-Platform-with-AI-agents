@@ -54,6 +54,23 @@ _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 # ------------------------------------------------------------------------- card values
 
+# The fields a save filled, in the page's words (15 Dec 2026: the card listed column names,
+# "category_type, match_reason, website_domain"). Fields worked out from another one are left out.
+FIELD_WORDS = {"category_type": "category type", "match_reason": "why it matched", "match_strength":
+               "match strength", "other_names": "other names", "other_sectors": "other sectors",
+               "source_urls": "sources", "technical_focus": "technical focus", "current_activities":
+               "current activities", "funding_summary": "funding", "um6p_ocp_status": "UM6P/OCP check",
+               "um6p_ocp_connection": "UM6P/OCP connection", "start_date": "start date", "end_date": "end date",
+               "event_type": "event type", "event_format": "format", "public_profile_url": "profile",
+               "linkedin_url": "LinkedIn", "relevant_work": "relevant work", "last_confirmed_year":
+               "year last confirmed", "full_name": "name"}
+_DERIVED = {"website_domain", "region", "city_id"}
+
+
+def field_words(columns) -> list[str]:
+    return [FIELD_WORDS.get(c, c.replace("_", " ")) for c in columns or [] if c not in _DERIVED]
+
+
 def close_sector_note(typed: str, listed: str) -> str:
     """A new sector typed on the card that the save matched to a listed one (14 Dec 2026)."""
     return f"{typed} is close to {listed} on the sector list, so {listed} was used."
@@ -403,7 +420,8 @@ def save(picks: list[tuple[str, dict, str]], *, map_id: str, map_name: str) -> l
                         reason = close_sector_note(done["sector_typed"], done["sector"])
                 elif p["action"] == "fill":
                     done = w.fill_record(conn, who, p["match"]["entity_id"], card)
-                    bits = ([f"filled: {', '.join(done['filled'])}"] if done["filled"] else []) + \
+                    filled = field_words(done["filled"])
+                    bits = ([f"filled: {', '.join(filled)}"] if filled else []) + \
                            ([f"sector added: {done['sector_added']}"] if done["sector_added"] else []) + \
                            ([f"new sector added to the list: {done['sector_new']}"]
                             if done.get("sector_new") else [])

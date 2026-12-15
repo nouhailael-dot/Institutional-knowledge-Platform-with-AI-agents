@@ -518,7 +518,7 @@
   .map-head{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;
     padding:6px 0 14px;border-bottom:1px solid var(--line);margin-bottom:14px}
   .map-title{font-family:var(--serif);font-size:22px;font-weight:600;color:var(--ink)}
-  .map-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .map-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;max-width:100%;min-width:0}
   .map-select{max-width:420px}
   .saved-maps{position:relative}
   .saved-toggle{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;cursor:pointer;
@@ -1447,11 +1447,16 @@ const sourceOf=r=>r.origin==="AI-Mapped"?"AI mapped":(r.origin||"");
 const US="USA";   // the one form for the country (GHUS, 24 Nov 2026)
 // Any US spelling a record may still carry counts as the US.
 const isUS=c=>["USA","US","UNITED STATES","UNITED STATES OF AMERICA"].includes(String(c||"").trim().toUpperCase());
+// Each list's search and filters while the page is open (15 Dec 2026): opening a record
+// and coming back with "Back to results" keeps them, and so does switching tabs.
+const DIR_STATE={};
 function Directory({kind,noun,plural,nameLabel="Name",rows,search,filters,more=[],columns,onOpen,onChanged,exportName,empty,note}){
-  const [q,setQ]=useState("");
+  const kept=DIR_STATE[exportName]||{};
+  const [q,setQ]=useState(kept.q||"");
   // A filter may start on a value: Country starts on USA (GHUS, 23 Nov 2026).
-  const [vals,setVals]=useState(()=>Object.fromEntries(filters.filter(f=>f.initial).map(f=>[f.key,f.initial])));
-  const [mine,setMine]=useState(false);
+  const [vals,setVals]=useState(()=>kept.vals||Object.fromEntries(filters.filter(f=>f.initial).map(f=>[f.key,f.initial])));
+  const [mine,setMine]=useState(kept.mine||false);
+  useEffect(()=>{DIR_STATE[exportName]={q,vals,mine};},[q,vals,mine,exportName]);
   // A new state or country makes the chosen city meaningless; a country outside the
   // US also clears State, Region and Hub, which it hides.
   const set=(k,v)=>setVals(x=>({...x,[k]:v,...(k==="state"||k==="country"?{city:"",location:""}:{}),
@@ -1623,9 +1628,15 @@ const RELATION_LABELS={unit_of:["Unit of","Has unit"],operated_by:["Operated by"
   portfolio_of:["In the portfolio of","Has in its portfolio"],spinout_of:["Spinout of","Spun out"],funded_by:["Funded by","Funds"],
   collaborates_with:["Collaborates with","Collaborates with"]};
 
+const ORIGIN_SENTENCES={"Explore and Map":"Found by Explore and Map","Monitor and Update":"Found by Monitor and Update",
+  "Updating agent":"Found by Monitor and Update","Hub detection":"Found by hub detection",
+  "Data Feed":"Added through Data Feed","Manual":"Added by hand in Compass","Imported":"Imported from the Phase 1 map"};
 function SourcesHistory({kind,r,profile}){
   const lines=[];
-  const origin=r.origin==="AI-Mapped"?"Found by Explore and Map or Monitor and Update":r.origin==="Imported"?"Imported from the Phase 1 map":null;
+  // Where it came from, in the database's own word (15 Dec 2026: every Manual or Data Feed
+  // record said "Imported from the Phase 1 map"). The two-word label is the fallback.
+  const origin=ORIGIN_SENTENCES[r.origin_raw]||(r.origin==="AI-Mapped"?"Found by Explore and Map or Monitor and Update"
+    :r.origin==="Imported"&&!r.origin_raw?"Imported from the Phase 1 map":null);
   if(origin) lines.push(origin);
   // What it was mapped for (2 Nov 2026): the sector and hub it sits in, and the
   // spreadsheet it came from when that is recorded.
@@ -1726,7 +1737,7 @@ function Connections({groups}){
   if(!kept.length) return null;
   const count=kept.reduce((n,g)=>n+g.rows.reduce((m,r)=>m+r.count,0),0);
   return html`<section class="conn" aria-label="Connections">
-    <div class="conn-h">${LINK_ICON}<span class="conn-t">Connections</span><span class="conn-n">${count}</span></div>
+    <div class="conn-h">${LINK_ICON}<span class="conn-t">Connections</span>${count>0&&html`<span class="conn-n">${count}</span>`}</div>
     <p class="conn-sub">Other records in the Directory linked to this one. Click a name to open it.</p>
     ${kept.map(g=>html`<div class="conn-g" key=${g.title}><div class="conn-gt">${g.title}</div>${g.rows.map(r=>r.node)}</div>`)}
   </section>`;
@@ -1901,7 +1912,7 @@ function RecordEditor({kind,record,options,onClose,onSaved}){
     <div class="edit-group">
       <div class="edit-h">Review</div>
       <div class="edit-field"><label>Status</label><div class="edit-ro">${statusOf(record)}
-        <span class="hint" style=${{margin:"0 0 0 8px"}}>changed in Review Results, or with Delete</span></div></div>
+        <span class="hint" style=${{margin:"0 0 0 8px"}}>changed with Verify, Park or Delete on the record's page, or in Review Results</span></div></div>
       <div class="edit-field"><label>Source</label><div class="edit-ro">${record.origin||html`<span class="dash">—</span>`}</div></div>
       <div class="edit-field"><label>Owner</label><div class="edit-ro">${ownerOf(record)}</div></div>
       ${HAS_NOTES[kind]&&html`<div class="edit-field"><label>GHUS Notes</label>
@@ -1923,9 +1934,14 @@ function RecordEditor({kind,record,options,onClose,onSaved}){
 
 /* ------------------------------------------------- The four tabs */
 // The Dashboard opens one record: select it once the list has loaded.
+// Each request to open a record is applied once (15 Dec 2026): it was applied again every
+// time the list reloaded, so after a Connections link every Verify, Park, Edit or Delete
+// re-opened the linked record and hid its message.
 function useFocus(focus,rows,setSel){
-  useEffect(()=>{if(!focus||!rows) return;
-    const row=rows.find(r=>String(r.id)===String(focus.id)); if(row) setSel(row);},[focus,rows]);
+  const applied=useRef(null);
+  useEffect(()=>{if(!focus||!rows||applied.current===focus) return;
+    const row=rows.find(r=>String(r.id)===String(focus.id));
+    if(row){applied.current=focus; setSel(row);}},[focus,rows]);
 }
 
 function Actors({focus,visit}){
@@ -2157,7 +2173,10 @@ function Events({focus,visit}){
   const eventState=e=>stateInText(e.location);
   const eventRegion=e=>regionOfState(eventState(e));
   // Attended stays off the page until GHUS records it (its dropdown is planned).
+  // Its type and sectors as tags, like an organization's category and sectors (15 Dec 2026).
+  const eventTags=e=>[e.event_type,...(e.sectors||[])].filter(shown);
   if(sel) return html`<${RecordPage} kind="event" r=${sel} onBack=${()=>setSel(null)} onChanged=${changed} onSaved=${v=>{setSel(x=>({...x,...v}));setVersion(n=>n+1);}}
+    tags=${eventTags(sel).length>0&&html`<div class="mtags">${eventTags(sel).map(x=>html`<span class="mtag" key=${x}>${x}</span>`)}</div>`}
     strip=${[
       [sel.end_date?"Dates":"Date",sel.start_date?eventDates(sel.start_date,sel.end_date)+(when(sel)==="Past"?" (Past)":""):null],
       ["Location",sel.location],
@@ -2224,7 +2243,7 @@ function People({focus,visit}){
     strip=${[
       ["Title",sel.title],
       ["Organization",sel.organizations.filter(shown).join(", ")],
-      ["Location",sel.states.filter(shown).join(", ")],
+      ["Location",[sel.city,...sel.states].filter(shown).join(", ")],
       [/linkedin\.com/i.test(sel.profile_url||"")?"LinkedIn":"Profile",shown(sel.profile_url)?extLink(sel.profile_url):null],
     ]}
     sections=${[
@@ -2253,7 +2272,7 @@ function People({focus,visit}){
     columns=${[
       {label:"Title",text:p=>p.title||""},
       {label:"Organization",text:p=>p.organizations.join("; ")},
-      {label:"Location",text:p=>p.states.join("; ")},
+      {label:"Location",text:p=>[p.city,...p.states].filter(shown).join(", ")},
     ]}/>`;
 }
 
@@ -2845,8 +2864,10 @@ function SavedSector({e,saved,sectors,jobId,onReviewed,disabled}){
   const adding=value===NEW_SECTOR;
   const isNew=saved.saved_as==="new";
   const added=/New sector added to the list/i.test(saved.reason||"");
-  // A typed name matched to a listed sector, or a sector Edit took off the list (14 Dec 2026).
-  const sectorNotes=(saved.reason||"").match(/[^.]*(is close to|was removed from the sector list)[^.]*\./g)||[];
+  // Everything the save said about a record the map added (15 Dec 2026: a parent kept as
+  // text or an event type off the list was stored but never shown): the whole note, less
+  // the new-sector sentence, which has its own line below.
+  const savedNote=(saved.reason||"").replace(/New sector added to the list:[^.]*\.\s*/i,"").trim();
   async function save(){
     const missing=otherMissing(value,newName,newDef);
     if(missing){ setFailed(missing); return; }
@@ -2865,12 +2886,12 @@ function SavedSector({e,saved,sectors,jobId,onReviewed,disabled}){
   return html`<div class="msector msaved">
     ${!editing?html`<div class="msector-row">
         <span>✓ ${isNew?"Saved to the Directory":"Already in the Directory"}${saved.sector
-          ?html` ${isNew?"under":"; sector added:"} <strong>${saved.sector}</strong>`:isNew?" with no sector":""}.</span>
+          ?html`${isNew?" under":"; sector added:"} <strong>${saved.sector}</strong>`:isNew?" with no sector":""}.</span>
         ${isNew&&sectors.length>0&&html`<button class="example" type="button" disabled=${disabled}
           onClick=${()=>{setValue(saved.sector||"");setNewName("");setNewDef("");setFailed(null);setEditing(true);}}>Edit sector</button>`}
       </div>
       ${added&&html`<div class="hint msector-def">${saved.sector} was added to the sector list.</div>`}
-      ${isNew&&sectorNotes.map(t=>html`<div key=${t} class="hint msector-def">${t}</div>`)}
+      ${isNew&&savedNote&&html`<div class="hint msector-def">${savedNote}</div>`}
       ${!isNew&&saved.reason&&html`<div class="hint msector-def">${saved.reason}</div>`}`
     :html`<${SectorChoice} sectors=${sectors} pick=${null}
         choice=${value} setChoice=${v=>{setFailed(null);setValue(v);}}

@@ -112,6 +112,11 @@ _US_STATES = {
     "washington", "west virginia", "wisconsin", "wyoming",
     "district of columbia", "d.c.", "dc", "washington dc", "washington d.c.",
 }
+_WORD = r"[^\W\d_](?:[^\W\d_]|['’.\-])*"
+_COUNTRY_NAME = re.compile(rf"{_WORD}(?:\s{_WORD})*")
+# Words that are not a country, though they look like one.
+_NOT_A_COUNTRY = {"unknown", "various", "global", "worldwide", "international", "multiple", "none",
+                  "not found", "not recorded", "online", "remote", "other", "n/a", "na", "tbd"}
 _CLEAN_COUNTRIES = {
     "india", "brazil", "switzerland", "canada", "italy", "united kingdom",
     "france", "austria", "ethiopia", "kenya", "new zealand",
@@ -139,6 +144,13 @@ def normalize_country(raw: str | None) -> str | None:
     for c in _CLEAN_COUNTRIES:
         if low.startswith(c):
             return c.title() if c != "united kingdom" else "United Kingdom"
+    # The new database writes each country in full (15 Dec 2026: "Morocco" read as no
+    # country and was listed under USA). A plain country name is kept as written;
+    # free text with notes, numbers or several places still reads as unknown.
+    text = " ".join(raw.split())
+    if (_COUNTRY_NAME.fullmatch(text) and len(text.split()) <= 4 and text[0].isupper()
+            and text.casefold() not in _NOT_A_COUNTRY):
+        return text
     return None
 
 
@@ -178,7 +190,7 @@ def load_actors() -> list[dict]:
                 "actor_type": r["category"],
                 "category_type": r["category_type"],
                 "verification_status": _status_code(r["status"]),
-                "origin": origin_label(r["origin"]),
+                "origin": origin_label(r["origin"]), "origin_raw": r["origin"],
                 "city": r["city"],
                 "state": r["state_name"] or r["state"],
                 "country_raw": r["country"],
@@ -315,7 +327,7 @@ def load_removed_actors() -> list[dict]:
             out.append({
                 "id": str(r["record_id"]), "name": r["name"], "actor_type": r["category"],
                 "city": r["city"], "state": r["state"], "website": r["website"],
-                "description": r["description"], "origin": origin_label(r["origin"]),
+                "description": r["description"], "origin": origin_label(r["origin"]), "origin_raw": r["origin"],
                 "status": "removed", "hubs": [], "sectors": [], "owner": OWNER_NOT_RECORDED,
                 "removed_by": r["decided_by"], "removed_reason": r["reason"],
                 "removed_at": r["decided_at"].isoformat() if r["decided_at"] else None,
@@ -579,7 +591,7 @@ def load_hubs() -> list[dict]:
                 # The page knows Verified, not Approved: an approved hub shows as Verified,
                 # as the Phase 1 hubs did.
                 "status": "verified" if r["status"] == "Approved" else _status_code(r["status"]),
-                "origin": origin_label(r["origin"]), "owner": OWNER_NOT_RECORDED,
+                "origin": origin_label(r["origin"]), "origin_raw": r["origin"], "owner": OWNER_NOT_RECORDED,
             })
             out.append(hub)
     return out
@@ -617,7 +629,9 @@ def load_events() -> list[dict]:
         for row in cur.fetchall():
             r = dict(zip(cols, row))
             mine = links.get(str(r["record_id"]), [])
-            place = ", ".join(p for p in (r["venue"], r["city"], r["state"], r["country"]) if p)
+            # The country in the Directory's one form ("USA", as the lists write it; 15 Dec 2026).
+            country = normalize_country(r["country"]) or r["country"]
+            place = ", ".join(p for p in (r["venue"], r["city"], r["state"], country) if p)
             out.append({
                 "id": str(r["record_id"]),
                 "name": r["name"],
@@ -635,7 +649,7 @@ def load_events() -> list[dict]:
                 "access_type": join(r["access_type"]),
                 "sponsoring_orgs": join(r["sponsors"]),
                 "organizer": join(r["organizers"]),
-                "origin": origin_label(r["origin"]),
+                "origin": origin_label(r["origin"]), "origin_raw": r["origin"],
                 "ghus_notes": r.get("ghus_notes"),                 # migration 015
                 "owner": OWNER_NOT_RECORDED,
                 # New event fields (field definitions, 3 Dec 2026).
@@ -664,7 +678,7 @@ def load_people() -> list[dict]:
     Read-only. Email and phone are never selected: the Directory is a directory,
     and the people-privacy rules keep contact details out of general views."""
     sql = f"""
-        SELECT p.record_id, p.full_name, p.title, p.organization, p.state, s.name AS state_name,
+        SELECT p.record_id, p.full_name, p.title, p.organization, p.city, p.state, s.name AS state_name,
                p.sectors, p.topics, p.public_profile_url, p.linkedin_url, r.status, r.origin,
                to_jsonb(p)->>'ghus_notes' AS ghus_notes,         -- migration 015; empty before it
                (SELECT array_agg(o.name ORDER BY o.name) FROM relationship m
@@ -696,11 +710,14 @@ def load_people() -> list[dict]:
                 "status": _status_code(r["status"]),
                 "organizations": organizations,
                 "states": [r["state_name"] or r["state"]] if r["state"] else [],
-                "topics": list(r["topics"] or []),
-                "research_areas": list(r["sectors"] or []),
+                "city": r["city"],
+                # The page's names (15 Dec 2026: they were swapped): "topics" are the person's
+                # sectors (Sector filter and tags), "research_areas" their topics (Expertise).
+                "topics": list(r["sectors"] or []),
+                "research_areas": list(r["topics"] or []),
                 "profile_url": r["public_profile_url"] or r["linkedin_url"],
                 "ghus_notes": r["ghus_notes"],
-                "origin": origin_label(r["origin"]),
+                "origin": origin_label(r["origin"]), "origin_raw": r["origin"],
                 "owner": OWNER_NOT_RECORDED,
                 # Linked records (14 Dec 2026): each opens its own page.
                 "organization_links": _with_typed(
