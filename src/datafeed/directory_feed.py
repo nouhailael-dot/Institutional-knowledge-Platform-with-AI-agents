@@ -19,8 +19,10 @@ Values go to the new columns by the approved field definitions
 the new tables do not accept, or have no column for, is not guessed into one (rule 7):
 the row keeps it, and the import's answer names it.
 
-"Complete and Update" (the paid completion) is not on the new database yet; it comes
-with the agents. Until then an import is stored as given.
+"Complete and Update" (15 Dec 2026): an organization import is stored first, then each
+organization it stored is read in the background like an update run (every field, the
+approved definitions; ``directory_request_runner --complete-import``). Completing an
+import afterwards, from Import history, is not on the new database yet.
 """
 from __future__ import annotations
 
@@ -46,8 +48,10 @@ from writer import save as w
 
 KIND = "Data Feed import"
 TYPE = {"actor": "organization", "event": "event", "person": "person"}
-NOT_YET = ("Complete and Update is not on the new database yet (it comes with the agents). "
-           "Untick it to store the records as they are in the file.")
+NOT_YET_PEOPLE_EVENTS = ("Complete and Update is for organizations on the new database for now. "
+                         "Untick it to store these records as they are in the file.")
+NOT_YET = ("Completing an import after it is stored is not on the new database yet. Tick "
+           "Complete and Update when you store the file.")
 # A row's outcome on the run, from what the writer did.
 OUTCOME = {"add": "Saved", "fill": "Updated existing", "hold": "Waiting in Review",
            "waiting": "Duplicate"}
@@ -216,8 +220,10 @@ class DirectoryStager:
     local_database = True
     database_url = ""
 
-    def __init__(self, connect=None):
+    def __init__(self, connect=None, start=None):
+        import subprocess
         self._connect = connect or get_connection
+        self.start = start or subprocess.Popen        # tests give their own: no real run
 
     @staticmethod
     def _who():
@@ -313,9 +319,13 @@ class DirectoryStager:
             with conn.transaction():
                 conn.execute("UPDATE directory.run SET status = 'Finished', finished_at = now(), counts = %s "
                              "WHERE run_id = %s", (Jsonb(counts), run_id))
+        # Complete and Update (15 Dec 2026): the organizations just stored are read next,
+        # in the background (start_enrich_then_admit).
+        completing = (bool(batch.get("ai_enrichment")) and record_type == "actor"
+                      and any(a["run_outcome"] in ("Saved", "Updated existing") for a in admissions))
         return {"status": "staged", "run_id": run_id, "staged": len(admissions),
                 "rows": [{"row_number": a["row_number"], "outcome": a["outcome"]} for a in admissions],
-                "admissions": admissions, "admissions_pending": False,
+                "admissions": admissions, "admissions_pending": completing,
                 "already_awaiting_review": sum(a["outcome"] == "already_waiting" for a in admissions)}
 
     def _row(self, conn, who, record_type: str, row: dict, run_id: str, run_item_id: str,
@@ -403,7 +413,33 @@ class DirectoryStager:
         raise DataFeedBridgeError(NOT_YET)
 
     def start_enrich_then_admit(self, run_id, max_usd, log_path) -> int:
-        raise DataFeedBridgeError(NOT_YET)
+        """Complete and Update the organizations an import stored, in the background
+        (minutes): the backend's update run on each (``directory_request_runner
+        --complete-import``), within ``max_usd`` for the whole import. Returns its process id."""
+        import os
+        import subprocess
+        import sys
+
+        backend = Path(__file__).resolve().parents[2] / "ghus-backend"
+        command = [sys.executable, "-m", "agents.collection.directory_request_runner",
+                   "--complete-import", str(run_id), "--live", "--max-usd", f"{float(max_usd):.2f}"]
+        if not _local_test_database(os.environ.get("DATABASE_URL", "")):
+            # The person pressed Store with Complete and Update ticked: the explicit dispatch.
+            command.append("--allow-shared-database")
+        if not os.environ.get("DATABASE_URL"):
+            raise DataFeedBridgeError("Complete and Update could not start: no database is set "
+                                      "for it. The records are stored as they are in the file.")
+        Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+        with open(log_path, "w", encoding="utf-8") as log:
+            process = self.start(command, cwd=backend, env=dict(os.environ),
+                                 stdout=log, stderr=subprocess.STDOUT)
+        return int(getattr(process, "pid", 0) or 0)
+
+
+def _local_test_database(url: str) -> bool:
+    from urllib.parse import urlsplit
+    parts = urlsplit(str(url).replace("postgresql+psycopg://", "postgresql://"))
+    return parts.hostname in ("127.0.0.1", "localhost", "::1") and parts.path.endswith("_test")
 
 
 def _dumps(value) -> str:
@@ -465,8 +501,11 @@ class DirectoryDataFeedService(DataFeedService):
         return answer
 
     def confirm(self, preview_id: str, **kwargs) -> dict[str, Any]:
-        if kwargs.get("ai_enrichment"):
-            raise DataFeedError(NOT_YET)
+        # Complete and Update only when the box is ticked (never the shared default), and
+        # on the new database for organizations only (15 Dec 2026).
+        kwargs["ai_enrichment"] = bool(kwargs.get("ai_enrichment"))
+        if kwargs["ai_enrichment"] and self.preview(preview_id).get("record_type") != "actor":
+            raise DataFeedError(NOT_YET_PEOPLE_EVENTS)
         if kwargs.get("admission", "directory") != "directory":
             raise DataFeedError("On the new database an import is stored in the Directory.")
         self.bridge.last_admissions = []

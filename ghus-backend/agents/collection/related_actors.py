@@ -127,13 +127,68 @@ def grounded(names, values: Mapping[str, dict], actor_name: str) -> list[dict]:
     return kept
 
 
+# 14 Dec 2026 (agent optimization 8.4): a box whose parts already name the other
+# organisation is turned into links by code, with no model call: box -> (part, relation).
+STRUCTURED_PARTS: dict[str, tuple[tuple[str, str], ...]] = {
+    "funding_signal": (("funder", "funder"),),
+    "funding_stage": (("investors", "investor"),),
+    "international_connection": (("partner", "partner"),),
+    "linked_members": (("members", "member"),),
+    "main_funders": (("funders", "funder"),),
+    "parent_and_center_type": (("parent_organization", "parent"),),
+    "platform_type_operator": (("operator", "operator"),),
+    "facility_type_operator": (("operator", "operator"),),
+    "sponsoring_agency": (("agency", "funder"),),
+}
+
+
+def _structured_names(box: str, value) -> list[tuple[str, str]]:
+    from agents.common.fact_parts import entries_of
+
+    parts = STRUCTURED_PARTS.get(box, ())
+    items = entries_of(value) if isinstance(value, (list, Mapping)) else []
+    names = []
+    for item in items:
+        if not isinstance(item, Mapping):
+            continue
+        if box == "funding_signal" and (
+                str(item.get("role") or "received").casefold() != "received"
+                or any("consortium" in str(k).casefold() for k in item)):
+            continue      # a consortium's funder funds the consortium, not this organisation
+        for part, relation in parts:
+            found = item.get(part)
+            for name in (found if isinstance(found, list) else [found]):
+                if isinstance(name, str) and name.strip():
+                    names.append((name.strip(), relation))
+    return names
+
+
+def structured(findings, actor_name: str) -> tuple[list[dict], set[str]]:
+    """Links read from structured parts, and the boxes they settled (no model asked)."""
+    values = relation_values(findings)
+    named, settled = [], set()
+    for finding in findings:
+        box = finding.get("field")
+        proposed = finding.get("proposed") or {}
+        if box not in STRUCTURED_PARTS or box not in values or not proposed.get("value"):
+            continue
+        pairs = _structured_names(box, proposed["value"])
+        if pairs:
+            settled.add(box)
+            named += [{"name": name, "box": box, "relation": relation}
+                      for name, relation in pairs]
+    return grounded(named, values, actor_name), settled
+
+
 def extract(client, *, actor_name: str, findings, max_tokens: int = 800) -> list[dict]:
-    """One small model call; nothing is asked when no box names anyone."""
+    """Links from structured parts first, by code; one small model call only for the
+    boxes in free text. Nothing is asked when no such box names anyone."""
     import json
 
-    values = relation_values(findings)
-    if not values:
-        return []
+    links, settled = structured(findings, actor_name)
+    values = {box: v for box, v in relation_values(findings).items() if box not in settled}
+    if not values or client is None:
+        return links
     answer = client.extract_with_tool(
         system=_SYSTEM,
         user=json.dumps({"organisation": actor_name,
@@ -143,7 +198,10 @@ def extract(client, *, actor_name: str, findings, max_tokens: int = 800) -> list
         tool_description="List the organisations named in these facts.",
         input_schema=_SCHEMA, max_tokens=max_tokens,
     ) or {}
-    return grounded(answer.get("organisations") or [], values, actor_name)
+    seen = {_norm(link["name"]) for link in links}
+    return [*links, *[link for link in grounded(answer.get("organisations") or [], values,
+                                                actor_name)
+                      if _norm(link["name"]) not in seen]]
 
 
 def route(session, actor: Mapping, related: list[dict], *, mapped=None) -> list[dict]:

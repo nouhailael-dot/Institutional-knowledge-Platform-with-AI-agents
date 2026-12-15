@@ -18,6 +18,7 @@ from sqlalchemy import text
 
 from agents.common.topics import topic_rows
 
+from agents.common import same_record
 from agents.common.config import load_sources_config
 from agents.common.cost import CostLimitExceeded, CostMeter
 from agents.common.llm import ClaudeToolClient, llm_usage_delta, llm_usage_snapshot
@@ -327,6 +328,15 @@ def run_search_triage(
                        else search_provider.search(query, count=count))
             cost_meter.enforce()
             search_results.extend(results)
+            status = getattr(search_provider, "last_status", None)
+            if isinstance(status, dict):
+                # 14 Dec 2026 (agent optimization 2.3): no results, not searched and a
+                # search error are counted apart, never all as "nothing found".
+                key = f"searches_{status.get('status')}"
+                stats[key] = int(stats.get(key, 0) or 0) + 1
+                if status.get("status") in ("not_searched", "search_error") \
+                        or status.get("searched_as"):
+                    stats.setdefault("search_problems", []).append(status)
         stats["search_results"] = len(search_results)
         # What was searched, so the next run of the same request searches anew.
         stats["queries_executed"] = list(queries)
@@ -450,6 +460,8 @@ def run_search_triage(
                     session, discovery_request, triaged_results
                 )
                 actor_context["max_new_actors"] = discovery_request.max_new_actors
+                # The whole request, for the page scorer (agent optimization 4.1-4.3).
+                actor_context["request_context"] = discovery_request.scoring_context()
                 # The request's topic, for candidates that were never search
                 # results (official-site re-reads and leads).
                 actor_context["request_topic"] = _request_topics(
@@ -559,6 +571,12 @@ def run_search_triage(
 
         stats["accepted"] = sum(1 for row in candidate_rows if row.triage_verdict == "accepted")
         stats["rejected"] = sum(1 for row in candidate_rows if row.triage_verdict == "rejected")
+        # Directories, announcements and biographies triage named leads: listed for a
+        # person, never fetched or verified (14 Dec 2026). Organisations' leads are also
+        # read for names in phase 2, as before.
+        from agents.discovery.search.triage import unverified_leads
+
+        stats["unverified_leads"] = unverified_leads(candidate_rows)
         stats["triage_incomplete"] = sum(
             1 for row in candidate_rows if row.triage_verdict == "triage_incomplete"
         )
@@ -995,7 +1013,9 @@ def _collapse_accepted_actor_domains(candidate_rows: list[CandidateRecord]) -> i
     for index, candidate in enumerate(candidate_rows):
         if candidate.entity_type != "actor" or candidate.triage_verdict != "accepted":
             continue
-        domain = registrable_domain(candidate.domain)
+        # One organization per website in a run - the whole host, as everywhere
+        # (two ASU units on their own subdomains are two organizations).
+        domain = same_record.site(candidate.domain or candidate.url)
         if domain:
             grouped.setdefault(domain, []).append((index, candidate))
 
@@ -1319,7 +1339,7 @@ def _lead_context(config, cost_meter, *, session, sectors, request) -> dict[str,
         "lead_topic": topic,
         "lead_area": area,
         "existing_actor_domains": [
-            d for d in (registrable_domain(x) for x in load_existing_actor_domains(session)) if d
+            d for d in (same_record.site(x) for x in load_existing_actor_domains(session)) if d
         ] if session is not None else [],
         "existing_actor_names": existing_names,
     }

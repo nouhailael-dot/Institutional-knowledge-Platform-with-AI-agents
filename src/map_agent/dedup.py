@@ -4,40 +4,33 @@ Multiple search tasks often find the same entity. This module groups
 duplicates and merges each group into a single record keeping the most
 complete fields.
 
-Organizations follow the intern guide's rule: merge only on a clear match (the
-same name, a shared alternate name, the same words reordered, or a similar name
-on the same homepage). A close-but-not-exact match is never merged; both records
-are kept and marked `_possible_duplicates` for a person to decide. People keep
-the original fuzzy-name/website rule.
+Whether two cards are one record is decided by the one duplicate rule
+(``src.same_record``, 8 Dec 2026), the rule Monitor and Update, the Data Feed
+and the final check before storing all use. The same record is merged; maybe
+the same is never merged: both cards stay, marked ``_possible_duplicates`` for
+a person to decide. That holds for organizations, events and people alike.
 
-Events are matched on the name without years or edition words ("RE+ 2026" is
-"RE+"), with the same merge-or-flag rule. Two editions of one event are never
-mixed field by field: one card keeps one edition - the nearest upcoming one,
-otherwise the latest - and the other's date becomes its previous edition. The
-date status is recomputed from the dates, never merged (27 Oct 2026).
+Two editions of one event are one card, never mixed field by field: the card
+keeps one edition - the nearest upcoming one, otherwise the latest - and the
+other's date becomes its previous edition. The date status is recomputed from
+the dates, never merged (27 Oct 2026).
+
+Sectors never decide identity: a merged card keeps every sector either card
+named, its own first (8 Dec 2026).
 
 Pure Python — no LLM calls, no cost.
 """
 
 import re
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import urlsplit
 
-from rapidfuzz import fuzz, utils
+from rapidfuzz import utils
 
+from src import same_record
 from src.map_agent.actor_profile import NOT_CLASSIFIED, unique_details, unique_relationships
 from src.map_agent.event_dates import PAST, date_status, event_span, same_edition
 
-NAME_THRESHOLD = 85
-REORDERED_THRESHOLD = 95
-# Shorter alternate names ("UF", "MIT") are usually the parent's abbreviation,
-# which several units of the same university share.
-ALIAS_MIN = 4
 MERGE, FLAG = "merge", "flag"
-
-
-def _name_key(entity: dict) -> str:
-    """Extract the name field regardless of entity type."""
-    return (entity.get("name") or entity.get("full_name") or "").strip().lower()
 
 
 def _article_key(url: str) -> str:
@@ -73,15 +66,6 @@ def unique_sources(sources: list) -> list:
     return out
 
 
-def _website_key(entity: dict) -> str:
-    url = (entity.get("website") or "").strip().lower()
-    url = url.rstrip("/")
-    for prefix in ("https://www.", "http://www.", "https://", "http://"):
-        if url.startswith(prefix):
-            url = url[len(prefix):]
-    return url
-
-
 def _norm(text) -> str:
     return utils.default_process(str(text or ""))
 
@@ -90,146 +74,57 @@ def _split(value) -> list[str]:
     return [p.strip() for p in str(value or "").split(";") if p.strip()]
 
 
-def _bracketed(name) -> set[str]:
-    return {_norm(m) for m in re.findall(r"\(([^)]*)\)", str(name or "")) if _norm(m)}
+_KIND = {"actor": "actor", "event": "event", "person": "person"}
 
 
-def _core(name) -> str:
-    # A leading "The" does not make another organization (29 Nov 2026: "The Mosaic
-    # Company" and "Mosaic Company (Florida Phosphate Operations)" stayed two cards).
-    return re.sub(r"^the\s+", "", _norm(re.sub(r"\([^)]*\)", " ", str(name or ""))))
-
-
-def _homepage(entity: dict) -> str:
-    """The host, only when the website is a homepage.
-
-    A deeper page is often where the organization was found (a lab listing, a
-    news story), and several organizations can share it.
-    """
-    url = (entity.get("website") or "").strip().lower()
-    if not url:
-        return ""
-    parsed = urlparse(url if "://" in url else "http://" + url)
-    if parsed.path.strip("/") or parsed.query:
-        return ""
-    return parsed.netloc.removeprefix("www.")
-
-
-# Words that do not tell two names apart: "Mosaic Company" and "The Mosaic Company".
-_SAME_WORDS = {"the", "of", "and", "for", "at", "in", "on", "a", "an", "inc", "llc", "co", "corp",
-               "company", "corporation", "ltd", "annual", "edition", "inaugural"}
-
-
-def _name_words(name) -> set[str]:
-    text = re.sub(r"\b(19|20)\d{2}\b|\b\d+(st|nd|rd|th)\b", " ", str(name or "").casefold())
-    return {w for w in re.findall(r"[a-z0-9]+", text) if w not in _SAME_WORDS and not w.isdigit()}
-
-
-def _both_have_own_words(a, b) -> bool:
-    """Two names that each carry a word the other lacks name two places (29 Nov
-    2026): UF's "Range Cattle" and "Tropical" research centers were flagged as
-    possible duplicates. A shortened word ("Ag", "Lab") is not a different word."""
-    wa, wb = _name_words(a), _name_words(b)
-    def own(words, other):
-        return {w for w in words - other if not any(o.startswith(w) or w.startswith(o) for o in other)}
-    return bool(own(wa, wb)) and bool(own(wb, wa))
+def _match(a: dict, b: dict):
+    """MERGE, FLAG or None for two cards, by the one duplicate rule. Two editions
+    of one event are one card (its editions are kept apart by _merge_event)."""
+    kind = a.get("_entity_type")
+    if kind != b.get("_entity_type") or kind not in _KIND:
+        return None
+    outcome = same_record.compare(_KIND[kind], a, b).outcome
+    if outcome == same_record.SAME or (kind == "event" and outcome == same_record.OTHER_EDITION):
+        return MERGE
+    return FLAG if outcome == same_record.POSSIBLE else None
 
 
 def _actor_match(a: dict, b: dict):
     """MERGE, FLAG or None for two organization records."""
-    name_a, name_b = _norm(a.get("name")), _norm(b.get("name"))
-    if not name_a or not name_b:
-        return None
-    if name_a == name_b:
-        return MERGE
-    alts_a = {n for n in map(_norm, _split(a.get("other_names"))) if len(n) >= ALIAS_MIN}
-    alts_b = {n for n in map(_norm, _split(b.get("other_names"))) if len(n) >= ALIAS_MIN}
-    if alts_a & alts_b:
-        return MERGE
-    # "(FIPR Institute)" in one name, "FIPR Institute" listed as the other's
-    # alternate name. Brackets are not compared with each other: two units can
-    # both carry "(University of Florida)".
-    brackets_a, brackets_b = _bracketed(a.get("name")), _bracketed(b.get("name"))
-    if {n for n in brackets_a if len(n) >= ALIAS_MIN} & alts_b \
-            or {n for n in brackets_b if len(n) >= ALIAS_MIN} & alts_a:
-        return MERGE
-    if _core(a.get("name")) == _core(b.get("name")):
-        # "University of Florida" vs "University of Florida (UF)" is the same
-        # place; "WRRI (NMSU)" vs "WRRI (Texas A&M)" may not be, and a long
-        # bracket ("NMSU (Water Institute / Dept. of Civil Engineering lab)")
-        # describes a unit rather than giving a short name.
-        short = lambda brackets: all(len(b.split()) <= 4 for b in brackets)
-        if brackets_a == brackets_b or (not brackets_a and short(brackets_b)) \
-                or (not brackets_b and short(brackets_a)):
-            return MERGE
-        return FLAG
-    if fuzz.token_sort_ratio(name_a, name_b) >= REORDERED_THRESHOLD:
-        return MERGE
-    same_home = bool(_homepage(a)) and _homepage(a) == _homepage(b)
-    if fuzz.ratio(name_a, name_b) >= NAME_THRESHOLD:
-        return MERGE if same_home else (None if _both_have_own_words(a.get("name"), b.get("name")) else FLAG)
-    # One record lists the other's full name as its own alternate name. The
-    # model sometimes puts a parent there (a department naming its school).
-    if name_b in alts_a or name_a in alts_b:
-        return FLAG
-    return FLAG if same_home else None
-
-
-def event_core(name) -> str:
-    """An event's name without years, edition numbers or brackets' punctuation:
-    "RE+ (Renewable Energy Plus) 2026" -> "re renewable energy plus"."""
-    text = re.sub(r"\b(19|20)\d{2}\b|\b\d+(st|nd|rd|th)\b|\b(annual|edition|inaugural)\b",
-                  " ", str(name or "").casefold())
-    return " ".join(re.findall(r"[a-z0-9]+", text))
+    return _match({**a, "_entity_type": "actor"}, {**b, "_entity_type": "actor"})
 
 
 def _event_match(a: dict, b: dict):
-    """MERGE, FLAG or None for two event records. Only the same name (years and
-    edition words aside) merges. Close names are flagged for a person: the same
-    name once brackets are removed ("RE+ (Renewable Energy Plus)" and "RE+"),
-    one name inside the other ("CLEANPOWER" and "CLEANPOWER Conference &
-    Exhibition"), or a shared website - often a listing page of many events."""
-    core_a, core_b = event_core(a.get("name")), event_core(b.get("name"))
-    if not core_a or not core_b:
-        return None
-    if core_a == core_b:
-        return MERGE
-    same_home = bool(_homepage(a)) and _homepage(a) == _homepage(b)
-    if fuzz.ratio(core_a, core_b) >= NAME_THRESHOLD:
-        return MERGE if same_home else (None if _both_have_own_words(a.get("name"), b.get("name")) else FLAG)
-    bare_a = event_core(re.sub(r"\([^)]*\)", " ", str(a.get("name") or "")))
-    bare_b = event_core(re.sub(r"\([^)]*\)", " ", str(b.get("name") or "")))
-    words_a, words_b = set(core_a.split()), set(core_b.split())
-    same_site = bool(_website_key(a)) and _website_key(a) == _website_key(b)
-    if (bare_a and bare_a == bare_b) or words_a <= words_b or words_b <= words_a:
-        return FLAG
-    # A shared website is often the organizer's list of all its events (29 Nov 2026:
-    # the WateReuse Symposium and the Florida WateReuse Conference).
-    if same_site and not _both_have_own_words(a.get("name"), b.get("name")):
-        return FLAG
-    return None
+    """MERGE, FLAG or None for two event records."""
+    return _match({**a, "_entity_type": "event"}, {**b, "_entity_type": "event"})
 
 
 def _is_duplicate(a: dict, b: dict) -> bool:
-    if a.get("_entity_type") != b.get("_entity_type"):
-        return False
-    if a.get("_entity_type") == "actor":
-        return _actor_match(a, b) == MERGE
-    if a.get("_entity_type") == "event":
-        return _event_match(a, b) == MERGE
+    return _match(a, b) == MERGE
 
-    name_a, name_b = _name_key(a), _name_key(b)
-    if not name_a or not name_b:
-        return False
 
-    if fuzz.ratio(name_a, name_b) >= NAME_THRESHOLD:
-        return True
+def _sectors(value) -> list[str]:
+    return [p.strip() for p in re.split(r"[;,]", str(value or ""))
+            if p.strip() and p.strip().casefold() not in ("not found", "n/a")]
 
-    web_a, web_b = _website_key(a), _website_key(b)
-    if web_a and web_b and web_a == web_b:
-        return True
 
-    return False
+def _primary_sectors(card: dict) -> list[str]:
+    """A card's primary sectors: its first sector, or each merged copy's."""
+    return card.get("_primary_sectors") or _sectors(card.get("sector"))[:1]
+
+
+def _merge_sectors(merged: dict, existing: dict, new: dict) -> None:
+    """The same record found under another sector gains that sector; its own
+    sector stays first, and each copy's primary sector stays primary
+    (``_primary_sectors``; GHUS, 8 Dec 2026: "it will have both become primary")."""
+    every, _ = same_record.add_sectors(_sectors(existing.get("sector")), _sectors(new.get("sector")))
+    if every:
+        merged["sector"] = "; ".join(every)
+    primaries, _ = same_record.add_sectors(_primary_sectors(existing), _primary_sectors(new))
+    if len(primaries) > 1:
+        merged["_primary_sectors"] = primaries
+    else:
+        merged.pop("_primary_sectors", None)
 
 
 def _merge_pair(existing: dict, new: dict) -> dict:
@@ -277,6 +172,7 @@ def _merge_pair(existing: dict, new: dict) -> dict:
             merged["other_names"] = "; ".join(alternates)
     elif new.get("other_names") and not existing.get("other_names"):
         merged["other_names"] = new["other_names"]
+    _merge_sectors(merged, existing, new)
     return merged
 
 
@@ -326,6 +222,7 @@ def _merge_editions(existing: dict, new: dict) -> dict:
         if previous:
             merged["previous_edition"] = previous
     merged["date_status"] = date_status(merged.get("next_date"), merged.get("end_date"))
+    _merge_sectors(merged, kept, other)
     return merged
 
 
@@ -347,16 +244,21 @@ def _merge_event(existing: dict, new: dict) -> dict:
     return merged
 
 
+def _label(card: dict) -> str:
+    return card.get("full_name") or card.get("name") or ""
+
+
 def mark_possible_duplicates(groups: list[dict]) -> None:
-    for kind, match in (("actor", _actor_match), ("event", _event_match)):
+    """Cards that may be one record, by the one rule: each names the other."""
+    for g in groups:
+        g.pop("_possible_duplicates", None)
+    for kind in _KIND:
         records = [g for g in groups if g.get("_entity_type") == kind]
-        for g in records:
-            g.pop("_possible_duplicates", None)
-        for i, a in enumerate(records):
-            for b in records[i + 1:]:
-                if match(a, b) == FLAG:
-                    a.setdefault("_possible_duplicates", []).append(b.get("name"))
-                    b.setdefault("_possible_duplicates", []).append(a.get("name"))
+        for left, right, verdict in same_record.pairs(kind, records):
+            if verdict.outcome == same_record.POSSIBLE:
+                a, b = records[left], records[right]
+                a.setdefault("_possible_duplicates", []).append(_label(b))
+                b.setdefault("_possible_duplicates", []).append(_label(a))
 
 
 def deduplicate(entities: list[dict]) -> list[dict]:

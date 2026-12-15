@@ -157,7 +157,8 @@ class ThroughTheServiceTests(unittest.TestCase):
     def test_the_same_organization_is_filled_never_overwritten(self):
         name = f"Feed Existing Center {self.tag}"
         rid = self.org(name, website=f"https://existing-{self.tag}.org")
-        done = self.send("actor", [{**REQUIRED, "name": name, "website": f"https://other-{self.tag}.org",
+        # Its website written another way: the same organization (the one duplicate rule).
+        done = self.send("actor", [{**REQUIRED, "name": name, "website": f"https://www.existing-{self.tag}.org/",
                                     "description": "A new description.", "state_code": "CA", "country": "USA"}])
         self.assertEqual(done["placed"][0], {"row_number": 1, "outcome": "matched_existing", "entity_id": rid})
         self.assertEqual(self.get("SELECT website, description FROM directory.organization WHERE record_id = %s", rid),
@@ -210,16 +211,40 @@ class ThroughTheServiceTests(unittest.TestCase):
     def test_refused_before_anything_is_written(self):
         preview = self.service.validate_manual("actor", [{"name": f"Feed Refused {self.tag}",
                                                           "website": "https://refused.org"}])
+        people = self.service.validate_manual("person", [{"first_name": "Ana", "last_name": f"Refused{self.tag}",
+                                                          "role": "Director", "bio": "Hydrologist."}])
         before = self.get("SELECT count(*) FROM directory.request")[0]
-        for extra, words in (({"ai_enrichment": True}, "Complete and Update"),
-                             ({"admission": "review"}, "stored in the Directory")):
+        # Complete and Update is for organizations on the new database for now (15 Dec 2026).
+        for which, extra, words in ((people, {"ai_enrichment": True}, "Complete and Update"),
+                                    (preview, {"admission": "review"}, "stored in the Directory")):
             kwargs = dict(import_name="x", accept_left_out=False, uploaded_by="Feed Tester", attest_source=True,
                           admission="directory", attest_authorized=True)
             kwargs.update(extra)
             with self.assertRaises(DataFeedError) as refused:
-                self.service.confirm(preview["preview_id"], **kwargs)
+                self.service.confirm(which["preview_id"], **kwargs)
             self.assertIn(words, str(refused.exception))
         self.assertEqual(self.get("SELECT count(*) FROM directory.request")[0], before)
+
+    def test_complete_and_update_reads_the_organizations_once_they_are_stored(self):
+        # 15 Dec 2026: stored first, then the update run on each, in the background.
+        started = []
+        self.service.bridge.start = lambda command, **kw: started.append((command, kw)) or type(
+            "Process", (), {"pid": 4242})()
+        with patch.dict(os.environ, {"DATABASE_URL": URL}):
+            done = self.send("actor", [{**REQUIRED, "name": f"Feed Complete Lab {self.tag}",
+                                        "website": f"https://complete-{self.tag}.org", "state_code": "CA",
+                                        "country": "USA"}], ai_enrichment=True)
+        self.assertEqual(done["enriching"], {"started": True, "max_usd": 1.0})
+        self.assertEqual(self.get("SELECT outcome FROM directory.run_item WHERE run_id = %s", done["run_id"])[0],
+                         "Saved")                                     # stored before it is completed
+        (command, kw), = started
+        self.assertEqual(command[-6:], ["agents.collection.directory_request_runner", "--complete-import",
+                                        done["run_id"], "--live", "--max-usd", "1.00"])
+        self.assertTrue(str(kw["cwd"]).endswith("ghus-backend"))
+        # Unticked (and by default): stored as given, nothing started.
+        self.send("actor", [{**REQUIRED, "name": f"Feed Plain Lab {self.tag}",
+                             "website": f"https://plain-{self.tag}.org"}])
+        self.assertEqual(len(started), 1)
 
     def test_without_an_account_nothing_is_stored(self):
         preview = self.service.validate_manual("actor", [{"name": f"Feed Nobody {self.tag}",

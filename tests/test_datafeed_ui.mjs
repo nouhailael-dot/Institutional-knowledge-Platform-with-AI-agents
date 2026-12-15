@@ -78,7 +78,8 @@ test('three record types, chosen from a dropdown', () => {
   assert.match(source, /Choose a record type/);
   assert.match(source, /templates\/\$\{recordType\}\.xlsx/);
   assert.doesNotMatch(source, /df-templates">\$\{RECORD_TYPES\.map/);
-  assert.deepEqual(Object.keys(STATUS), ['invalid', 'new', 'existing', 'possible', 'waiting', 'deleted']);
+  assert.deepEqual(Object.keys(STATUS), ['invalid', 'new', 'existing', 'possible', 'waiting', 'deleted',
+    'merged']);
 });
 
 test('summary tiles show every count the preview needs, and flag problems', () => {
@@ -87,7 +88,7 @@ test('summary tiles show every count the preview needs, and flag problems', () =
   assert.deepEqual(tiles.map(t => [t.label, t.value]), [
     ['Records', 8], ['Valid', 5], ['Need correction', 3], ['New', 2], ['Existing matches', 1],
     ['Possible duplicates', 1], ['Already in Review Results', 1], ['Match a deleted record', 0],
-    ['Missing optional info', 4]]);
+    ['Merged into another row', 0], ['Missing optional info', 4]]);
   assert.equal(tiles.find(t => t.key === 'needs_correction').tone, 'error');
   assert.equal(summaryTiles({}).find(t => t.key === 'needs_correction').tone, '');
 });
@@ -362,4 +363,14 @@ test('new database: an import partly waiting in Review says so, and Withdraw cou
   assert.deepEqual(importResult(item), {label: 'Partly in Review', tone: 'partly'});
   assert.match(withdrawLine(item), /Its 2 records waiting in Review/);
   assert.match(withdrawLine({import_name: 'Old', counts: {pending: 1}}), /Its record waiting/);
+});
+
+// 8 Dec 2026, the one duplicate rule: a row that is the same record as an earlier row is
+// merged into it and sent once; it is not a correction to make.
+test('a row merged into an earlier row has its own status, filter and count', () => {
+  assert.equal(STATUS.merged.label, 'Merged into another row');
+  assert.ok(FILTERS.some(f => f.id === 'merged'));
+  assert.ok(summaryTiles({merged: 2}).some(t => t.key === 'merged' && t.value === 2));
+  // "valid" no longer counts merged rows, so what is sent is unchanged.
+  assert.equal(stageable({valid: 3, merged: 2}), 3);
 });

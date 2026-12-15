@@ -271,3 +271,23 @@ def test_identity_and_topic_are_each_required_to_accept():
                         record=_record(), rubric=FULL_RUBRIC, config=CONFIG,
                         identity_score=1.0, topic_score=1.0)
     assert both.band == ACCEPT
+
+
+def test_a_classification_that_needs_a_person_is_never_auto_accepted():
+    """14 Dec 2026 (agent optimization 4.1): the classifier's doubt holds for review."""
+    verdict = assess_actor(score=0.96, page_url="https://www.ufl.nyc/about",
+                           record=_record(category_needs_review=True,
+                                          category_note="Record kind uncertain: a programme."),
+                           rubric=FULL_RUBRIC, config=CONFIG)
+    assert verdict.band == REVIEW
+    assert "classification_doubt" in verdict.gates_failed
+    assert any("Record kind uncertain" in r for r in verdict.reasons)
+
+
+def test_a_candidate_classified_after_banding_is_held_by_the_same_rule():
+    from agents.discovery.search.phase2 import classification_hold
+
+    assert classification_hold({"category_needs_review": False}) is None
+    held = classification_hold({"category_needs_review": True,
+                                "category_note": "Eligibility: a programme."})
+    assert held and "Eligibility: a programme." in held

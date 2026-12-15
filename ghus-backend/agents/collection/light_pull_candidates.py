@@ -247,7 +247,10 @@ def _fallback(config: dict, meter):
         provider = CachedSearchProvider(
             provider, RawContentStore.from_config(root, config).base_dir / "search_cache",
             ttl_hours=float(config.get("search_cache_ttl_hours", 72)))
-        search = lambda query: provider.search(query, count=5)
+        # A search can be held to one site (7 Dec 2026: a person's profile on their
+        # organization's own site).
+        search = lambda query, allowed_domains=None: provider.search(
+            query, count=5, allowed_domains=allowed_domains)
     return Fallback(blocked=BlockedSites(BLOCKED_SITES), search=search, max_searches=searches)
 
 

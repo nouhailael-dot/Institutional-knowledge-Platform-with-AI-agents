@@ -31,10 +31,16 @@ FACT_PARTS: dict[str, dict[str, str]] = {
     # ---- common
     "funding_signal": {"amount": TEXT, "funder": TEXT, "funding_type": TEXT, "program": TEXT,
                        "date": TEXT},
-    "international_connection": {"partner": TEXT, "country": TEXT, "connection_type": TEXT},
+    # 14 Dec 2026: the parts the approved definitions name (no definition changed): the
+    # programme or project, what it does and its dates.
+    "international_connection": {"partner": TEXT, "country": TEXT, "connection_type": TEXT,
+                                 "program": TEXT, "description": TEXT, "dates": TEXT},
     # ---- company
+    # Company Size: "each figure with its own year" (approved definition).
     "ownership_and_size": {"ownership": TEXT, "parent_organization": TEXT, "employees": NUMBER,
-                           "customers": NUMBER, "sites": NUMBER, "revenue": TEXT},
+                           "employees_year": TEXT, "customers": NUMBER,
+                           "customers_year": TEXT, "sites": NUMBER, "sites_year": TEXT,
+                           "revenue": TEXT, "revenue_year": TEXT},
     "mapped_geography_operations": {"places": LIST, "scope": TEXT},
     # ---- startup
     "founding_year_location": {"founded_year": NUMBER, "founded_in": TEXT},
@@ -67,8 +73,12 @@ FACT_PARTS: dict[str, dict[str, str]] = {
     "relevant_program": {"name": TEXT, "description": TEXT},
     "programs_grant_themes": {"themes": LIST},
     "sector_geographic_scope": {"sectors": LIST, "places": LIST},
-    "member_types": {"member_types": LIST},
-    "current_initiative_working_group": {"name": TEXT, "description": TEXT},
+    # Member Types: "the number of members when stated, the count carrying its own date".
+    "member_types": {"member_types": LIST, "member_count": NUMBER, "count_date": TEXT},
+    # Initiatives and Working Groups: typed entries, and under each the standards it
+    # produced, each "Name (Authored|Adopted|Endorsed|Referenced)".
+    "current_initiative_working_group": {"name": TEXT, "kind": TEXT, "description": TEXT,
+                                         "standards": LIST},
     "linked_members": {"members": LIST},
     "network_scope_locations": {"places": LIST},
 }

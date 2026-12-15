@@ -1378,11 +1378,22 @@ def _save_picks(job_id: str, records: list[SavePick]):
         if pick.new_sector_definition is not None:
             if not pick.sector.strip():
                 raise HTTPException(status_code=400, detail=f"Give the new sector for {pick.name} a name.")
-            picks.append((pick.kind, found[0], pick.sector.strip(), pick.new_sector_definition))
-            continue
-        sector = pick.sector.strip() or ("" if pick.sector_confirmed else map_save.auto_sector(
-            found[0], entities, record.get("description") or "", sectors))
-        picks.append((pick.kind, found[0], sector))
+            sector = pick.sector.strip()
+        else:
+            sector = pick.sector.strip() or ("" if pick.sector_confirmed else map_save.auto_sector(
+                found[0], entities, record.get("description") or "", sectors))
+        # Every other sector the card was found under goes with it, and a card merged
+        # from copies keeps each copy's primary sector as a primary (8 Dec 2026).
+        others = [s for s in map_save.named_sectors(found[0].get("sector"), sectors) if s != sector]
+        extra = {"_other_sectors": others} if others else {}
+        if found[0].get("_primary_sectors"):
+            extra["_primary_sectors"] = map_save.named_sectors(
+                "; ".join(found[0]["_primary_sectors"]), sectors)
+        entity = {**found[0], **extra} if extra else found[0]
+        if pick.new_sector_definition is not None:
+            picks.append((pick.kind, entity, sector, pick.new_sector_definition))
+        else:
+            picks.append((pick.kind, entity, sector))
     return picks
 
 

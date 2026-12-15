@@ -158,6 +158,10 @@ class DiscoveryRequest:
     event_types: tuple[str, ...] = ()
     institution: str | None = None
     role: str | None = None
+    # 14 Dec 2026 (agent optimization 2.1, 4.3): a People request's whole description
+    # and every criterion read from it, for scoring - (key, items) pairs.
+    brief: str | None = None
+    criteria: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def __post_init__(self) -> None:
         if self.entity not in ("actor", "event", "person"):
@@ -214,7 +218,38 @@ class DiscoveryRequest:
             event_types=tuple(str(t) for t in options.get("event_types") or ()),
             institution=" ".join(str(options.get("institution") or "").split()) or None,
             role=" ".join(str(options.get("role") or "").split()) or None,
+            brief=" ".join(str(options.get("brief") or "").split()) or None,
+            criteria=tuple(
+                (str(key), tuple(str(item) for item in items if str(item).strip()))
+                for key, items in dict(options.get("criteria") or {}).items()
+                if isinstance(items, list)),
         )
+
+    def scoring_context(self) -> dict[str, object]:
+        """What was asked, in full, for the page scorer (agent optimization 4.2, 4.3):
+        the scorer judges each page against all of it, not only the searched themes."""
+        context: dict[str, object] = {"title": self.title,
+                                      "topics": list(self.focus_terms),
+                                      "sectors": list(self.sector_codes)}
+        if self.states:
+            context["places"] = list(self.states)
+        if self.city:
+            context["city"] = self.city
+        if self.entity != "person":
+            # 15 Dec 2026: every request is judged against all it states - its own
+            # description and criteria too, not only a People request's.
+            context.update({**{key: list(items) for key, items in self.criteria},
+                            **({"description": self.brief} if self.brief else {})})
+        if self.entity == "event":
+            context.update({
+                "date_from": self.date_from.isoformat() if self.date_from else None,
+                "date_to": self.date_to.isoformat() if self.date_to else None,
+                "event_types": list(self.event_types)})
+        if self.entity == "person":
+            context.update({"role": self.role, "institution": self.institution,
+                            **{key: list(items) for key, items in self.criteria},
+                            **({"description": self.brief} if self.brief else {})})
+        return {k: v for k, v in context.items() if v not in (None, "", [], ())}
 
     def quality_scope(self) -> Scope:
         return Scope(

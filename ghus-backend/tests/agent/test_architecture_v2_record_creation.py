@@ -62,11 +62,15 @@ def mapped(**overrides):
 @pytest.mark.parametrize(
     ("record", "candidate", "rule"),
     [
-        (actor_record(name="Different Public Name"), mapped(), "website_domain"),
-        (actor_record(website="https://other.org"), mapped(), "name_or_alternate_name"),
+        # The same front page under a related name (here its acronym).
+        (actor_record(name="ECL", website="https://example.org/about"), mapped(), "website_domain"),
+        # The same name; no website on one side.
+        (actor_record(website=""), mapped(), "name_or_alternate_name"),
+        # The Directory lists the new name as the record's other name. (An other
+        # name under 4 letters, such as "ECL", is too short to merge on alone.)
         (
-            actor_record(name="ECL", website="https://other.org"),
-            mapped(alternate_names=["ECL"]),
+            actor_record(name="EC Lab", website=""),
+            mapped(alternate_names=["EC Lab"]),
             "name_or_alternate_name",
         ),
     ],
@@ -79,6 +83,29 @@ def test_exact_domain_name_or_alt_name_appends_existing_without_model(record, ca
     assert decision.target_entity_id == "actor-1"
     assert decision.metadata["match_rule"] == rule
     assert resolver.candidate_calls == 0
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        # The same name, but two different websites: perhaps two places.
+        actor_record(website="https://other.org"),
+        # The same website under two unrelated names.
+        actor_record(name="Different Public Name", website="https://example.org/about"),
+        # The new name is the held record's other name, but the websites differ.
+        actor_record(name="EC Lab", website="https://other.org"),
+        # A short other name alone is not enough.
+        actor_record(name="ECL", website=""),
+    ],
+)
+def test_a_match_with_evidence_against_it_goes_to_review_never_merged(record):
+    # 8 Dec 2026: one duplicate rule for every path; doubt goes to a person.
+    decision = route_actor(
+        record, Resolver(score=0.99), [mapped(alternate_names=["EC Lab", "ECL"])]
+    )
+
+    assert decision.zone == "review"
+    assert decision.metadata["review_kind"] == "possible_duplicate"
 
 
 def test_rejected_exact_match_remains_the_append_target():

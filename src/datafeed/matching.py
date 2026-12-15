@@ -1,12 +1,14 @@
 """Find what a Data Feed record may already be, on the map. Read-only.
 
-    existing  - the same record: same website domain, or the same name (or one
-                of its other names) - Review is offered "Same as existing"
-    possible  - a close name (and, for events, a close date): Review decides
-    new       - nothing close
+    existing  - the same record - Review is offered "Same as existing"
+    possible  - maybe the same: Review decides
+    new       - nothing close (another edition of an event is new too)
 
+Since 8 Dec 2026 the answer comes from the one duplicate rule
+(``src.same_record``, the backend's ``agents.common.same_record``), the rule
+Explore and Map, Monitor and Update and the final check before storing all use.
 A match only suggests; Review decides identity, and the backend's admission
-routes every record through entity resolution again. Reads the new database's
+routes every record through the same rule again. It reads the new database's
 record, organization, event, person and relationship tables (4 Dec 2026). Parent organisations are
 resolved here to an actor already on the map, or the row says why not.
 """
@@ -15,14 +17,16 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import date
 from typing import Any
 from urllib.parse import urlsplit
 
-from rapidfuzz import fuzz
+try:
+    from src import same_record
+except ImportError:
+    # Loaded by the backend's request runner, whose own ``src`` has no copy: the
+    # same rule from its home module.
+    from agents.common import same_record
 
-POSSIBLE_SCORE = 90
-EVENT_DAYS = 7
 _LEGAL = re.compile(r"\b(inc|llc|ltd|corp|corporation|co|company|the|of|and)\b")
 
 
@@ -82,9 +86,7 @@ def identity_keys(record_type: str, payload: dict[str, Any]) -> list[str]:
     return [f"person|{norm(payload.get('name'))}|{core_name(payload.get('affiliation'))}"]
 
 
-def _first_token(name: str) -> str:
-    words = [w for w in core_name(name).split() if len(w) > 2]
-    return words[0] if words else core_name(name)
+_KIND_OF = {same_record.SAME: "existing", same_record.POSSIBLE: "possible"}
 
 
 # The records a match may be: every record not merged into another one. A record
@@ -123,88 +125,109 @@ class Matcher:
     def _rows(self, sql: str, params: tuple) -> list[tuple]:
         return list(self.conn.execute(sql, params).fetchall())
 
-    # ---------------------------------------------------------------- actors
-    # 8 Dec 2026: units of one university share its main domain (soils.ifas.ufl.edu,
-    # swfrec.ifas.ufl.edu), so a shared main domain no longer makes two organizations
-    # the same one. In order:
-    #   1 same name (or other name), same state or one state missing  -> existing
-    #   3 the same address (host and path), not a blog or news page      -> existing
-    #   2 same name, different states                                     -> possible
-    #   4 same main domain, different name, the other is the card's parent -> new, with
-    #     "unit_of" naming that record so the save links it
-    #   5 same main domain, different name                                -> possible
-    #   7 a name at least 90% similar                                     -> possible
-    #   8 nothing close                                                   -> new
-    # A blog, news or press address (6) never counts as the organization's website.
+    # ---------------------------------------------------------------- the Directory, once
+    def forget(self) -> None:
+        """Read the Directory again at the next question (a matcher kept between runs)."""
+        self.__dict__.pop("_held", None)
+
+    def _directory(self, record_type: str) -> tuple[list[dict[str, Any]], dict[str, list[int]]]:
+        """The Directory's records of one kind, read once per preview, with the
+        rule's cheap keys so each row is compared only with records it may be."""
+        cache = self.__dict__.setdefault("_held", {})
+        if record_type not in cache:
+            held = getattr(self, f"_load_{record_type}")()
+            index: dict[str, list[int]] = {}
+            for i, record in enumerate(held):
+                for key in same_record.block_keys(record_type, record):
+                    index.setdefault(key, []).append(i)
+            cache[record_type] = (held, index)
+        return cache[record_type]
+
+    def _load_actor(self) -> list[dict[str, Any]]:
+        rows = self._rows(
+            "SELECT o.record_id::text, o.name, o.website, COALESCE(o.other_names, ARRAY[]::text[]), "
+            "COALESCE(o.state, ''), COALESCE(o.country, '') FROM organization o "
+            f"JOIN record r ON r.record_id = o.record_id WHERE {_NOT_MERGED}", ())
+        return [{"id": r[0], "name": r[1], "website": r[2], "alternate_names": list(r[3] or []),
+                 "state_code": (r[4] or "").strip(), "country": r[5]} for r in rows]
+
+    def _load_event(self) -> list[dict[str, Any]]:
+        rows = self._rows(
+            "SELECT e.record_id::text, e.name, e.start_date::text, e.end_date::text, e.website "
+            f"FROM event e JOIN record r ON r.record_id = e.record_id WHERE {_NOT_MERGED}", ())
+        return [{"id": r[0], "name": r[1], "start_date": r[2], "end_date": r[3],
+                 "website": r[4]} for r in rows]
+
+    def _load_person(self) -> list[dict[str, Any]]:
+        # A person's organization is their row's ``organization`` or an
+        # 'affiliated with' link to an organization record.
+        rows = self._rows(
+            "SELECT p.record_id::text, p.full_name, p.linkedin_url, p.organization, "
+            "o.record_id::text, o.name FROM person p JOIN record r ON r.record_id = p.record_id "
+            "LEFT JOIN relationship m ON m.from_record_id = p.record_id AND m.type = 'affiliated with' "
+            f"LEFT JOIN organization o ON o.record_id = m.to_record_id WHERE {_NOT_MERGED}", ())
+        people: dict[str, dict[str, Any]] = {}
+        for person_id, name, linkedin, own_org, org_id, org_name in rows:
+            person = people.setdefault(person_id, {"id": person_id, "name": name,
+                                                   "linkedin_url": linkedin, "affiliations": [],
+                                                   "affiliation_actor_ids": []})
+            for organization in (own_org, org_name):
+                if organization and organization not in person["affiliations"]:
+                    person["affiliations"].append(organization)
+            if org_id and org_id not in person["affiliation_actor_ids"]:
+                person["affiliation_actor_ids"].append(org_id)
+        return list(people.values())
+
+    def _decide(self, record_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+        held, index = self._directory(record_type)
+        near = sorted({i for key in same_record.block_keys(record_type, payload)
+                       for i in index.get(key, ())})
+        found = same_record.best_match(record_type, payload, [held[i] for i in near])
+        kind = _KIND_OF.get(found.outcome)
+        if kind is None or found.target is None:
+            return {"kind": "new"}
+        return {"kind": kind, "entity_id": found.target["id"], "name": found.target["name"],
+                "reason": found.verdict.reason, "rule": found.verdict.rule,
+                "others": [{"entity_id": o["id"], "name": o["name"]} for o in found.others[:2]]}
+
+    # ---------------------------------------------------------------- records
     def actor(self, payload: dict[str, Any]) -> dict[str, Any]:
-        names = [payload.get("name"), *(payload.get("alternate_names") or [])]
-        wanted = {core_name(n) for n in names if core_name(n)}
-        state = (payload.get("state_code") or payload.get("state") or "").strip().upper()[:2]
+        decided = self._decide("actor", payload)
+        if decided["kind"] == "existing":
+            return decided
+        # 8 Dec 2026: a unit on its parent's website (soils.ifas.ufl.edu under UF) is a new
+        # record, and "unit_of" names the parent so the save links it.
         parents = {core_name(p) for p in [*(payload.get("parents") or []), payload.get("parent_name")]
                    if core_name(p)}
-        token = _first_token(payload.get("name"))
-        # 9 Dec 2026: the same name always comes first, then the names closest in length,
-        # so a common first word ("University") can never push it past the limit.
-        typed = [" ".join(str(n).split()).casefold() for n in names if str(n or "").strip()]
-        candidates = self._rows(
-            "SELECT o.record_id::text, o.name, r.status, COALESCE(o.other_names, ARRAY[]::text[]), "
-            f"o.state FROM organization o JOIN record r ON r.record_id = o.record_id "
-            f"WHERE {_NOT_MERGED} AND (o.name ILIKE %s OR lower(o.name) = ANY(%s) OR "
-            "EXISTS (SELECT 1 FROM unnest(COALESCE(o.other_names, ARRAY[]::text[])) a "
-            "WHERE a ILIKE %s OR lower(a) = ANY(%s))) "
-            "ORDER BY (lower(o.name) = ANY(%s)) DESC, abs(length(o.name) - %s), o.name LIMIT 200",
-            (f"%{token}%", typed, f"%{token}%", typed, typed,
-             len(str(payload.get("name") or "")))) if token else []
-        same_name = [r for r in candidates
-                     if wanted & {core_name(r[1]), *(core_name(a) for a in r[3])}]
-        same_state = [r for r in same_name if not state or not r[4] or r[4].strip().upper() == state]
-        if same_state:                                                          # 1
-            return self._found("existing", same_state[0], 0.97, "same name", same_state)
-        address = site_address(payload.get("website"))
-        site = domain(payload.get("website")) if address else ""
-        on_domain = self._rows(
-            "SELECT o.record_id::text, o.name, r.status, o.website, "
-            "COALESCE(o.other_names, ARRAY[]::text[]) FROM organization o "
-            f"JOIN record r ON r.record_id = o.record_id WHERE {_NOT_MERGED} "
-            "AND (lower(o.website_domain) = %s OR lower(o.website) LIKE %s OR lower(o.website) "
-            "LIKE %s) ORDER BY o.name LIMIT 50", (site, f"%//{site}%", f"%.{site}%")) if site else []
-        on_domain = [r for r in on_domain if site_address(r[3])]        # 6, on their side too
-        exact = [r for r in on_domain if site_address(r[3]) == address]
-        if exact:                                                               # 3
-            return self._found("existing", exact[0], 1.0, f"same website ({address})", exact)
-        if same_name:                                                           # 2
-            return self._found("possible", same_name[0], 0.9,
-                               f"same name, different state ({same_name[0][4]})", same_name)
-        if on_domain:
-            parent = [r for r in on_domain
-                      if parents & {core_name(r[1]), *(core_name(a) for a in r[4])}]
-            if parent:                                                          # 4
-                return {"kind": "new", "unit_of": {"entity_id": parent[0][0], "name": parent[0][1]},
-                        "reason": f"its parent {parent[0][1]} shares its website ({site})"}
-            return self._found("possible", on_domain[0], 0.9,                   # 5
-                               f"same main website ({site}), different name", on_domain)
-        own = core_name(payload.get("name"))
-        scored = sorted(((max([fuzz.token_sort_ratio(own, core_name(r[1])),
-                               *(fuzz.token_sort_ratio(own, core_name(a)) for a in r[3])]), r)
-                         for r in candidates), key=lambda item: item[0], reverse=True)
-        close = [r for score, r in scored if score >= POSSIBLE_SCORE]
-        if close:                                                               # 7
-            return self._found("possible", close[0], round(scored[0][0] / 100, 3),
-                               "similar name", close)
-        return {"kind": "new"}                                                  # 8
+        site = domain(payload.get("website")) if site_address(payload.get("website")) else ""
+        if parents and site:
+            held, _ = self._directory("actor")
+            for record in held:
+                if (domain(record.get("website")) == site and parents & {
+                        core_name(record["name"]), *(core_name(a) for a in record["alternate_names"])}):
+                    return {"kind": "new", "unit_of": {"entity_id": record["id"], "name": record["name"]},
+                            "reason": f"its parent {record['name']} shares its website ({site})"}
+        return decided
+
+    def event(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._decide("event", payload)
+
+    def person(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._decide("person", payload)
 
     def parent(self, name_or_site: str) -> dict[str, Any]:
         """The actor a 'Parent organization' cell names, or why it cannot be linked."""
         raw = " ".join(str(name_or_site or "").split())
         if not raw:
             return {}
-        site = domain(raw) if ("." in raw and " " not in raw) else ""
-        if site:
+        host = same_record.site(raw) if ("." in raw and " " not in raw) else ""
+        if host:
+            # That website's own records: the whole host, so a university's units on
+            # their own subdomains are not its parent (the one duplicate rule).
             rows = self._rows("SELECT o.record_id::text, o.name FROM organization o "
                               f"JOIN record r ON r.record_id = o.record_id WHERE {_NOT_MERGED} "
-                              "AND r.deleted_at IS NULL AND (lower(o.website_domain) = %s OR "
-                              "lower(o.website) LIKE %s OR lower(o.website) LIKE %s) LIMIT 3",
-                              (site, f"%//{site}%", f"%.{site}%"))
+                              "AND r.deleted_at IS NULL AND lower(o.website) ~ %s LIMIT 3",
+                              (rf"^(https?://)?(www\.)?{re.escape(host)}(:[0-9]+)?(/|$)",))
         else:
             rows = self._rows(
                 "SELECT o.record_id::text, o.name FROM organization o "
@@ -219,59 +242,3 @@ class Matcher:
                              "give its website instead."}
         return {"error": f"Parent Organization '{raw}' is not in the Directory yet. Add it first "
                          "(or in this file, then link it in Review), or leave it empty."}
-
-    # ---------------------------------------------------------------- events
-    def event(self, payload: dict[str, Any]) -> dict[str, Any]:
-        name, start = core_name(payload.get("name")), payload.get("start_date")
-        token = _first_token(payload.get("name"))
-        if not token:
-            return {"kind": "new"}
-        typed = " ".join(str(payload.get("name") or "").split()).casefold()
-        rows = self._rows(
-            "SELECT e.record_id::text, e.name, e.start_date::text FROM event e "
-            f"JOIN record r ON r.record_id = e.record_id WHERE {_NOT_MERGED} "
-            "AND (e.name ILIKE %s OR lower(e.name) = %s) "
-            "ORDER BY (lower(e.name) = %s) DESC, abs(length(e.name) - %s), e.name LIMIT 200",
-            (f"%{token}%", typed, typed, len(typed)))
-        best: tuple[float, tuple] | None = None
-        for row in rows:
-            same_day = bool(start and row[2] and row[2][:10] == start)
-            if core_name(row[1]) == name and same_day:
-                return self._found("existing", row, 1.0, "same name and start date", [row])
-            score = fuzz.token_sort_ratio(name, core_name(row[1]))
-            near = (start and row[2] and abs((date.fromisoformat(row[2][:10])
-                                              - date.fromisoformat(start)).days) <= EVENT_DAYS)
-            if score >= POSSIBLE_SCORE and (near or not row[2] or not start) and \
-                    (best is None or score > best[0]):
-                best = (score, row)
-        if best:
-            return self._found("possible", best[1], round(best[0] / 100, 3),
-                               "similar name, close date", [best[1]])
-        return {"kind": "new"}
-
-    # ---------------------------------------------------------------- people
-    def person(self, payload: dict[str, Any]) -> dict[str, Any]:
-        name = norm(payload.get("name"))
-        if not name:
-            return {"kind": "new"}
-        rows = self._rows(
-            "SELECT p.record_id::text, p.full_name, concat_ws('; ', p.organization, "
-            "(SELECT string_agg(o.name, '; ') FROM relationship m "
-            "JOIN organization o ON o.record_id = m.to_record_id "
-            "WHERE m.from_record_id = p.record_id AND m.type = 'affiliated with')) "
-            f"FROM person p JOIN record r ON r.record_id = p.record_id WHERE {_NOT_MERGED} "
-            "AND lower(p.full_name) = lower(%s) LIMIT 5",
-            (" ".join(str(payload.get("name") or "").split()),))
-        affiliation = core_name(payload.get("affiliation"))
-        for row in rows:
-            if affiliation and affiliation in {core_name(a) for a in row[2].split("; ")}:
-                return self._found("existing", row, 1.0, "same name and organization", rows)
-        if rows:
-            return self._found("possible", rows[0], 0.9, "same name, organization not confirmed",
-                               rows)
-        return {"kind": "new"}
-
-    @staticmethod
-    def _found(kind, row, score, why, rows) -> dict[str, Any]:
-        return {"kind": kind, "entity_id": row[0], "name": row[1], "score": score,
-                "reason": why, "others": [{"entity_id": r[0], "name": r[1]} for r in rows[1:3]]}
