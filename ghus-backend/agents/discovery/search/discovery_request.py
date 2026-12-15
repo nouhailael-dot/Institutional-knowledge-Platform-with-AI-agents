@@ -275,8 +275,11 @@ class DiscoveryRequest:
     def scoring_context(self) -> dict[str, object]:
         """What was asked, in full, for the page scorer (agent optimization 4.2, 4.3):
         the scorer judges each page against all of it, not only the searched themes."""
+        # The topics searched for: the form's terms, else the title's own (15 Dec 2026).
+        topics = list(self.focus_terms) or (terms_from_title(self.title, self.states)
+                                            if self.entity == "actor" else [])
         context: dict[str, object] = {"title": self.title,
-                                      "topics": list(self.focus_terms),
+                                      "topics": topics,
                                       "sectors": list(self.sector_codes)}
         if self.states:
             context["places"] = list(self.states)

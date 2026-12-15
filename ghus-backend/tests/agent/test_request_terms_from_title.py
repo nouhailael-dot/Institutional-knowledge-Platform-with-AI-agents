@@ -28,3 +28,9 @@ def test_terms_the_form_sent_still_win():
     request = DiscoveryRequest(subscription_id="r", title=TITLE, sector_codes=("WATER",),
                                states=("TX",), focus_terms=("desalination",))
     assert request.themes(WATER) == ["desalination"]
+
+
+def test_the_scorer_judges_pages_against_the_titles_topics():
+    request = DiscoveryRequest(subscription_id="r", title=TITLE, sector_codes=("WATER",), states=("TX",))
+    assert request.scoring_context()["topics"] == [
+        "agricultural water management", "irrigation efficiency", "water reuse for farming"]
