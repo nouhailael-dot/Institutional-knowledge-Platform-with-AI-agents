@@ -321,6 +321,21 @@ export function requestStatus(request) {
   return request.status;
 }
 
+/**
+ * Which of Pause, Resume and Cancel a request offers (16 Dec 2026): Pause and Cancel
+ * only while it runs or while a run is scheduled; a request that has finished its
+ * runs offers only Run again. A paused request can be resumed or cancelled.
+ */
+export function requestControls(request) {
+  const running = !!runningRun(request);
+  const scheduled = request.status === "active" && !!request.next_run;
+  return {
+    pause: request.status === "active" && (running || scheduled),
+    resume: request.status === "paused",
+    cancel: running || scheduled || request.status === "paused",
+  };
+}
+
 /** The run button: "Run again" once it has run or its period is over. */
 export function runButtonLabel(request) {
   return (request.runs || []).length > 0 || requestStatus(request) === "period_over"
@@ -2141,6 +2156,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
     const last = runs[0];
     const live = request.status === "active" || request.status === "paused";
     const current = runningRun(request);
+    const controls = requestControls(request);
     const entity = request.discovery_entity || "actor";
     const canEdit = find && live && request.cadence !== "once";
     const brief = !find ? updateRequestScope(request, options?.topics || [])
@@ -2175,9 +2191,9 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
         ${current ? html`<button class="btn running" disabled aria-live="polite">Running…</button>`
           : request.status === "active" && html`<button class="btn" disabled=${!!busy} onClick=${() => onRun(row)}>${runButtonLabel(request)}</button>`}
         ${canEdit && html`<button class="btn ghost" onClick=${() => setEditing(!editing)}>${editing ? "Done editing" : "✎ Edit Request"}</button>`}
-        ${request.status === "active" && html`<button class="btn ghost" disabled=${!!busy} onClick=${() => onAction(row, "pause")}>❚❚ Pause</button>`}
-        ${request.status === "paused" && html`<button class="btn ghost" disabled=${!!busy} onClick=${() => onAction(row, "resume")}>▶ Resume</button>`}
-        ${live && html`<button class="btn ghost danger requests-cancel" disabled=${!!busy} onClick=${() => onAction(row, "cancel")}>🗑 Cancel Request</button>`}
+        ${controls.pause && html`<button class="btn ghost" disabled=${!!busy} onClick=${() => onAction(row, "pause")}>❚❚ Pause</button>`}
+        ${controls.resume && html`<button class="btn ghost" disabled=${!!busy} onClick=${() => onAction(row, "resume")}>▶ Resume</button>`}
+        ${controls.cancel && html`<button class="btn ghost danger requests-cancel" disabled=${!!busy} onClick=${() => onAction(row, "cancel")}>🗑 Cancel Request</button>`}
       </div>
       ${editing && html`<p class="muted requests-hint">For now the end date is the part of a request that can be changed.</p>`}
       <section><h4>Run History</h4>

@@ -801,3 +801,15 @@ test('a run whose process is gone says Interrupted, explains it, and can be run 
   assert.equal(isRunning(request), false);                 // Run now is offered again
   assert.equal(requestStatus(request), 'stalled');
 });
+
+test('a finished request offers only Run again; Pause and Cancel while it runs or is scheduled', async () => {
+  const {requestControls} = await import('../frontend/discovery.js');
+  const done = {status: 'active', next_run: null, runs: [{status: 'succeeded'}]};
+  assert.deepEqual(requestControls(done), {pause: false, resume: false, cancel: false});
+  const running = {status: 'active', next_run: null, runs: [{status: 'running'}]};
+  assert.deepEqual(requestControls(running), {pause: true, resume: false, cancel: true});
+  const scheduled = {status: 'active', next_run: '2026-12-22', runs: [{status: 'succeeded'}]};
+  assert.deepEqual(requestControls(scheduled), {pause: true, resume: false, cancel: true});
+  const paused = {status: 'paused', next_run: null, runs: []};
+  assert.deepEqual(requestControls(paused), {pause: false, resume: true, cancel: true});
+});
