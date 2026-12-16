@@ -243,7 +243,8 @@ def harvest_leads(llm_client, results: list[dict], *, topic: str, area: str,
                 }}},
                 "required": ["organisations"],
             },
-            max_tokens=1500,
+            # A list page names many (16 Dec 2026): room to record them.
+            max_tokens=1500 if all(len(r.get("snippet") or "") <= 500 for r in batch) else 3500,
         )
         shown = {r["url"]: " ".join(f"{r['url']} {r.get('title') or ''} "
                                     f"{r.get('snippet') or ''}".split()) for r in batch}

@@ -36,6 +36,7 @@ and whoever asked is emailed when there are findings (``notify.notify_findings``
 from __future__ import annotations
 
 import argparse
+import re
 import importlib.util
 import json
 import logging
@@ -333,6 +334,8 @@ def default_discover(*, runs_dir: Path = RUNS_DIR, conn=None) -> Callable:
         stem = f"directory-request-{request.subscription_id[:8]}"
         runs_dir.mkdir(parents=True, exist_ok=True)
         args = SimpleNamespace(entity=request.entity, live=True, offline=True,
+                               # offline: write nothing; the search itself is real.
+                               real_search=True,
                                discovery_request=request,
                                report_out=str(runs_dir / f"{stem}-report.md"),
                                audit_out=str(runs_dir / f"{stem}-audit.csv"),
@@ -617,12 +620,28 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
                 f"Own pages read for {pulls['read']} of {counts['held']} organizations held: "
                 f"{pulls['filled']} empty fields filled."
                 + (" Not read: " + "; ".join(pulls["not_read"]) + "." if pulls["not_read"] else ""))
-    stopped = result.get("status_reason") if result.get("status") == "attention" else None
+    stopped, pages_note = run_stop(result)
     return {"counts": counts, "state": {"stopped": stopped, "light_pull": note,
+                                        "pages_not_read": pages_note,
                                         "queries": list(result.get("queries") or [])},
             "status": "Stopped" if stopped else "Finished", "entity": entity,
             "findings": {"staged": sum(1 for c in kept if _get(c, "score_band") == STRONG),
                          "review": counts["review_items"]}}
+
+
+# A page that refused the reader or timed out is skipped and the run goes on: it is a
+# note, never a stop (16 Dec 2026: two such pages labelled a finished run "Stopped").
+_PAGE_FAILURES = re.compile(r"^open-web \w+ (fetch/rubric|fetch/extract) failures: \d+ page\(s\)$")
+
+
+def run_stop(result) -> tuple[str | None, str | None]:
+    """(why the run stopped, pages it could not read) from the search's own report."""
+    if result.get("status") != "attention":
+        return None, None
+    reasons = [r.strip() for r in str(result.get("status_reason") or "").split(";") if r.strip()]
+    pages = [r for r in reasons if _PAGE_FAILURES.match(r)]
+    other = [r for r in reasons if r not in pages]
+    return ("; ".join(other) or None), ("; ".join(pages) or None)
 
 
 # ------------------------------------------------------------------ one run
@@ -661,7 +680,9 @@ def run_request(conn, request_id: str, *, trigger: str = "Manual", started_by: s
         if own is not None:
             own.close()
     finish(conn, run_id, row, status=out["status"], counts=out["counts"], state=out["state"],
-           error=out.get("error") or out["state"].get("stopped"))
+           # A finished run keeps its note of pages it could not read, shown under it.
+           error=(out.get("error") or out["state"].get("stopped")
+                  or out["state"].get("pages_not_read")))
     answer = {"ok": True, "run_id": run_id, "status": out["status"], "counts": out["counts"],
               "spent_usd": spent(conn, run_id)}
     scope = row.get("scope") or {}

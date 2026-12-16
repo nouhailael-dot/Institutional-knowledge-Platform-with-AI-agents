@@ -130,6 +130,9 @@ def requested_kinds(request) -> tuple[str, ...]:
     return tuple(kinds)
 
 
+COMPANY_SUFFIXES = ("technology", "manufacturing facility", "products", "pilot plant")
+
+
 def _kind_query(actor_type: str, theme: str, geo: str) -> str:
     """'research center healthcare AI Massachusetts', never the kind said twice."""
     said = set(theme.casefold().split())
@@ -384,7 +387,11 @@ def request_actor_queries(
     # kind only; otherwise every kind is, as before.
     asked = requested_kinds(request)
     types = list(asked) if asked else [t for t in actor_types if str(t).strip()]
-    suffixes = ("programs", "industry partnership", "funding award", "pilot project")
+    # Words that steer a search toward the asked kind's own pages. For companies and
+    # startups, what they make and run (16 Dec 2026: "funding award" and "programs" brought
+    # news of government grants, not companies).
+    suffixes = (COMPANY_SUFFIXES if asked and asked[0] in ("company", "startup")
+                else ("programs", "industry partnership", "funding award", "pilot project"))
     if not themes or not types:
         raise DiscoveryRequestError("a request produced no searchable theme")
 
@@ -438,7 +445,12 @@ def request_actor_queries(
         geo = geos[(index + rotation_seed) % len(geos)]
         if asked:
             # The asked kind, said once: "critical minerals research center funding award AZ".
-            query = _kind_query(asked[0], theme, f"{suffixes[(index + rotation_seed) % count]} {geo}")
+            suffix = suffixes[(index + rotation_seed) % count]
+            if set(suffix.casefold().split()) & set(theme.casefold().split()):
+                # Never a word twice: "cell manufacturing manufacturing facility".
+                suffix = next((s for s in suffixes
+                               if not set(s.casefold().split()) & set(theme.casefold().split())), "")
+            query = _kind_query(asked[0], theme, f"{suffix} {geo}")
         else:
             template = _USE_CASE_TEMPLATES[(index + rotation_seed) % count]
             query = " ".join(template.format(theme=theme, geo=geo).split())

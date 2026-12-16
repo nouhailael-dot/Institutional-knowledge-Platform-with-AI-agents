@@ -621,6 +621,34 @@ def _lead_sources(candidates, actor_context, limit: int = 120) -> list[dict]:
     return rows
 
 
+LIST_PAGE_CHARS = 8000
+
+
+def _with_list_pages(rows, candidates, source, *, limit: int, stats) -> list[dict]:
+    """A list page ("Top 80 battery startups") is read, not only its title and snippet,
+    so the organisations it names become leads (16 Dec 2026: such pages named dozens of
+    the companies asked for and gave none). A few per run; the rest stay as they were."""
+    if limit <= 0 or source is None:
+        return rows
+    lists = {c.url for c in candidates
+             if str(c.triage_reason or "").casefold().startswith("list")}
+    out, read = [], 0
+    for row in rows:
+        if row["url"] in lists and read < limit:
+            read += 1
+            try:
+                doc = source.fetch(row["url"])
+                text = reading_text(doc.content or "", doc.content_type)
+            except Exception:  # noqa: BLE001 - an unreachable list keeps its snippet
+                text = ""
+            if text.strip():
+                stats["actor_list_pages_read"] = int(stats.get("actor_list_pages_read", 0) or 0) + 1
+                row = {**row, "snippet": " ".join(text.split())[:LIST_PAGE_CHARS]}
+        out.append(row)
+    # The lists first, so they are named before the leads' limit is reached.
+    return sorted(out, key=lambda r: r["url"] not in lists)
+
+
 CLASSIFICATION_HOLD = ("Its classification needs a person (agent optimization 4.1): ")
 
 
@@ -1261,7 +1289,9 @@ def fetch_score_stage_actors(
     stage_start = cost_meter.spent_usd
     lead_client = actor_context.get("lead_client")
     if lead_client is not None and int(config.get("actor_max_leads_per_run", 20)) > 0:
-        lead_rows = _lead_sources(by_id.values(), actor_context)
+        lead_rows = _with_list_pages(
+            _lead_sources(by_id.values(), actor_context), list(by_id.values()), source,
+            limit=int(config.get("actor_list_pages_read", 3)), stats=stats)
         existing_domains = set(actor_context.get("existing_actor_domains") or ())
         existing_names = set(actor_context.get("existing_actor_names") or ())
         try:

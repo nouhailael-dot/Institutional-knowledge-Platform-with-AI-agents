@@ -189,6 +189,11 @@ def run_search_triage(
     if offline and search_provider is None:
         raise RuntimeError("--offline open-web search requires an injected search_provider")
     built_provider = search_provider is None
+    # A real search: built here, or a real provider the caller passed and said so
+    # (16 Dec 2026: the platform's requests pass their own and run "offline" only to write
+    # nothing; the search cache, the lead website lookup and the LinkedIn lookup were all
+    # off for them).
+    real_search = (built_provider and not offline) or bool(getattr(args, "real_search", False))
     search_provider = search_provider or build_search_provider(
         config, cost_meter=cost_meter, client=search_client
     )
@@ -216,7 +221,7 @@ def run_search_triage(
     _report_progress(cost_meter, run_log, run_id)
     stats = _empty_stats()
     # Real searches only: a test's stub client must never fill the shared cache.
-    if (built_provider and search_client is None and not offline
+    if (real_search and search_client is None
             and entity_type in {"actor", "event", "person"}):
         # Repeated searches within a few days are answered from disk, not paid
         # for again (agents/discovery/search/search_cache.py). Organisations too
@@ -234,6 +239,12 @@ def run_search_triage(
     # Automatic (the weekly job, a command line) or on request (a Discovery-page
     # request): two run types, recorded on every run so Review can tell them apart.
     stats["run_trigger"] = "on_request" if discovery_request is not None else "automatic"
+    if discovery_request is not None and bool(config.get("request_topic_planning", True)):
+        # What the request is about, in the words such organizations use (16 Dec 2026,
+        # agents/discovery/search/request_topics.py): its searches, page check and leads.
+        from agents.discovery.search.request_topics import with_planned_topics
+
+        discovery_request = with_planned_topics(discovery_request, llm_client, stats=stats)
     candidate_rows: list[CandidateRecord] = []
     audit_rows: list[dict[str, object]] = []
     generated_queries: dict[str, list[str]] = {entity_type: []}
@@ -482,8 +493,7 @@ def run_search_triage(
             ))
             # A real search only: a lead whose article does not link to it is
             # looked up by name (a few per run).
-            actor_context["lead_search"] = (search_provider.search
-                                            if built_provider and not offline else None)
+            actor_context["lead_search"] = search_provider.search if real_search else None
             if actor_resolver is None and session is not None:
                 actor_resolver = load_actor_resolver_class()(session, project_root=root)
             actor_outcome = fetch_score_stage_actors(
@@ -571,7 +581,7 @@ def run_search_triage(
                 request=discovery_request,
                 # A real search only: the bio-or-LinkedIn rule's last resort.
                 linkedin_search=(partial(search_linkedin, search_provider.search)
-                                 if built_provider and not offline else None),
+                                 if real_search else None),
                 own_sites=stats.pop("_person_own_sites", None),
             )
             candidate_rows = person_outcome.candidates

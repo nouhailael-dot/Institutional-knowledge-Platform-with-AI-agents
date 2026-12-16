@@ -151,6 +151,8 @@
       # the third-party page. Still capped by actor_max_official_followups.
       "actor_followup_min_score": 0.45,
       "actor_max_leads_per_run": 20,
+      "actor_lead_website_searches": 10,
+      "actor_list_pages_read": 3,
       "actor_lead_model": "claude-haiku-5-5",
       "actor_lead_llm_pricing":
         { "input_usd_per_million": 0.1, "output_usd_per_million": 0.5 },
