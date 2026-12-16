@@ -44,6 +44,19 @@ for _types in CATEGORY_TYPES.values():
     _types.append(NOT_APPLICABLE)
 CATEGORIES = list(CATEGORY_TYPES)
 ALL_CATEGORY_TYPES = list(dict.fromkeys(t for types in CATEGORY_TYPES.values() for t in types))
+# The map chooses the category and its type as one pair (16 Dec 2026), "Startup /
+# Emerging Technology Company — Independent", so it cannot take another category's type.
+PAIR_SEPARATOR = ' — '
+CATEGORY_AND_TYPE = [f'{c}{PAIR_SEPARATOR}{t}' for c, types in CATEGORY_TYPES.items() for t in types]
+
+
+def _split_category_and_type(entity):
+    """Set actor_type and category_type from the chosen pair, when there is one."""
+    pair = entity.pop('category_and_type', None)
+    if not isinstance(pair, str) or PAIR_SEPARATOR not in pair:
+        return
+    category, _, kind = pair.partition(PAIR_SEPARATOR)
+    entity['actor_type'], entity['category_type'] = category.strip(), kind.strip()
 # The category facts, named as the Organizations template and the update agent name
 # them (24 Nov 2026), so a map fills the same columns: {category label: {key: label}}.
 CATEGORY_FACTS: dict[str, dict[str, str]] = {}
@@ -129,7 +142,7 @@ def region_for(country, state):
         code = 'DC'
     return next((r for r, codes in REGIONS.items() if code in codes.split()), '')
 
-LIGHT_GUIDANCE = '''For actors use the Architecture V2 light pull only. Assign exactly one supplied category by the organization's main job as it describes itself, never by its funder, sector or fame. Any formal unit run by a university (department, college or school, research lab or center, tech transfer office, executive education, accelerator or incubator, medical school, testbed or field site, extension program) is University / Academic Institution, related "unit of" the university. Research Center, Applied Research Facility and E&I Platform are for independent organizations only. Two exceptions never become University: a hospital or medical center is always Hospital / Clinical System / Medical Center, even when a university runs it; a formally designated national laboratory (on the NSF FFRDC list or chartered as one) is always National Laboratory, even when a university holds the operating contract, related "operated by" the operator. Government funding or agency housing alone is not designation; such a lab is a Research Center. An E&I Platform runs programs or space itself; an Association / Consortium / Network convenes member organizations that run their own. Judge a startup by development stage, not age. Keep distinct units separate, one record each. When the category is genuinely uncertain, still choose the closest one and write a one-line category_note explaining the doubt. Then choose the category_type from that category's own list only; when none fits, choose Not Applicable and explain why in category_note. Record factual topic-relevant information, never imagined GHUS use or engagement recommendations. Use 1–3 factual description sentences. Record aliases, sector, mapped topic, strong/moderate match with explanation, country/state/city and a multi-location flag. Record a real parent only with evidence, otherwise do not invent one. Relationships distinguish unit of, operated by, member of, portfolio of, spinout of, funded by and collaborates with. Hub assignment is not inferred here.
+LIGHT_GUIDANCE = '''For actors use the Architecture V2 light pull only. Assign exactly one supplied category by the organization's main job as it describes itself, never by its funder, sector or fame. Any formal unit run by a university (department, college or school, research lab or center, tech transfer office, executive education, accelerator or incubator, medical school, testbed or field site, extension program) is University / Academic Institution, related "unit of" the university. Research Center, Applied Research Facility and E&I Platform are for independent organizations only. Two exceptions never become University: a hospital or medical center is always Hospital / Clinical System / Medical Center, even when a university runs it; a formally designated national laboratory (on the NSF FFRDC list or chartered as one) is always National Laboratory, even when a university holds the operating contract, related "operated by" the operator. Government funding or agency housing alone is not designation; such a lab is a Research Center. An E&I Platform runs programs or space itself; an Association / Consortium / Network convenes member organizations that run their own. Judge a startup by development stage, not age. Keep distinct units separate, one record each. When the category is genuinely uncertain, still choose the closest one and write a one-line category_note explaining the doubt. Then choose category_and_type: that category with one of its own types, as one pair; when none of its types fits, choose that category's Not Applicable pair and explain why in category_note. Record factual topic-relevant information, never imagined GHUS use or engagement recommendations. Use 1–3 factual description sentences. Record aliases, sector, mapped topic, strong/moderate match with explanation, country/state/city and a multi-location flag. Record a real parent only with evidence, otherwise do not invent one. Relationships distinguish unit of, operated by, member of, portfolio of, spinout of, funded by and collaborates with. Hub assignment is not inferred here.
 Put each agreed fact in category_details under its key (listed below with its agreed definition). Category details are concise facts, not full catalogs. Give a startup's development stage only as the startup publishes it, and a national laboratory's formal designation only from an official source. A fact that fits no key uses key 'other'.
 Documented Africa/Morocco connections may be captured from supplied sources. No exhaustive grants, programs, publications or people directories. Never estimate TRL. Cite collected sources for factual claims. Unsupported information is omitted, never guessed. Use only supplied evidence.''' + '\n' + agreed_details_guidance()
 
@@ -336,8 +349,9 @@ def normalize_actor_profile(entity, available):
     """Normalize retained actor fields and source-supported relationships."""
     entity['profile_version'] = 2
     for field in ('record_status', 'ghus_notes', 'verification_history', 'field_evidence',
-                  'unsupported_fields', 'hub_status', 'um6p_ocp_status'):
+                  'unsupported_fields', 'hub_status'):
         entity.pop(field, None)
+    _split_category_and_type(entity)
     _move_bracketed_names(entity)
     entity['region'] = region_for(entity.get('country'), entity.get('state'))
     if entity.get('website') and not website_matches(entity['website'], entity):

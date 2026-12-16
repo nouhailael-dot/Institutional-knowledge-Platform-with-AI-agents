@@ -9,10 +9,47 @@ URL='https://example.edu/project'
 class ActorProfileTests(unittest.TestCase):
     def test_category_schema_and_manual_fields(self):
         props=submit_entities_tool('actor')['input_schema']['properties']['entities']['items']['properties']
-        self.assertEqual(props['actor_type']['enum'],CATEGORIES)
+        pairs=props['category_and_type']['enum']
+        self.assertEqual(list(dict.fromkeys(p.split(' — ')[0] for p in pairs)),CATEGORIES)
         self.assertEqual(len(CATEGORIES),12)
+        self.assertNotIn('actor_type',props)
         for field in ('record_status','ghus_notes','verification_history','region'):
             self.assertNotIn(field,props)
+
+    def test_organizations_are_asked_the_um6p_ocp_question(self):
+        """16 Dec 2026: the agreed UM6P/OCP Connection was never asked of an organization."""
+        from src.map_agent.research import _um6p_ocp_check
+        props=submit_entities_tool('actor')['input_schema']['properties']['entities']['items']['properties']
+        for field in ('um6p_ocp_status','um6p_ocp_detail','um6p_ocp_source'):
+            self.assertIn(field,props)
+        self.assertIn('methods, technologies',props['technical_approach']['description'])  # the agreed words
+        found={'name':'Example','um6p_ocp_status':'found','um6p_ocp_detail':'Research partner of UM6P',
+               'um6p_ocp_source':URL}
+        _um6p_ocp_check(found,{URL:{'kind':'page'}})
+        normalize_actor_profile(found,{URL:{'kind':'page'}})
+        self.assertEqual(found['um6p_ocp_status'],'found')               # kept through the clean-up
+        unsourced={'name':'Example','um6p_ocp_status':'found','um6p_ocp_detail':'Partner',
+                   'um6p_ocp_source':'https://elsewhere.example'}
+        _um6p_ocp_check(unsourced,{URL:{'kind':'page'}})
+        self.assertEqual(unsourced['um6p_ocp_status'],'not_found')       # a claim needs a supplied source
+        self.assertNotIn('um6p_ocp_detail',unsourced)
+
+    def test_category_and_type_are_one_pair(self):
+        """16 Dec 2026: Startups typed "Private Company" became Not Applicable. The pair
+        list offers no type from another category, and the pair is split when read."""
+        pairs=submit_entities_tool('actor')['input_schema']['properties']['entities']['items']['properties']['category_and_type']['enum']
+        self.assertIn('Startup / Emerging Technology Company — Independent',pairs)
+        self.assertNotIn('Startup / Emerging Technology Company — Private Company',pairs)
+        self.assertEqual(len(pairs),sum(len(t) for t in CATEGORY_TYPES.values()))
+        actor={'name':'Quris AI','category_and_type':'Startup / Emerging Technology Company — Independent'}
+        normalize_actor_profile(actor,{})
+        self.assertEqual(actor['actor_type'],'Startup / Emerging Technology Company')
+        self.assertEqual(actor['category_type'],'Independent')
+        self.assertNotIn('category_and_type',actor)
+        self.assertNotIn('category_note',actor)
+        old={'name':'Old card','actor_type':'Startup / Emerging Technology Company','category_type':'Private Company'}
+        normalize_actor_profile(old,{})                          # a card without a pair: the check stays
+        self.assertEqual(old['category_type'],'Not Applicable')
 
     def test_retained_fields_and_relationship_sources(self):
         actor={'name':'Example','actor_type':CATEGORIES[0], 'country':'US','state':'VA',
@@ -58,8 +95,8 @@ class ActorProfileTests(unittest.TestCase):
 
     def test_schema_requires_a_category_type_from_the_lists(self):
         item=submit_entities_tool('actor')['input_schema']['properties']['entities']['items']
-        self.assertIn('category_type',item['required'])
-        self.assertEqual(set(item['properties']['category_type']['enum']),
+        self.assertIn('category_and_type',item['required'])          # one pair since 16 Dec 2026
+        self.assertEqual({p.split(' — ')[1] for p in item['properties']['category_and_type']['enum']},
                          {t for types in CATEGORY_TYPES.values() for t in types})
 
     def test_a_type_from_the_category_is_kept(self):

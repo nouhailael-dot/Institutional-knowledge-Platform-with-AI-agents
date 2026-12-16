@@ -761,9 +761,12 @@ def extract(run, request, task, evidence, client=None, target=None):
         return paid_message(client or get_client(), run, stage,
             operation_key=operation_key(attempt_key, payload),
             model=EXTRACTION_MODEL, max_tokens=8192 if target else 16000,
-            system=SYSTEM + ("\n" + LIGHT_GUIDANCE + "\nKeep organization records concise and prioritize completing the "
-                            "structured response over returning more organizations: a truncated response loses the "
-                            "whole batch." if et == "actor" else "") + ("\nKeep person records concise: at most two sentences per bio, "
+            # Every organization that fits, not "the best" (16 Dec 2026: the Massachusetts
+            # map's AI saw MIT Jameel Clinic, Relay Therapeutics and 1910 Genetics and
+            # returned none of them, writing at most 2,000 of its 16,000 tokens).
+            system=SYSTEM + ("\n" + LIGHT_GUIDANCE + "\nReturn every organization in the sources that fits the "
+                            "request, up to 10; leave one out only when it clearly does not fit or no source "
+                            "says enough about it. Keep each record concise." if et == "actor" else "") + ("\nKeep person records concise: at most two sentences per bio, "
                             "one short explanation per criterion, and only the source quotes needed to support it. "
                             "Prioritize completing the structured response over returning more people." if target else "")
                    + ("\n" + PEOPLE_MAP_GUIDANCE if people_map else "")
@@ -806,7 +809,7 @@ def extract(run, request, task, evidence, client=None, target=None):
             if people_map and not _full_name_ok(name):
                 unnamed += 1
                 continue
-            if people_map or et == "event":
+            if people_map or et in ("event", "actor"):     # organizations too, 16 Dec 2026
                 _um6p_ocp_check(entity, available)
             if people_map:
                 _affiliation_note(entity)
@@ -856,7 +859,7 @@ def _collect(sources, query, gaps, max_pages=3):
         if len(evidence) < max_pages:
             page = sources.page(hit["url"])
             if page.get("text"):
-                item = page
+                item = {**page, "title": hit.get("title") or ""}    # a list page is told by its title
             elif page.get("error"):
                 gaps.append(f"Page unavailable; using search excerpt: {hit['url']}")
         evidence.append(item)
@@ -933,7 +936,9 @@ def _visible(state):
     elif state["phase"] == "rankings":
         pending.append("Looking up university rankings on approved publisher websites.")
     coverage = ("Focused evidence-based map, not an exhaustive census. "
-                "Up to four distinct topic queries; ten search hits and three page reads per query.")
+                "Up to four distinct topic queries; ten search hits and three page reads per query. "
+                "Organizations named on list pages (up to six pages) are looked up on their own "
+                "websites, up to fifteen per map.")
     if map_type == "organizations":
         coverage += (" Selected whole universities also receive official-site ranking lookups within the map allowance. "
                      "Deeper people research starts only when requested on an organization card.")
@@ -1029,11 +1034,19 @@ def build_controlled_map(description, plan, run, sources=None, client=None):
             state["gaps"].append(task["query"] + ": " + gap)
         if not rows:
             state["gaps"].append("No supported candidates extracted for: " + task["query"])
+        if task["entity_type"] == "actor" and _current_type(state) == "organizations":
+            _queue_list_names(state, run, evidence, client)
         state["task_index"] += 1
         save()  # Includes late evidence if the user stopped during extraction.
     if state["phase"] == "organizations":
-        state["phase"] = "editions" if _current_type(state) == "events" else "selection"
+        state["phase"] = ("editions" if _current_type(state) == "events" else
+                          "leads" if state.get("lead_queue") else "selection")
         state["edition_queue"] = None
+        save()
+    if state["phase"] == "leads":
+        for _ in read_leads(state, run, sources, client):
+            save()
+        state["phase"] = "selection"
         save()
     if state["phase"] == "editions":
         for _ in check_event_editions(state, run, sources, client):
@@ -1127,6 +1140,79 @@ def website_query(actor):
     place = "" if what else ", ".join(p for p in (actor.get("location_city"), actor.get("state")) if p)
     return " ".join(p for p in (actor["name"], "official website", what, place,
                                 *(f"-site:{d}" for d in _DIRECTORIES)) if p)
+
+
+def _queue_list_names(state, run, evidence, client=None):
+    """The names on this search's list pages that are not on the map yet, queued to be
+    read on their own sites (leads.py; 16 Dec 2026)."""
+    from src.map_agent import leads
+
+    request = state.get("round_description") or state["description"]
+    queue = state.setdefault("lead_queue", [])
+    queued = {leads.name_key(l["name"]) for l in queue}
+    rejected = {k.split("|", 1)[-1] for k in state.get("rejected") or []}
+    for page in evidence:
+        if state.get("list_pages_read", 0) >= leads.LIST_PAGES_PER_MAP or not leads.is_list_page(page):
+            continue
+        state["list_pages_read"] = state.get("list_pages_read", 0) + 1
+        known = leads.known_names(state["found"])
+        added = 0
+        for lead in leads.list_names(run, request, page, client=client):
+            key = leads.name_key(lead["name"])
+            if key and key not in known and key not in queued and lead["name"].casefold() not in rejected:
+                queue.append(lead)
+                queued.add(key)
+                added += 1
+        state["gaps"].append(f"List page read for names: {page['url']} ({added} new to look up).")
+
+
+def read_leads(state, run, sources, client=None):
+    """Each queued name, up to LEADS_PER_MAP: its own website (the list's link, else one
+    search), then its card built from that site, a few per extraction. Yields after each
+    batch so the caller can save; a resumed map replays the saved searches and calls."""
+    from src.map_agent import leads
+
+    request = state.get("round_description") or state["description"]
+    queue = state.get("lead_queue") or []
+    while state.get("lead_index", 0) < len(queue) and state.get("leads_read", 0) < leads.LEADS_PER_MAP:
+        run.check()
+        batch, pages, no_site = [], [], []
+        known = leads.known_names(state["found"])
+        while (state.get("lead_index", 0) < len(queue) and len(batch) < leads.LEADS_PER_EXTRACTION
+               and state.get("leads_read", 0) < leads.LEADS_PER_MAP):
+            lead = queue[state.get("lead_index", 0)]
+            state["lead_index"] = state.get("lead_index", 0) + 1
+            if leads.name_key(lead["name"]) in known:
+                continue
+            state["leads_read"] = state.get("leads_read", 0) + 1
+            site, page = leads.lead_website(lead, sources)
+            if site:
+                batch.append(lead)
+                pages.append(page)
+            else:
+                no_site.append(lead["name"])
+        if no_site:
+            state["gaps"].append("Named on a list page, but no own website found: " + "; ".join(no_site) + ".")
+        if not batch:
+            yield None
+            continue
+        listed = [{"url": url, "kind": "search_snippet",
+                   "text": "\n".join(f"{l['name']}: {l['line']}" for l in batch if l["list_url"] == url)}
+                  for url in dict.fromkeys(l["list_url"] for l in batch)]
+        task = {"entity_type": "actor",
+                "query": "Organizations named on list pages: " + "; ".join(l["name"] for l in batch),
+                "focus": "Build the record of each organization named here from its own website; "
+                         "the list pages only say why it was looked up."}
+        rows, gap = extract(run, request, task, pages + listed, client=client)
+        rejected = set(state.get("rejected") or [])
+        rows = [r for r in rows if entity_key(r) not in rejected]
+        for r in rows:
+            r["_round"] = len(state.get("rounds") or [None])
+            r["_seen_in"] = [r["_round"]]
+        state["found"] = drop_reversed_parents(deduplicate(state["found"] + rows))
+        if gap:
+            state["gaps"].append(task["query"] + ": " + gap)
+        yield batch
 
 
 def find_websites(state, sources):

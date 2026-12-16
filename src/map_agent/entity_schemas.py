@@ -264,9 +264,12 @@ def submit_entities_tool(entity_type: str, sectors: list[str] | None = None) -> 
             "properties": {
                 "entities": {
                     "type": "array",
-                    "description": f"Best matching "
-                                   f"{'people' if entity_type == 'map_person' else entity_type + 's'} found, up to "
-                                   f"{_RESULT_LIMITS[entity_type]} results.",
+                    # Every one that fits, not "the best" (16 Dec 2026, organizations).
+                    "description": (f"Every organization in the sources that fits the request, up to "
+                                    f"{_RESULT_LIMITS[entity_type]}." if entity_type == "actor" else
+                                    f"Best matching "
+                                    f"{'people' if entity_type == 'map_person' else entity_type + 's'} found, up to "
+                                    f"{_RESULT_LIMITS[entity_type]} results."),
                     "items": item,
                     "maxItems": _RESULT_LIMITS[entity_type],
                 },
@@ -277,16 +280,29 @@ def submit_entities_tool(entity_type: str, sectors: list[str] | None = None) -> 
     }
 
 # V2 adds light-pull fields without changing production database columns.
-from src.map_agent.actor_profile import (ALL_CATEGORY_TYPES, CATEGORIES, CATEGORY_TYPES,
-                                         DETAIL_FIELDS, DETAIL_KEYS, OTHER_FACT)
-_ACTOR_ITEM['properties']['actor_type'] = {'type': 'string', 'enum': CATEGORIES}
-# One flat list, because the schema cannot tie a list to the chosen category;
-# normalize_actor_profile rejects a type from the wrong category.
-_ACTOR_ITEM['properties']['category_type'] = {
-    'type': 'string', 'enum': ALL_CATEGORY_TYPES,
-    'description': 'Sub-type within the chosen actor_type. Use only that category\'s list: '
-                   + ' | '.join(f'{c}: {", ".join(t)}' for c, t in CATEGORY_TYPES.items())}
-_ACTOR_ITEM['required'] = _ACTOR_ITEM['required'] + ['category_type']
+from src.map_agent.actor_profile import (CATEGORY_AND_TYPE, DETAIL_FIELDS, DETAIL_KEYS,
+                                         OTHER_FACT)
+# The category and its type are chosen as one pair (16 Dec 2026), so a type from another
+# category cannot be chosen: with two separate lists, 4 of 9 organizations of the
+# Massachusetts biotech map were Startups typed "Private Company" (a Company type), which
+# the check then turned into Not Applicable. normalize_actor_profile splits the pair into
+# actor_type and category_type.
+_ACTOR_ITEM['properties'].pop('actor_type', None)
+_ACTOR_ITEM['properties']['category_and_type'] = {
+    'type': 'string', 'enum': CATEGORY_AND_TYPE,
+    'description': 'The organization\'s category and one of that category\'s own types, '
+                   'as one pair. Choose the category first, then the type that fits; '
+                   'the category\'s "Not Applicable" pair only when none of its types fits.'}
+_ACTOR_ITEM['required'] = _ACTOR_ITEM['required'] + ['category_and_type']
+# The UM6P/OCP question, as events and people ask it (16 Dec 2026): an organization's
+# UM6P/OCP Connection is an agreed field the map never asked, so it was always empty.
+_ACTOR_ITEM['properties'].update(_UM6P_OCP_FIELDS)
+# Technical Approach in the agreed fields file's words (16 Dec 2026): with only "How they
+# approach the problem." the maps of 15 and 16 Dec left it empty on all 17 organizations.
+from writer.boxes import agreed_boxes as _agreed_boxes
+_APPROACH = next((b['definition'] for b in _agreed_boxes('startup') if b['box'] == 'technical_approach'), None)
+if _APPROACH:
+    _ACTOR_ITEM['properties']['technical_approach']['description'] = _APPROACH
 _ACTOR_ITEM['properties']['country']['description'] = 'Evidence-supported country; do not assume US for an international actor.'
 for key, description in {
     'other_names': 'Former names and abbreviations, separated by semicolons.',

@@ -889,3 +889,50 @@ or only part of one:
       old cards. N
       Fixed 16 Dec: READ_AS applied before column_of; cards list any agreed-key detail as the category's own
       (new maps' agreed names would also have shown as "beyond the facts collected"). A2 re-run: pass.
+- [x] **16 Dec 2026** - `34ec02a` broke every Update run: in `directory_updates.check_update` the new
+      `reader.other_names = ... org.get(...)` line came before `org = load_organization(...)`, so each check
+      stopped with `UnboundLocalError` (Update Existing Records and Complete and Update could not run). Missed
+      because the 11 backend tests that run the check need the local test database on 55432, which was not
+      running: they were skipped, not failed. N
+      Fixed by Ismail in `78f2d2c` (line moved after the load). Lesson: before reporting backend tests as
+      passing, count the skips and start the 55432 test database when update code changes.
+- [x] **16 Dec 2026** - Explore and Map typed startups with another category's type: in the Massachusetts
+      biotech map (`34432109…`), 4 of 9 organizations were Startups given "Private Company" (a Company type),
+      which `_check_category_type` turned into Not Applicable. The schema offered the types as one flat list,
+      not tied to the chosen category; the longer prompt of 16 Dec (agreed fields guidance) may have made it
+      more likely. N
+      Fixed 16 Dec: the map chooses `category_and_type` as one pair ("Startup / Emerging Technology Company —
+      Independent"), split into actor_type and category_type when read; the check stays for old cards. The 4
+      records already on that map keep Not Applicable: correct them on the card. Test
+      `tests/test_actor_profile.py::test_category_and_type_are_one_pair`. Not yet checked on a paid map.
+- [x] **16 Dec 2026** - Explore and Map: Technical Approach was collected but never shown on the card, and the
+      maps of 15 and 16 Dec left it empty on all 17 organizations (the 8 Dec map had it on all 10); its
+      instruction was one line, "How they approach the problem.". The UM6P/OCP Connection, an agreed field,
+      was never asked of an organization (only of events and people), so it was always empty when saved. N
+      Fixed 16 Dec: the card shows Technical Approach under Technical Focus and UM6P/OCP Connection after
+      the international connection; Technical Approach is asked in the agreed fields file's words; the
+      organization schema has the UM6P/OCP fields, checked against the supplied sources as for events; the
+      export has both. Test `tests/test_actor_profile.py::test_organizations_are_asked_the_um6p_ocp_question`.
+      Not yet checked on a paid map.
+- [x] **16 Dec 2026** - Explore and Map returned few organizations: on the Massachusetts AI-biotech map the
+      read pages named about 90 Massachusetts companies (two employer tables), the AI was given 32 (each page
+      cut to 3,500 characters) and returned 9; an outside search found at least 11 more, 7 of them on pages
+      the map had read (MIT Jameel Clinic, Relay Therapeutics, 1910 Genetics seen and dropped; Lila Sciences,
+      Cellarity, Dyno cut off). N
+      Fixed 16 Dec (parts 1 and 2 of 3): the extraction returns every organization that fits, up to 10,
+      instead of "the best"; list pages (title or address: top N, directory, employers, cohort...) are read
+      for their names (one small call each, up to 6 pages a map), and each new name, up to 15 a map, is
+      looked up on its own website (the list's link, else one search; the page must name it) and its card
+      built from that site (`src/map_agent/leads.py`). Tests `tests/test_map_list_pages.py`. Not yet run on
+      a paid map. Part 3 (one search per kind of organization) not built, by decision.
+- [ ] **16 Dec 2026** - Paid test of parts 1 and 2 (map `2320067b…`, same Massachusetts AI-biotech request, $0.86):
+      19 candidates and 11 kept (was 9 and 9). Three problems seen. N
+      1. The list-page names step took general biotech names (Vertex, Moderna, Biogen, Takeda, Sarepta, Beam...)
+         from a general "Boston biotech ecosystem" guide: 15 own-site lookups, about half on companies the
+         selection then dropped for "no AI focus". The names call should keep only names the page ties to the
+         request's subject.
+      2. Five well-known companies got "no own website found" (Vertex, Moderna, Alnylam, Bluebird Bio, Editas):
+         the address check (vrtx.com) or a homepage with little readable text; not looked into yet.
+      3. MIT units got a wrong website: Jameel Clinic `catalog.mit.edu`, CSAIL `officesdirectory.mit.edu`
+         (the homepage of the page cited, a university-wide site). Older than these changes.
+      Also: Technical Approach still filled on only 5 of 19 despite the agreed definition.

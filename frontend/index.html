@@ -2652,11 +2652,13 @@ function OrgCardBody({e,deadWeb}){
     <${Facts} items=${[
       ["Current Activities",e.current_activities],
       ["Technical Focus",e.primary_technical_focus],
+      ["Technical Approach",e.technical_approach],
       ["Funding",e.funding_summary],
       ...long.map(d=>[d.label,d.value]),
       ["Rankings",ranked.length?html`${ranked.map((r,i)=>html`<a key=${i} class="mpill" href=${r.source_url} target="_blank" rel="noopener noreferrer">${r.system} ${rankLabel(r)}</a>`)}`:null],
       ["Other Names",e.other_names],
       ["International / Africa / Morocco Connection",e.international_connections],
+      ["UM6P/OCP Connection",um6pOcp(e)],
       ["Website",e.website?extLink(e.website,null,deadWeb):null],
     ]}/>
     ${more.length>0&&html`<div class="madd">
