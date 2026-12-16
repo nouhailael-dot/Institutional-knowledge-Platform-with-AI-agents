@@ -256,14 +256,16 @@ def _agreed_details(cur, cols: dict, entity: dict) -> dict:
     as the Directory's Edit shapes it (entries for a list field); a column the card already
     filled is kept, and a fact keyed 'other' stays on the card."""
     from src.org_fields import edited_value
-    from writer.boxes import column_of, shape_value
+    from writer.boxes import READ_AS, column_of, shape_value
 
     kinds = _organization_kinds(cur)
     for detail in entity.get("category_details") or []:
         if not isinstance(detail, dict):
             continue
         key, value = detail.get("key"), _text(detail.get("value"))
-        column = column_of(key) if key and key != "other" else None
+        # A map made before 16 Dec keeps its old project keys ("relevant_centers_programs",
+        # "relevant_program"...): they read into Current Activities, as on Monitor (eval A2).
+        column = column_of(READ_AS.get(key, key)) if key and key != "other" else None
         if not column or not value or column not in kinds or cols.get(column) not in (None, "", []):
             continue
         cols[column] = (edited_value(column, value) if kinds[column] == "jsonb"

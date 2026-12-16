@@ -48,6 +48,18 @@ class AgreedFieldTests(unittest.TestCase):
         self.assertIn("entries", cols["current_activities"])              # a json column in its stored form
         self.assertNotIn("other", cols)
 
+    def test_an_old_project_detail_reads_into_current_activities(self):
+        """Eval A2 (16 Dec 2026): a map made before the agreed field list keeps its old
+        project keys; they go to Current Activities, as on Monitor."""
+        old = {"category_details": [{"key": "relevant_centers_programs",
+                                     "label": "Main Relevant Centers and Programs",
+                                     "value": "Water Irrigation Efficiency Program"}]}
+        cols = _agreed_details(FakeCursor(), {}, old)
+        self.assertEqual(cols["current_activities"],
+                         {"entries": [{"description": "Water Irrigation Efficiency Program"}]})
+        kept = _agreed_details(FakeCursor(), {"current_activities": "Its own project (project): x"}, old)
+        self.assertEqual(kept["current_activities"]["entries"][0]["name"], "Its own project")
+
     def test_a_detail_keyed_for_another_category_stays_other(self):
         entity = {
             "name": "Example Water Council", "actor_type": "Association / Consortium / Network",

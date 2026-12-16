@@ -882,3 +882,10 @@ or only part of one:
       headquarters...) and dropped what it found. Both fixed 16 Dec; still open: boxes holding two agreed fields
       in one column (hospital type/scale, company public-private/size, founding year/location, fund size/assets,
       investment sector/stage), Other Locations not read, and the map asking Funding Summary directly. N
+- [x] **16 Dec 2026** - Eval of the shared search changes (docs/evals/runs/2026-12-16-shared-search.md), A2:
+      a map card's old project detail (`relevant_centers_programs`, `relevant_program`, maps made before 16 Dec)
+      is not saved: `src/map_writes._agreed_details` looks up `column_of(key)` without `writer.boxes.READ_AS`, so
+      it finds no column. Same cause: those details now show as "beyond the facts collected for its category" on
+      old cards. N
+      Fixed 16 Dec: READ_AS applied before column_of; cards list any agreed-key detail as the category's own
+      (new maps' agreed names would also have shown as "beyond the facts collected"). A2 re-run: pass.
