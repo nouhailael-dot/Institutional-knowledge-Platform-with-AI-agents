@@ -468,7 +468,8 @@ def pull_light(conn, run_id: str, row: dict, columns: dict, candidate, *, trigge
                error=f"{type(exc).__name__}: {exc}"[:300])
         return columns, [], {"error": f"its pages could not be read ({type(exc).__name__})"}
     settle(conn, usage, float(getattr(meter, "spent_usd", 0) or 0))
-    return pulled["columns"], pulled["sources"], {"filled": pulled["filled"], "pages": pulled["pages"]}
+    return pulled["columns"], pulled["sources"], {"filled": pulled["filled"], "pages": pulled["pages"],
+                                                  "new_sectors": pulled.get("new_sectors") or []}
 
 
 def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discover: Callable,
@@ -562,7 +563,7 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
             run_item(conn, run_id, **item, outcome="Duplicate",
                      note=f"Already in the Directory as {match['name']} ({match['reason']}).")
             continue
-        extra_sources = []
+        extra_sources, new_sectors = [], []
         if light and reader_factory and columns.get("website"):
             columns, extra_sources, pulled = pull_light(
                 conn, run_id, row, columns, candidate, trigger=trigger, config=config,
@@ -573,14 +574,18 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
                 pulls["read"] += 1
                 pulls["filled"] += len(pulled["filled"])
                 item["payload"] = {**item["payload"], "light_pull": pulled}
+                new_sectors = pulled.get("new_sectors") or []
         note = f"Monitor request: {row['title']}"
         if missing:
             note += f". Not in the Directory yet, kept as text: {'; '.join(missing)}"
+        if new_sectors:
+            note += ". " + du.new_sector_note(new_sectors)
         card = Card(record_type=record_type, columns=columns, origin=ORIGIN, sector=sector,
                     sources=[Source(url=_get(candidate, "url"), supports="found by the request's search",
                                     title=_get(candidate, "title")), *extra_sources],
                     links=links, source_ref=f"request:{row['request_id']}", note=note,
-                    suggested_hubs=list(_get(candidate, "hub_matches") or ()))
+                    suggested_hubs=list(_get(candidate, "hub_matches") or ()),
+                    new_other_sectors=new_sectors)
         item_id = run_item(conn, run_id, **item)
         try:
             if match.get("kind") == "possible":

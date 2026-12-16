@@ -72,6 +72,9 @@ class Card:
     # Hubs the agent matched on its pages, by name (15 Dec 2026): shown on the card as
     # suggestions only; a hub membership is a person's choice, never added from this.
     suggested_hubs: list[str] = field(default_factory=list)
+    # Other Sectors the agent suggested that are not on GHUS's list yet (16 Dec 2026), each
+    # {name, definition}: approving the card adds them to the list (``add_sector``).
+    new_other_sectors: list[dict] = field(default_factory=list)
 
     def name(self) -> str:
         return " ".join(str(self.columns.get(NAME_COLUMN[self.record_type]) or "").split())
@@ -157,8 +160,17 @@ def _sector_for(cur, card: Card) -> tuple[str | None, str | None]:
     known = _sector_known(cur, card.sector)
     if card.sector_definition is None or not str(card.sector or "").strip():
         return known, None
-    name = " ".join(str(card.sector).split())
-    definition = " ".join(str(card.sector_definition).split())
+    return add_sector(cur, card.sector, card.sector_definition)
+
+
+def add_sector(cur, name: str, definition: str | None) -> tuple[str, str | None]:
+    """A sector a person confirmed, on the list: the sector it names (a near-duplicate is
+    the one already there, a Suggested one approved), or added: Approved, "Added through
+    Compass", with its one-line definition. Returns (its name, the name added or approved,
+    or None). Used by a card's new sector and by an approved Other Sectors suggestion
+    (16 Dec 2026: the sector list grows from what the agents find, once a person agrees)."""
+    name = " ".join(str(name or "").split())
+    definition = " ".join(str(definition or "").split())
     if len(name) > SECTOR_NAME_MAX:
         raise WriterError(f"A sector name has at most {SECTOR_NAME_MAX} characters.")
     if len(definition) > SECTOR_DEFINITION_MAX:
@@ -299,6 +311,14 @@ def insert_record(cur, who: Who, card: Card, *, status: str = "Verified",
                     {*columns.get("other_sectors", []), sector})
         else:
             columns[SECTOR_LIST[card.record_type]] = sorted({*columns.get(SECTOR_LIST[card.record_type], []), sector})
+    if card.record_type == "organization" and card.new_other_sectors:
+        # Suggested sectors join the list as the person approves the card (16 Dec 2026).
+        others = list(columns.get("other_sectors") or [])
+        for new in card.new_other_sectors:
+            named, _ = add_sector(cur, new.get("name"), new.get("definition"))
+            if named != columns.get("primary_sector") and named not in others:
+                others.append(named)
+        columns["other_sectors"] = others
     cur.execute("INSERT INTO directory.record (record_type, name, status, origin, owner_user_id, "
                 "created_by, source_ref) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING record_id",
                 (card.record_type, card.name(), status, card.origin, who.user_id, who.user_id,

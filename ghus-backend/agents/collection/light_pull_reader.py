@@ -496,7 +496,14 @@ def quote_on_page(quote: str, page_text: str) -> bool:
 NAME_LIST_BOXES = frozenset({"alternate_names", "additional_sectors"})
 _VALUE_SHAPES: dict[str, dict] = {
     "alternate_names": {"type": "array", "maxItems": 6, "items": {"type": "string"}},
-    "additional_sectors": {"type": "array", "maxItems": 2, "items": {"type": "string"}},
+    # 16 Dec 2026 (GHUS): a sector GHUS's list does not have yet may be suggested, with a
+    # one-line definition; a person approves it in Review before it joins the list.
+    "additional_sectors": {"type": "array", "maxItems": 2, "items": {
+        "type": "object", "required": ["name"],
+        "properties": {"name": {"type": "string"},
+                       "definition": {"type": "string", "description": (
+                           "Only for a sector not on GHUS's list: one line saying what the "
+                           "sector covers, in general terms, not about this organization.")}}}},
     "location": {
         "type": "object", "additionalProperties": False,
         "properties": {"city": {"type": ["string", "null"]},
@@ -1117,8 +1124,11 @@ class LightPullReader:
                                           layer=self.definitions_layer)
         if self.sector_names and "additional_sectors" in self.criteria:
             self.criteria = {**self.criteria, "additional_sectors": (
-                self.criteria["additional_sectors"] + " Choose only from GHUS's sectors: "
-                + "; ".join(self.sector_names) + ".")}
+                self.criteria["additional_sectors"] + " GHUS's sectors: "
+                + "; ".join(self.sector_names) + ". Use one of these names when one fits. When "
+                "it substantially works in a field none of them covers, name that field as a new "
+                "sector, a short general name like those above, with a one-line definition; GHUS "
+                "review decides whether it joins the list.")}
         self._recorded_values = _recorded_context(recorded)
         website = first_address(website)
         result = LightRead()
@@ -1590,13 +1600,31 @@ class LightPullReader:
             if not value:
                 return refuse("no name given is in the quotes")
         elif key == "additional_sectors" and isinstance(value, list):
-            # One of GHUS's sectors, when the caller gave them.
-            allowed = {s.casefold(): s for s in self.sector_names}
-            value = [allowed.get(str(n).strip().casefold(), str(n).strip()) for n in value
-                     if str(n or "").strip() and (not allowed
-                                                  or str(n).strip().casefold() in allowed)]
+            # One of GHUS's sectors by its listed name, or a new one with its definition
+            # (16 Dec 2026): a name off the list without a definition is not kept.
+            # Near-duplicates of a listed name are matched later (directory_updates.
+            # sector_choice); the limits are writer.save's SECTOR_NAME_MAX and _DEFINITION_MAX.
+            SECTOR_NAME_MAX, SECTOR_DEFINITION_MAX = 60, 400
+
+            def sector_key(text):
+                return " ".join(str(text).casefold().split())
+
+            allowed = {sector_key(s): s for s in self.sector_names}
+            kept = []
+            for item in value:
+                name = " ".join(str((item.get("name") if isinstance(item, dict) else item) or "").split())
+                definition = " ".join(str((item.get("definition") if isinstance(item, dict) else "")
+                                          or "").split())
+                if not name:
+                    continue
+                if sector_key(name) in allowed:
+                    kept.append({"name": allowed[sector_key(name)]})
+                elif (definition and len(name) <= SECTOR_NAME_MAX
+                      and len(definition) <= SECTOR_DEFINITION_MAX):
+                    kept.append({"name": name, "definition": definition})
+            value = kept
             if not value:
-                return refuse("not one of GHUS's sectors")
+                return refuse("no sector of GHUS's list, and no new sector with its definition")
         kind = result.sources.get(page, "official")
         candidate = {"collection_state": "found", "value": value, "source_url": page,
                      "date_read": read_at.isoformat(),

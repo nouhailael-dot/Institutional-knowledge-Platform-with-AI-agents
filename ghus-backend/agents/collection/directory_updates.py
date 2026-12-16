@@ -148,6 +148,40 @@ def sector_names(cur) -> tuple[str, ...]:
     return tuple(row["name"] for row in cur.fetchall())
 
 
+def sector_choice(value, primary: str | None, allowed) -> tuple[list[str] | None, list[dict]]:
+    """Other Sectors as the reader gave them (16 Dec 2026, GHUS): GHUS's sectors by their
+    listed names, and new sectors it suggests, each with its one-line definition. Returns
+    (the names for the column, never the primary sector, at most two; the new ones as
+    {name, definition}). A new sector is written only once a person approves it in Review,
+    which adds it to the list; one without a definition is dropped."""
+    from writer.save import sector_key
+
+    by = {sector_key(s): s for s in allowed}
+    names, new = [], []
+    for item in value or ():
+        if isinstance(item, dict):
+            name, definition = str(item.get("name") or "").strip(), str(item.get("definition") or "").strip()
+        else:
+            name, definition = str(item or "").strip(), ""
+        if not name:
+            continue
+        known = by.get(sector_key(name))
+        if known:
+            if known != primary and known not in names:
+                names.append(known)
+        elif definition and name not in names:
+            names.append(" ".join(name.split()))
+            new.append({"name": names[-1], "definition": " ".join(definition.split())})
+    names = names[:2]
+    return names or None, [n for n in new if n["name"] in names]
+
+
+def new_sector_note(new_sectors) -> str:
+    """What a Review card says about the sectors it suggests."""
+    return " ".join(f"New sector suggested: {n['name']}, {n['definition'].rstrip('.')}."
+                    for n in new_sectors) + " Approving adds it to GHUS's sector list."
+
+
 def fit_sectors(names, primary: str | None, allowed) -> list[str] | None:
     """Other Sectors as the database takes them: approved names, never the primary
     sector, at most two."""
@@ -796,24 +830,36 @@ def apply_check(conn, check_id: str, *, owner: str | None = None, runs_dir: Path
         value = (finding["_write_value"] if finding.get("_write_value") is not None
                  else evidence.get("value"))
         result = au.public(finding)
+        new_sectors = []
         try:
             if finding["field"] == "location":
                 with conn.cursor() as cur:
                     values = _location_columns(cur, value)
             else:
                 column = column_of(finding["field"])
-                shaped = shape_value(kinds.get(column), value) if column else None
                 if column == "other_sectors":
                     with conn.cursor() as cur:
-                        shaped = fit_sectors(shaped, load_organization(cur, rid).get(
+                        shaped, new_sectors = sector_choice(value, load_organization(cur, rid).get(
                             "primary_sector"), sector_names(cur))
+                else:
+                    shaped = shape_value(kinds.get(column), value) if column else None
                 values = {column: shaped} if shaped not in (None, "", [], {}) else {}
             if not values:
                 result.update(written=False, error="The value read does not fit the field's form, "
                                                    "so nothing was written.")
                 results.append(result)
                 continue
-            if finding["outcome"] == CONFIRM:
+            if new_sectors:
+                # A sector not on GHUS's list yet: never written by an agent; a person
+                # approves it in Review, which adds it to the list (16 Dec 2026).
+                answer = wa.propose_value(
+                    conn, who, rid, "other_sectors", values["other_sectors"], source_url=page,
+                    note=new_sector_note(new_sectors), run_id=run_id, run_item_id=run_item_id,
+                    owner_user_id=owner, new_sectors=new_sectors)
+                raised = answer["outcome"] in ("raised", "already_waiting")
+                cards += raised
+                result.update(written=True, actual="proposed" if raised else "unchanged")
+            elif finding["outcome"] == CONFIRM:
                 for column in values:
                     wa.confirm_value(conn, who, rid, column, page, run_id=run_id)
                 result.update(written=True, actual="corroborated")

@@ -673,15 +673,18 @@ def test_a_deep_page_of_its_own_site_keeps_the_whole_site():
     assert any(not d.url.startswith("https://www.depts.ttu.edu/waterresources/") for d in docs[1:])
 
 
-def test_other_names_must_be_quoted_and_other_sectors_must_be_ghus_sectors():
-    """16 Dec 2026: Other Names keeps only names the quotes give; Other Sectors only
-    GHUS's sectors, and the question lists them."""
+def test_other_names_must_be_quoted_and_other_sectors_may_suggest_a_defined_new_one():
+    """16 Dec 2026: Other Names keeps only names the quotes give. Other Sectors keeps
+    GHUS's sectors by their listed name, and a new sector only with its definition."""
     model = Model({
         "alternate_names": {"stated": True, "page": ABOUT_URL,
                             "value": ["TWC", "Water Council"],
                             "quote": "The Water Council is a 501(c)(3) nonprofit in Milwaukee"},
         "additional_sectors": {"stated": True, "page": ABOUT_URL,
-                               "value": ["water security", "Mining"],
+                               "value": [{"name": "water security"},
+                                         {"name": "Mining"},
+                                         {"name": "Advanced Manufacturing",
+                                          "definition": "Making products with new production technologies."}],
                                "quote": "a global accelerator for water technology startups"},
     })
     reader = LightPullReader(model, _fetch)
@@ -690,6 +693,23 @@ def test_other_names_must_be_quoted_and_other_sectors_must_be_ghus_sectors():
                        actor_category="association_network", topic_terms=["Water technology"],
                        read_at=NOW, fields=["alternate_names", "additional_sectors"])
     assert read.evidence["alternate_names"]["value"] == ["Water Council"]   # TWC is not quoted
-    assert read.evidence["additional_sectors"]["value"] == ["Water Security"]
+    assert read.evidence["additional_sectors"]["value"] == [
+        {"name": "Water Security"},                                         # its listed name
+        {"name": "Advanced Manufacturing",
+         "definition": "Making products with new production technologies."}]  # Mining: no definition
     asked = model.schemas[0]["properties"]["additional_sectors"]["description"]
-    assert "Water Security; Energy Transition" in asked
+    assert "Water Security; Energy Transition" in asked and "new sector" in asked
+
+
+def test_sector_choice_splits_listed_and_new_sectors():
+    from agents.collection import directory_updates as du
+
+    allowed = ("Water", "Finance & Investment", "Energy")
+    names, new = du.sector_choice(
+        [{"name": "Finance and Investments"}, {"name": "Water"},
+         {"name": "Advanced Manufacturing", "definition": "Making products with new technologies."}],
+        "Water", allowed)
+    assert names == ["Finance & Investment", "Advanced Manufacturing"]   # never the primary
+    assert new == [{"name": "Advanced Manufacturing", "definition": "Making products with new technologies."}]
+    assert du.sector_choice([{"name": "Robotics"}], None, allowed) == (None, [])   # no definition
+    assert du.sector_choice(["Energy"], None, allowed) == (["Energy"], [])         # an older answer

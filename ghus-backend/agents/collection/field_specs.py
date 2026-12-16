@@ -206,8 +206,10 @@ SPECS: tuple[FieldSpec, ...] = (
     ),
     FieldSpec(
         "additional_sectors", "Other Sectors",
-        "Up to two more of GHUS's sectors it substantially works in (a programme, product "
-        "line or department in it), most important first, never its primary sector.",
+        "Up to two more sectors it substantially works in (a programme, product line or "
+        "department in it), most important first, never its primary sector. GHUS's own sectors "
+        "first; a field none of them covers may be suggested as a new sector with a one-line "
+        "definition, for GHUS review to add to the list.",
         excludes="a field it mentions once or touches through a single project.",
         page_hints=_ABOUT + ("what-we-do", "programs", "research"),
         sought=False,

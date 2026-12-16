@@ -3470,6 +3470,10 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
               ${cardLine(html, FIELDS.suggestedHubs, suggestions.map(hub => `${hub.name || hub.hub_id}${
                 hub.distance_miles != null ? ` (${hub.distance_miles} mi)` : ""}${hub.reason
                 ? ` — ${hub.reason}` : ""}`).join(" · ") || MISSING.notYetChecked)}
+              ${(selected?.agent_metadata?.new_sectors || []).length ? cardLine(html, "Suggested new sectors",
+                html`${selected.agent_metadata.new_sectors.map(s => html`<span key=${s.name}><b>${s.name}</b>: ${
+                  s.definition} </span>`)}<small class="review-hint">Not on GHUS's sector list yet. Approving
+                  this record adds them to the list, with these definitions.</small>`) : null}
               <label class="review-line"><b>${BUTTONS.chooseHub}</b>
                 <span class="review-value">
                 <select class="review-inline" value=${hubIds[0] ?? ""} disabled=${!pending || busy}
