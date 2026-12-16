@@ -1793,8 +1793,8 @@ function RecordPage({kind,r,onBack,onChanged,onSaved,sections,children,options,t
       ${editing
         ? html`<${RecordEditor} kind=${kind} record=${r} options=${options||{}} onClose=${()=>setEditing(false)}
             onSaved=${(values,outcome)=>{setEditing(false);
-              setSaved(outcome&&outcome.status==="unchanged"?"Nothing changed: the record already had these values."
-                :"Saved. The record is updated in the Ecosystem Directory.");
+              // A save shows the saved record, no message (16 Dec 2026); only "nothing changed" is said.
+              setSaved(outcome&&outcome.status==="unchanged"?"Nothing changed: the record already had these values.":null);
               onSaved&&onSaved(values,outcome);}}/>`
         : html`<${CardStrip} items=${strip.map(([k,v])=>[k,keep(v)])}/>
             ${body}${children}
