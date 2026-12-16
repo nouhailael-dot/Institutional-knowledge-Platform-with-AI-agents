@@ -38,8 +38,10 @@ def topic_codes(cur) -> dict[str, str]:
 
 
 def options(cur) -> dict:
-    cur.execute("SELECT sector_id::text AS topic_id, code, name FROM directory.sector "
-                "WHERE active AND is_thematic ORDER BY name")
+    # The definition and its examples: the form finds the sectors a request relates to.
+    cur.execute("SELECT sector_id::text AS topic_id, code, name, description, examples_included "
+                "FROM directory.sector WHERE active AND is_thematic AND status = 'Approved' "
+                "ORDER BY name")
     topics = cur.fetchall()
     return {
         "topics": topics,

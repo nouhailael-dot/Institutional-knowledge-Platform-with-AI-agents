@@ -179,7 +179,7 @@ def load_actors() -> list[dict]:
         WHERE {_live('r')}
         ORDER BY r.name
     """
-    from src.org_fields import category_fields, display
+    from src.org_fields import PAGE_KEYS, category_fields, display
 
     out = []
     with _readonly() as conn, conn.cursor() as cur:
@@ -188,9 +188,10 @@ def load_actors() -> list[dict]:
         for row in cur.fetchall():
             r = dict(zip(cols, row))
             sectors = [s for s in [r["primary_sector"], *(r["other_sectors"] or [])] if s]
-            # Every field its category has (16 Dec 2026): [column, label, text or None].
-            details = [[key, label, display(r.get(key), key)]
-                       for key, label in category_fields(r["category_code"], cols)]
+            # Every field its category has, in the definitions' order and sections
+            # (16 Dec 2026): [column, label, section, text or None].
+            details = [[key, label, section, display(r.get(key), key)]
+                       for key, label, section in category_fields(r["category_code"], cols)]
             out.append({
                 "id": str(r["record_id"]),
                 "name": r["name"],
@@ -208,17 +209,19 @@ def load_actors() -> list[dict]:
                 "has_profile": False,
                 "hubs": r["hub_names"].split(_HUB_SEP) if r["hub_names"] else [],
                 "own_sectors": sectors,
+                "primary_sector": r["primary_sector"],
                 "region": r["region"],
                 "primary_technical_focus": r["technical_focus"],
                 "technical_approach": r["technical_approach"],
-                "current_activities": _text(r["current_activities"]) or None,
+                "current_activities": display(r["current_activities"], "current_activities"),
                 "funding_summary": r["funding_summary"],
                 "alt_names": ", ".join(r["other_names"] or []),
                 "ghus_notes": r["ghus_notes"],
                 "updated_at": r["updated_at"].isoformat() if r.get("updated_at") else None,
                 "owner": OWNER_NOT_RECORDED,
                 "details": details,
-                **{key: text for key, _, text in details},
+                # A field the page knows by another name keeps that key's value.
+                **{key: text for key, _, _, text in details if key not in PAGE_KEYS},
             })
     return out
 

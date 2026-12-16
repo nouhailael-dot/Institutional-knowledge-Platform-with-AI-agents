@@ -624,28 +624,40 @@ export function briefMatches(text, options = {}) {
   };
 }
 
-// Words of a sector's name that do not say what it is about.
-const SECTOR_FILLER = new Set(["and", "the", "of", "for", "systems", "system", "sector", "sectors",
-  "security", "transition", "other", "cross", "thematic"]);
+// Words that say nothing about a sector's subject.
+const SECTOR_FILLER = new Set(["and", "the", "of", "for", "with", "from", "into", "their", "its",
+  "including", "other", "systems", "system", "sector", "sectors", "security", "transition",
+  "services", "products", "technologies", "technology", "management", "research", "related",
+  "companies", "company", "organizations", "organisations", "organization", "startups", "startup",
+  "centers", "centres", "center", "centre", "institutes", "institute", "university", "universities",
+  "production", "producers", "development", "working", "work", "based", "new", "united", "states",
+  "in", "on", "at", "to", "by", "or", "an", "as", "is", "it", "we", "us", "be", "do"]);
+const stemOf = (w) => (w.length > 5 ? w.slice(0, 5) : w);
+const stemsOf = (text) => [...new Set((String(text || "").toLowerCase().match(/[a-z]+/g) || [])
+  .filter((w) => w.length > 1 && !SECTOR_FILLER.has(w)).map(stemOf))];
 
 /**
- * The sector a request's words point to (16 Dec 2026): each sector's name words, matched
- * on their stem ("agricultural" finds Agriculture), so a request need not name the sector
- * exactly. One clear best is the sector; two or more equally good ones are returned as
- * candidates for the person to choose from; none is neither.
+ * The sectors a request's topic is strongly related to (16 Dec 2026, GHUS): when no sector
+ * is chosen, the request searches these only, never every sector. Each sector is judged
+ * on its name and its definition's examples ("desalination; wastewater treatment and water
+ * reuse; ..."), on word stems ("agricultural" finds Agriculture). Its name counts 2, and so
+ * does each example the request matches: two of its words, or its subject (first word,
+ * "batteries" in "batteries and energy storage"). Kept: those scoring 2 or more and at
+ * least a third of the best.
  */
-export function sectorGuess(text, topics = []) {
-  const words = String(text || "").toLowerCase().match(/[a-z]+/g) || [];
-  const stem = (w) => (w.length > 5 ? w.slice(0, 5) : w);
-  const said = new Set(words.map(stem));
+export function relatedSectors(text, topics = []) {
+  const said = new Set(stemsOf(text));
   const scored = (topics || []).map((t) => {
-    const own = [...new Set((String(t.name || "").toLowerCase().match(/[a-z]+/g) || [])
-      .filter((w) => w.length > 2 && !SECTOR_FILLER.has(w)).map(stem))];
-    return {code: t.code, score: own.filter((w) => said.has(w)).length};
-  }).filter((s) => s.score > 0).sort((a, b) => b.score - a.score);
-  if (!scored.length) return {sector: null, candidates: []};
-  const best = scored.filter((s) => s.score === scored[0].score).map((s) => s.code);
-  return best.length === 1 ? {sector: best[0], candidates: []} : {sector: null, candidates: best};
+    let score = stemsOf(t.name).some((w) => said.has(w)) ? 2 : 0;
+    for (const example of String(t.examples_included || "").split(/[;\n]+/)) {
+      const own = stemsOf(example);
+      const hits = own.filter((w) => said.has(w)).length;
+      if (hits >= 2 || (hits === 1 && said.has(own[0]))) score += 2;
+    }
+    return {code: t.code, score};
+  }).filter((s) => s.score >= 2).sort((a, b) => b.score - a.score);
+  const best = scored.length ? scored[0].score : 0;
+  return scored.filter((s) => s.score * 3 >= best).map((s) => s.code);
 }
 
 /** The request's name: the brief's first line, which is what a person reads. */
@@ -662,17 +674,14 @@ export function resolveDraft(form, options = {}) {
   const brief = String(form.brief || "").trim();
   if (!brief) return form;
   const found = briefMatches(brief, options);
-  // 16 Dec 2026: the sector the words point to; when they point to none clearly, every
-  // sector (Any), with a hint under the box (``draftHints``) - never a refusal.
-  const guess = sectorGuess(brief, options.topics);
-  // Two sectors equally likely: only one named in full settles it ("water" alone does not).
-  const fullName = (options.topics || []).find((t) => guess.candidates.includes(t.code)
-    && brief.toLowerCase().includes(String(t.name).toLowerCase()));
-  const guessed = guess.candidates.length ? fullName?.code : (found.sector || guess.sector);
+  // 16 Dec 2026 (GHUS): no sector chosen - the sectors strongly related to the request's
+  // topic, never every sector. Shown in the Sector box; none found asks for one.
+  const related = form.sector ? [] : relatedSectors(brief, options.topics);
   const resolved = {
     ...form,
     title: form.title.trim() || briefTitle(brief),
-    sector: form.sector || guessed || ANY_SECTOR,
+    sector: form.sector || related[0] || "",
+    sectors: form.sector ? [form.sector] : related,
     focusTerms: form.focusTerms.length
       ? form.focusTerms
       : briefTerms(brief, options.max_focus_terms || 8),
@@ -1190,7 +1199,7 @@ export const PULL_DEPTH_LABELS = {
 export function draftPayload(form) {
   const payload = {
     title: form.title.trim(),
-    sector_codes: form.sector ? [form.sector] : [],
+    sector_codes: (form.sectors || []).length ? form.sectors : form.sector ? [form.sector] : [],
     focus_terms: form.focusTerms,
     start_date: form.startDate,
     end_date: scheduleEnd(form),
@@ -1214,9 +1223,13 @@ export function draftProblems(rawForm, options) {
     problems.brief = "Say what you are looking for.";
     problems.title = "Give the request a name.";
   }
-  // 16 Dec 2026: a request across every sector runs too. The agent searches the
-  // request's own words when it gives no further lines (discovery_request.themes).
-  if (!form.sector) problems.sector = "Choose a sector.";
+  // 16 Dec 2026: with no sector chosen, the sectors related to the topic; when none is
+  // clearly related, the person chooses (a request never runs across every sector unasked).
+  if (!form.sector) {
+    problems.sector = String(rawForm.brief || "").trim()
+      ? "Your request does not point clearly to a sector: choose one."
+      : "Choose a sector.";
+  }
   if (form.areaKind === "region" && !form.region) problems.area = "Choose a region.";
   if (form.areaKind === "state" && !form.state) problems.area = "Choose a state.";
   const cap = Number(form.cap);
@@ -1232,18 +1245,17 @@ export function draftProblems(rawForm, options) {
 export function draftHints(rawForm, options = {}) {
   const brief = String(rawForm.brief || "").trim();
   if (!brief || rawForm.sector) return {};
-  const draft = resolveDraft(rawForm, options);
-  const name = (code) => (options.topics || []).find((t) => t.code === code)?.name || code;
-  if (draft.sector && draft.sector !== ANY_SECTOR) {
-    return {sector: `Taken from your request: ${name(draft.sector)}. Choose another if it is wrong.`};
-  }
-  const {candidates} = sectorGuess(brief, options.topics);
-  if (candidates.length > 1) {
-    return {sector: `Your request could fit ${candidates.map(name).join(" or ")}. Choose one for `
-      + "better results, or leave Any to search every sector."};
-  }
-  return {sector: "No sector was recognised in your request, so every sector is searched. "
-    + "Naming the sector in your request, or choosing it here, gives better results."};
+  const {sectors} = resolveDraft(rawForm, options);
+  if (!sectors.length) return {};
+  return {sector: sectors.length > 1
+    ? `Searched in the sectors your request relates to: ${sectorNames(sectors, options).join(" and ")}. `
+      + "Choose one to search a single sector."
+    : `Searched in ${sectorNames(sectors, options)[0]}, which your request relates to. Choose another if it is wrong.`};
+}
+
+/** Sector names, for the page. */
+export function sectorNames(codes, options = {}) {
+  return (codes || []).map((code) => (options.topics || []).find((t) => t.code === code)?.name || code);
 }
 
 // ------------------------------------------------------- events and people
@@ -2488,8 +2500,9 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
         <//>
         <div class="discovery-row3">
           <${Field} label="Sector" error=${shown.sector} hint=${hints.sector}>
-            <select value=${draft.sector} onChange=${(e) => set({sector: e.target.value})}>
-              ${!draft.sector && html`<option value="">Choose a sector</option>`}
+            <select value=${form.sector || ""} onChange=${(e) => set({sector: e.target.value})}>
+              <option value="">${(draft.sectors || []).length
+                ? `From your request: ${sectorNames(draft.sectors, options).join(", ")}` : "Choose a sector"}</option>
               <option value=${ANY_SECTOR}>Any</option>
               ${options.topics.map((t) => html`<option key=${t.code} value=${t.code}>${t.name}</option>`)}
             </select>

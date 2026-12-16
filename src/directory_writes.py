@@ -212,8 +212,10 @@ def _value(cur, how: str, value):
     return value
 
 
-def columns_for(cur, record_type: str, changes: dict, ghus_notes: str | None) -> dict:
-    """The page's changes as the new table's columns."""
+def columns_for(cur, record_type: str, changes: dict, ghus_notes: str | None,
+                current: dict | None = None) -> dict:
+    """The page's changes as the new table's columns. ``current``: the record's row, so an
+    edited json field keeps its form (``org_fields.edited_value``)."""
     wanted = dict(changes or {})
     if ghus_notes is not None:
         wanted["ghus_notes"] = ghus_notes
@@ -232,6 +234,12 @@ def columns_for(cur, record_type: str, changes: dict, ghus_notes: str | None) ->
         if key not in fields:
             raise WriterError(f"{key.replace('_', ' ').capitalize()} can't be edited here.")
         column, how = fields[key]
+        if how == "json" and record_type == "organization":
+            from src.org_fields import edited_value
+
+            shaped = edited_value(column, value, (current or {}).get(column))
+            out[column] = Jsonb(shaped) if shaped is not None else None
+            continue
         out[column] = _value(cur, how, value)
     if record_type == "organization" and "state" in out:
         # The region follows the state, never typed in (field definitions; 14 Dec 2026).
@@ -252,7 +260,11 @@ def _edit(conn, who, record_id, record_type, changes, ghus_notes):
         row = cur.fetchone()
         if row is None or row["record_type"] != record_type:
             raise NotFound("Unknown record.")
-        columns = columns_for(cur, record_type, changes, ghus_notes)
+        current = None
+        if record_type == "organization":
+            cur.execute("SELECT * FROM directory.organization WHERE record_id = %s", (_uuid(record_id),))
+            current = cur.fetchone()
+        columns = columns_for(cur, record_type, changes, ghus_notes, current)
     conn.commit()                                  # end the read before the writer's change
     result = buttons.edit(conn, who, record_id, columns)
     if record_type == "organization" and {"city", "state"} & set(columns):
