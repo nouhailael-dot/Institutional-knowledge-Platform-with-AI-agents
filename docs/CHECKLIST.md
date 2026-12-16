@@ -770,3 +770,77 @@ or only part of one:
       and its success message is never seen. The link sets the tab's focus record and `useFocus`
       (`frontend/index.html`) applies it again each time the list reloads. The change itself is saved. N
       *Fixed 15 Dec: each request to open a record is applied once; re-run passes.*
+- [ ] **15 Dec 2026** - Explore and Map never asks the research for an organization's UM6P/OCP connection: the
+      organization schema (`src/map_agent/entity_schemas.py`, `_ACTOR_ITEM`) has no `um6p_ocp_status` /
+      `um6p_ocp_detail`, though events and people have them and the save reads them (`src/map_writes.py`). Every
+      organization a map saves has the check empty. N
+- [ ] **15 Dec 2026** - Explore and Map's organization research does not follow the agreed data fields ("Field
+      definitions.docx", 3 Dec = the `directory.organization` column comments). (1) The category facts it collects
+      (`category_details`: relevant centers, main funders, development stage...) are shown on the card but **never
+      saved**: `src/map_writes.py` reads `institution_control`, `main_funders`, `development_stage` from keys the
+      research never fills, and no other category column at all (checked: the Maricopa center's "Main Relevant
+      Centers and Programs" is on its card, `academic_units_programs` is empty). (2) Not asked for: Topic, Recent
+      Activity, Other Locations, Funding Signal (the summary is researched directly, and past awards are left out
+      though the definition keeps them), UM6P/OCP Connection. (3) Asked differently: Rankings (QS and THE only; the
+      definition has four), International Connections (Africa/Morocco only; the definition is everything outside
+      the US), Description (a paragraph; the definition is 2-3 sentences), Current Activities (free text; the
+      definition is structured entries); the category facts use their own keys, not the agreed columns. N
+- [ ] **15 Dec 2026** - Field definitions-2.docx (Downloads) rewrites 17 organization definitions (Other Locations,
+      Current Activities, Funding Signal, Technical Focus and Approach, International Connections, and 11 category
+      fields): the new database's column comments still hold the 3 Dec wording. Events (27) and people (18) match
+      the columns word for word. The document's "Organizations - Deep pull" section (about 35 fields) has no columns
+      in the new database. N
+- [ ] **15 Dec 2026** - Explore and Map's event research vs the agreed fields: not asked for Registration link,
+      Registration deadline, Access, Other editions, Sponsors, Participating organizations, Speakers, Agenda (the
+      research is told "Do not collect lists of speakers, sponsors, agendas or participants", `research.py`
+      EVENT_GUIDANCE); Description asked in 2-4 sentences (agreed 4-6); one sector only (agreed: up to two); a
+      one-day event's end date left empty (agreed: the start date again); status only Scheduled / Completed /
+      Unannounced; a start date with only a month or year is dropped at save (`_day`) and `start_date_precision` is
+      never set; a foreign event's country is lost (only US places are read); Attendance not marked Expected or
+      Actual. **My 14 Dec instruction "a field day or field workshop is a Workshop" contradicts the agreed rule
+      ("a field day or course is Training").** N
+- [ ] **15 Dec 2026** - Explore and Map's people research vs the agreed fields: not asked for Teaching or applied
+      experience, International / Africa activity, Phone; Email asked (when the request wants contacts) but never
+      saved; Organization asked "at the most specific level (the department rather than the university)" though
+      the agreed field says "the organization itself, not a team, department or role"; one sector only (agreed: up
+      to two); Relevant work as one short text (agreed: up to five titled entries with years). The "Why it matched"
+      of events and people (agent list, 2 Dec) has no column in the new database, so it is not saved. N
+
+- [ ] **15 Dec 2026** - Explore and Map researches a university's Rankings (QS and THE) and shows them on the card,
+      but `src/map_writes.py` never saves them: `directory.organization.rankings` stays empty. Same for the
+      organization's Topic (`topics`): not asked and not saved. Found while listing the light pull. N
+- [ ] **15 Dec 2026** - Monitor's Light Pull on the new database (`directory_found.light_pull`, Ismail) reads the
+      old boxes, and a box that holds two agreed fields is saved to one column only (`writer/boxes.py`
+      BOX_COLUMNS): `ownership_and_size` -> company_size (Public or Private lost), `founding_year_location` ->
+      founding_location (Founding Year lost), `hospital_type_scale` -> hospital_scale, `sector_stage_focus` ->
+      investment_sector_focus, `published_fund_size` -> fund_size, `parent_and_center_type` -> center_type,
+      `facility_type_operator` -> facility_type, `jurisdiction_parent_agency` -> jurisdiction,
+      `mission_sector_focus` -> foundation_mission; `published_stage_or_trl` has no column at all (TRL and
+      Development Stage never filled). It never reads Current Activities, Technical Focus, Technical Approach,
+      Other Locations or Topic (not in COMMON_READ_FIELDS). N
+- [ ] **15 Dec 2026** - Ismail's light pull reader (`DefinitionsUpdateReader`, used by Monitor) stops before its
+      follow-ups, registers and searches when "the quote given for its identity does not name the organisation",
+      though the pages name it by short name or abbreviation: 3 of 7 in the comparison (Maricopa Agricultural
+      Center, ABWC, CAP). It also missed MyLand's $23M round on a page it read. See
+      docs/evals/runs/2026-12-15-light-pull-comparison.md. For Ismail. N
+- [ ] **15 Dec 2026** - Explore and Map's card for "University of Arizona Cooperative Extension Water Irrigation
+      Efficiency Program" and "Water Conservation Management Program" are programmes, not organizations; the map
+      keeps them as organizations (Ismail's reader flags both). Also the map's category types contradict their
+      categories (e.g. University + "Applied Facility / Testbed / Field Site"). N
+- [x] **15 Dec 2026** - Monitor and Update does not work on the local new-database server
+      (`scripts/run_new_database_local.py`): it clears DISCOVERY_REQUESTS_DATABASE_URL and the backend settings
+      (from before Monitor moved to the new database on 9-11 Dec), so every request answers "Requests are not
+      configured on this instance". Also no local Python has what the backend command needs on the new
+      database: the platform's .venv lacks SQLAlchemy, ghus-backend/.venv lacks psycopg 3
+      (ghus-backend/requirements.txt lists only psycopg2; the hosted server uses requirements-deploy.txt, which
+      has both). N
+      Fixed 15 Dec: psycopg 3.3.5 installed into ghus-backend/.venv (local only); the launcher now points
+      Monitor at the new database through ghus-backend's Python. Still open: ghus-backend/requirements.txt
+      does not list psycopg 3, so a fresh ghus-backend venv has the same gap (Ismail's file).
+- [x] **16 Dec 2026** - Explore and Map never reads a PDF: `search_backend.fetch_page` accepts only HTML and plain
+      text, so a PDF in the top 3 results falls back to its search snippet and takes one of the 3 full-page
+      slots. In the 14 Dec paid maps, ADWR's 2022 Conservation Report and irrigation-districts list, and two
+      University of Arizona crop-water PDFs, were read as snippets only. N
+      Fixed 16 Dec: the page reader reads a PDF's text layer (pypdf; at most 8 MB, 40 pages, 60,000
+      characters); a scanned, protected or broken PDF still falls back to its snippet. Checked on the
+      three PDFs above.
