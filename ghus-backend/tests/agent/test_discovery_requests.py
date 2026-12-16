@@ -511,3 +511,19 @@ def test_a_run_without_a_session_scores_against_the_categories_and_hubs_it_is_gi
                    "hub_names": ["Central Valley Agriculture Hub"]})
     assert given == {"actor_types": ["university_academic", "company"],
                      "hub_names": ["Central Valley Agriculture Hub"]}
+
+
+def test_any_sector_runs_on_the_request_words_and_refuses_only_an_empty_one():
+    """16 Dec 2026 (GHUS): a one-line request across every sector is allowed; its own
+    words are its topics. One that names nothing to search is still refused."""
+    from agents.collection.discovery_requests import SubscriptionError, expand_any_sector
+
+    codes = {"t1": "WATER", "t2": "AGRI"}
+    fields = expand_any_sector({"title": "Startups working on drip irrigation sensors in Texas",
+                                "sector_codes": ["ANY"], "state_code": "TX"}, codes)
+    assert fields["sector_codes"] == ["AGRI", "WATER"]
+    assert fields["focus_terms"] and "Texas" not in " ".join(fields["focus_terms"])
+    import pytest
+
+    with pytest.raises(SubscriptionError):
+        expand_any_sector({"title": "Organizations in Texas", "sector_codes": ["ANY"]}, codes)

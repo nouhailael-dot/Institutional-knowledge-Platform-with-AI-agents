@@ -156,8 +156,16 @@ def expand_any_sector(fields: dict, codes: dict[str, str]) -> dict:
     if ANY_SECTOR in chosen:
         chosen = every
     if every and set(chosen) >= set(every) and not fields.get("focus_terms"):
-        raise SubscriptionError("“Any sector” needs a topic or sub-topic to search for: "
-                                "an area alone is the unscoped sweep this design replaces")
+        # 16 Dec 2026 (GHUS): a one-line request across every sector runs on its own words,
+        # shown as its topics; only a request whose words name nothing to search is refused.
+        from agents.discovery.search.discovery_request import STATE_NAMES, terms_from_title
+
+        # A place is never what is searched for: every state's name is left out.
+        terms = terms_from_title(str(fields.get("title") or ""), list(STATE_NAMES))
+        if not terms:
+            raise SubscriptionError("“Any sector” needs a topic to search for: say what the "
+                                    "organizations work on, or choose a sector")
+        fields = {**fields, "focus_terms": terms}
     return {**fields, "sector_codes": chosen}
 
 

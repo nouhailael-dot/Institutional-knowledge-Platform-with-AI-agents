@@ -10,6 +10,7 @@
 .discovery-field input:focus,.discovery-field select:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
 .discovery-field.invalid input,.discovery-field.invalid select{border-color:#b42318}
 .discovery-field .field-error{color:#b42318}
+.discovery-field .field-hint{color:var(--muted,#667085);line-height:1.35}
 .discovery-inline{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .discovery-segment{display:flex;flex-wrap:wrap;gap:6px}
 .discovery-segment button{border:1px solid var(--line-strong);background:var(--surface);color:var(--muted);border-radius:8px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer}

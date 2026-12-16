@@ -624,6 +624,30 @@ export function briefMatches(text, options = {}) {
   };
 }
 
+// Words of a sector's name that do not say what it is about.
+const SECTOR_FILLER = new Set(["and", "the", "of", "for", "systems", "system", "sector", "sectors",
+  "security", "transition", "other", "cross", "thematic"]);
+
+/**
+ * The sector a request's words point to (16 Dec 2026): each sector's name words, matched
+ * on their stem ("agricultural" finds Agriculture), so a request need not name the sector
+ * exactly. One clear best is the sector; two or more equally good ones are returned as
+ * candidates for the person to choose from; none is neither.
+ */
+export function sectorGuess(text, topics = []) {
+  const words = String(text || "").toLowerCase().match(/[a-z]+/g) || [];
+  const stem = (w) => (w.length > 5 ? w.slice(0, 5) : w);
+  const said = new Set(words.map(stem));
+  const scored = (topics || []).map((t) => {
+    const own = [...new Set((String(t.name || "").toLowerCase().match(/[a-z]+/g) || [])
+      .filter((w) => w.length > 2 && !SECTOR_FILLER.has(w)).map(stem))];
+    return {code: t.code, score: own.filter((w) => said.has(w)).length};
+  }).filter((s) => s.score > 0).sort((a, b) => b.score - a.score);
+  if (!scored.length) return {sector: null, candidates: []};
+  const best = scored.filter((s) => s.score === scored[0].score).map((s) => s.code);
+  return best.length === 1 ? {sector: best[0], candidates: []} : {sector: null, candidates: best};
+}
+
 /** The request's name: the brief's first line, which is what a person reads. */
 export function briefTitle(text) {
   const first = String(text || "").split(/[\n.;]/)[0].trim();
@@ -638,10 +662,17 @@ export function resolveDraft(form, options = {}) {
   const brief = String(form.brief || "").trim();
   if (!brief) return form;
   const found = briefMatches(brief, options);
+  // 16 Dec 2026: the sector the words point to; when they point to none clearly, every
+  // sector (Any), with a hint under the box (``draftHints``) - never a refusal.
+  const guess = sectorGuess(brief, options.topics);
+  // Two sectors equally likely: only one named in full settles it ("water" alone does not).
+  const fullName = (options.topics || []).find((t) => guess.candidates.includes(t.code)
+    && brief.toLowerCase().includes(String(t.name).toLowerCase()));
+  const guessed = guess.candidates.length ? fullName?.code : (found.sector || guess.sector);
   const resolved = {
     ...form,
     title: form.title.trim() || briefTitle(brief),
-    sector: form.sector || found.sector || "",
+    sector: form.sector || guessed || ANY_SECTOR,
     focusTerms: form.focusTerms.length
       ? form.focusTerms
       : briefTerms(brief, options.max_focus_terms || 8),
@@ -1183,24 +1214,36 @@ export function draftProblems(rawForm, options) {
     problems.brief = "Say what you are looking for.";
     problems.title = "Give the request a name.";
   }
-  if (form.sector === ANY_SECTOR && !form.focusTerms.length) {
-    problems.sector = "All sectors needs a sub-topic to search for.";
-    problems.brief = "With all sectors, add at least one line naming what to search for.";
-  }
-  if (!form.sector) {
-    problems.sector = "Choose a sector.";
-    if (String(rawForm.brief || "").trim()) {
-      // The brief named no sector the catalog knows, so the agent has no part
-      // of the map to grow. Said here rather than only in the hidden panel.
-      problems.brief = "Name one of the sectors below, or choose one in Details.";
-    }
-  }
+  // 16 Dec 2026: a request across every sector runs too. The agent searches the
+  // request's own words when it gives no further lines (discovery_request.themes).
+  if (!form.sector) problems.sector = "Choose a sector.";
   if (form.areaKind === "region" && !form.region) problems.area = "Choose a region.";
   if (form.areaKind === "state" && !form.state) problems.area = "Choose a state.";
   const cap = Number(form.cap);
   const maxCap = options?.max_new_actors_per_run || 50;
   if (!Number.isInteger(cap) || cap < 1 || cap > maxCap) problems.cap = `Between 1 and ${maxCap}.`;
   return {...problems, ...scheduleProblems(form)};
+}
+
+/**
+ * Advice under the Sector box that does not stop the request (16 Dec 2026): which sector
+ * was taken from its words, or that naming one gives better results than every sector.
+ */
+export function draftHints(rawForm, options = {}) {
+  const brief = String(rawForm.brief || "").trim();
+  if (!brief || rawForm.sector) return {};
+  const draft = resolveDraft(rawForm, options);
+  const name = (code) => (options.topics || []).find((t) => t.code === code)?.name || code;
+  if (draft.sector && draft.sector !== ANY_SECTOR) {
+    return {sector: `Taken from your request: ${name(draft.sector)}. Choose another if it is wrong.`};
+  }
+  const {candidates} = sectorGuess(brief, options.topics);
+  if (candidates.length > 1) {
+    return {sector: `Your request could fit ${candidates.map(name).join(" or ")}. Choose one for `
+      + "better results, or leave Any to search every sector."};
+  }
+  return {sector: "No sector was recognised in your request, so every sector is searched. "
+    + "Naming the sector in your request, or choosing it here, gives better results."};
 }
 
 // ------------------------------------------------------- events and people
@@ -1497,12 +1540,13 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
     return body;
   }
 
-  function Field({label, error, children, wide}) {
+  function Field({label, error, hint, children, wide}) {
     // A div, not a label: a label forwards clicks on its text to the first
     // button inside it, which would flip the segmented controls.
     return html`<div role="group" aria-label=${label} class=${"discovery-field" + (wide ? " wide" : "") + (error ? " invalid" : "")}>
       <span class="discovery-label">${label}</span>${children}
       ${error && html`<small class="field-error">${error}</small>`}
+      ${!error && hint && html`<small class="field-hint">${hint}</small>`}
     </div>`;
   }
 
@@ -2323,6 +2367,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
     // draft, so the brief and the panel can never disagree about what will run.
     const draft = resolveDraft(form, options || {});
     const problems = draftProblems(form, options || {});
+    const hints = draftHints(form, options || {});
     const valid = Object.keys(problems).length === 0;
     const shown = touched ? problems : {};
 
@@ -2442,7 +2487,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
             onInput=${(e) => set({brief: e.target.value})}></textarea>
         <//>
         <div class="discovery-row3">
-          <${Field} label="Sector" error=${shown.sector}>
+          <${Field} label="Sector" error=${shown.sector} hint=${hints.sector}>
             <select value=${draft.sector} onChange=${(e) => set({sector: e.target.value})}>
               ${!draft.sector && html`<option value="">Choose a sector</option>`}
               <option value=${ANY_SECTOR}>Any</option>

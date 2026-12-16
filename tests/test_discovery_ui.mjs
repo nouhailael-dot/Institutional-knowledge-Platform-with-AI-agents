@@ -199,15 +199,31 @@ test('what a person typed always beats what the brief implies', async () => {
   assert.equal(draft.areaKind, 'us');
 });
 
-test('a brief naming no known sector is refused, and says so', async () => {
-  const {draftProblems} = await import('../frontend/discovery.js');
+test('a brief naming no clear sector runs across every sector, with a hint (16 Dec 2026)', async () => {
+  const {draftProblems, draftHints, resolveDraft} = await import('../frontend/discovery.js');
   const vague = form({title: '', sector: '', focusTerms: [], brief: 'interesting places near me'});
-  const problems = draftProblems(vague, OPTIONS);
-  assert.match(problems.brief, /Name one of the sectors/);
-  assert.ok(problems.sector);
-  // With a sector named, the same brief is accepted.
-  assert.equal(draftProblems(form({title: '', sector: '', focusTerms: [],
-    brief: 'Energy organizations, battery storage'}), OPTIONS).sector, undefined);
+  assert.deepEqual(draftProblems(vague, OPTIONS), {});
+  assert.equal(resolveDraft(vague, OPTIONS).sector, 'ANY');
+  assert.match(draftHints(vague, OPTIONS).sector, /every sector is searched/);
+  // Any, one line, no further lines: still runs (the agent searches the request's words).
+  assert.deepEqual(draftProblems(form({sector: 'ANY', focusTerms: [], brief: 'Water startups'}), OPTIONS), {});
+});
+
+test('the sector is worked out from the request words, or the choices are offered', async () => {
+  const {sectorGuess, resolveDraft, draftHints} = await import('../frontend/discovery.js');
+  const topics = [{code: 'WATER', name: 'Water Security'},
+    {code: 'AGRI', name: 'Agriculture & Food Systems'},
+    {code: 'ENERGY', name: 'Energy Transition'}];
+  const options = {...OPTIONS, topics};
+  assert.deepEqual(sectorGuess('Agricultural research centres in Texas', topics), {sector: 'AGRI', candidates: []});
+  assert.deepEqual(sectorGuess('agricultural water management in Texas', topics).candidates, ['WATER', 'AGRI']);
+  const clear = form({title: '', sector: '', focusTerms: [], brief: 'Food processing companies in Ohio'});
+  assert.equal(resolveDraft(clear, options).sector, 'AGRI');
+  assert.match(draftHints(clear, options).sector, /Taken from your request: Agriculture & Food Systems/);
+  const both = form({title: '', sector: '', focusTerms: [], brief: 'agricultural water management in Texas'});
+  assert.match(draftHints(both, options).sector, /Water Security or Agriculture & Food Systems/);
+  // A sector the person chose is theirs: no hint.
+  assert.deepEqual(draftHints(form({sector: 'ENERGY', brief: 'agricultural water'}), options), {});
 });
 
 test('a long line is flagged: every word of it must appear on the page', async () => {
