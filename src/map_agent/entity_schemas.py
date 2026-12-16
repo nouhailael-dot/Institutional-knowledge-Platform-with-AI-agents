@@ -277,8 +277,8 @@ def submit_entities_tool(entity_type: str, sectors: list[str] | None = None) -> 
     }
 
 # V2 adds light-pull fields without changing production database columns.
-from src.map_agent.actor_profile import (ALL_CATEGORY_TYPES, CATEGORIES, CATEGORY_FACTS,
-                                         CATEGORY_TYPES, FACT_KEYS, OTHER_FACT)
+from src.map_agent.actor_profile import (ALL_CATEGORY_TYPES, CATEGORIES, CATEGORY_TYPES,
+                                         DETAIL_FIELDS, DETAIL_KEYS, OTHER_FACT)
 _ACTOR_ITEM['properties']['actor_type'] = {'type': 'string', 'enum': CATEGORIES}
 # One flat list, because the schema cannot tie a list to the chosen category;
 # normalize_actor_profile rejects a type from the wrong category.
@@ -298,11 +298,13 @@ for key, description in {
 }.items():
     _ACTOR_ITEM['properties'][key] = {'type':'string', 'description':description}
 _ACTOR_ITEM['properties']['match_strength'] = {'type':'string', 'enum':['strong','moderate']}
-_ACTOR_ITEM['properties']['category_details'] = {'type':'array', 'maxItems':8,
-    'description': 'Category facts, each under its key from the chosen category: '
-                   + ' | '.join(f'{c}: {", ".join(k)}' for c, k in CATEGORY_FACTS.items()),
+# 16 Dec 2026: the agreed fields file's keys (actor_profile.DETAIL_FIELDS), Recent
+# Activity and Funding Signal for every organization, then the category's own.
+_ACTOR_ITEM['properties']['category_details'] = {'type':'array', 'maxItems':14,
+    'description': 'Agreed facts, each under its key from the chosen category: '
+                   + ' | '.join(f'{c}: {", ".join(k)}' for c, k in DETAIL_FIELDS.items()),
     'items':{'type':'object','properties':{
-        'key':{'type':'string', 'enum':[*FACT_KEYS, OTHER_FACT]},
+        'key':{'type':'string', 'enum':[*DETAIL_KEYS, OTHER_FACT]},
         'label':{'type':'string'}, 'value':{'type':'string'}},
     'required':['key','label','value'],'additionalProperties':False}}
 # Each relationship reads "this organization <relationship> organization_name" (29 Nov

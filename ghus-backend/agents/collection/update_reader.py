@@ -115,25 +115,32 @@ RECORD_CATEGORY_SCHEMA = {
 _NEVER_FOR_UNITS = {"university_academic": "university_system"}
 
 
-def quote_names_itself(name: str, website: str, quote: str) -> bool:
-    """One quote names this exact organisation: its full name, one part of a compound name
-    in full ("Kyl Center for Water Policy" of "Arizona State University - Kyl Center for
-    Water Policy"), its acronym as the name writes it in brackets (the sheet enrichment's
-    rule), or its website. Shared words are not enough: "Example University" does not
-    name "Example Water Lab"."""
-    from agents.collection.light_pull_reader import names_in_full
+def _shared_naming():
+    """The platform's one naming rule (``page_reader.naming`` at the repository root)."""
+    import sys
+    from pathlib import Path
 
-    plain = re.sub(r"\(.*?\)", " ", name)
-    if names_in_full(plain, website, quote, quote):
-        return True
-    for part in re.split(r"\s[-–—|]\s|,|:", plain):
-        if len(re.findall(r"[A-Za-z0-9]+", part)) >= 2 and names_in_full(part, "", "", quote):
-            return True
-    acronyms = re.findall(r"\(([A-Z][A-Za-z&\-]{1,10})\)", name)
-    return any(re.search(rf"\b{re.escape(a)}\b", quote) for a in acronyms)
+    repo = str(Path(__file__).resolve().parents[3])
+    if repo not in sys.path:
+        sys.path.append(repo)          # last: the backend's own ``src`` keeps winning
+    from page_reader.naming import names_organization
+
+    return names_organization
 
 
-def identity_unsupported(asked: dict, *, name: str, website: str, texts: dict) -> str | None:
+def quote_names_itself(name: str, website: str, quote: str, other_names=()) -> bool:
+    """One quote names this exact organisation (16 Dec 2026: the platform's one rule,
+    ``page_reader.naming``, shared with Explore and Map): its full name, one part of a
+    compound name in full ("Kyl Center for Water Policy" of "Arizona State University -
+    Kyl Center for Water Policy"), its name without a parent's short prefix ("Maricopa
+    Agricultural Center" of "UA Maricopa Agricultural Center"), one of its other names or
+    an acronym it is known by ("ABWC", "CAP"), or its website. Shared words are not
+    enough: "Example University" does not name "Example Water Lab"."""
+    return _shared_naming()(quote, name, other_names=other_names, website=website, html=quote)
+
+
+def identity_unsupported(asked: dict, *, name: str, website: str, texts: dict,
+                         other_names=()) -> str | None:
     """Why a confirmed identity has no evidence, or None (8 Dec 2026, GHUS V3): its quote
     must be on a page read and name this exact organisation (``quote_names_itself``)."""
     from agents.collection.light_pull_reader import quote_on_page
@@ -143,7 +150,7 @@ def identity_unsupported(asked: dict, *, name: str, website: str, texts: dict) -
         return "no quote shows it is this organisation"
     if not any(quote_on_page(quote, t) for t in texts.values()):
         return "the quote given for its identity is not on any page read"
-    if not quote_names_itself(name, website, quote):
+    if not quote_names_itself(name, website, quote, other_names):
         return "the quote given for its identity does not name the organisation"
     return None
 
@@ -206,11 +213,15 @@ class DefinitionsUpdateReader(UpdateReader):
     # organisation, so checking the category costs almost nothing per record.
     system = ORG_SYSTEM + ORG_RECORD_CHECK + catalog_text()
 
+    # The record's other names (16 Dec 2026), set by the caller like ``sector_names``: a
+    # page or quote naming it by one of them names it.
+    other_names: tuple[str, ...] = ()
+
     def read(self, *, name: str, website: str, actor_category: str | None, **kwargs):
         # The approved definitions are applied by every reader now (``approved_criteria``).
         self._recorded = {"category": actor_category or "",
                           "category_type": str(kwargs.get("category_type") or ""),
-                          "website": website or ""}
+                          "website": website or "", "other_names": tuple(self.other_names)}
         self._category_boxes: list[str] = []
         self._proposal = None
         result = super().read(name=name, website=website, actor_category=actor_category, **kwargs)
@@ -273,7 +284,8 @@ class DefinitionsUpdateReader(UpdateReader):
         if isinstance(asked, dict):
             unsupported = (identity_unsupported(asked, name=name,
                                                 website=self._recorded["website"],
-                                                texts=dict(result.texts or {}))
+                                                texts=dict(result.texts or {}),
+                                                other_names=self.other_names)
                            if asked.get("status") == "confirmed" else None)
             eligible, _why = compass_eligibility(
                 str(asked.get("entity_kind") or "other"),
@@ -418,12 +430,15 @@ def check_record(result, *, name: str, website: str, recorded: dict) -> dict:
     operating = str(asked.get("operating_status") or "unknown")
     reason = str(asked.get("reason") or "")[:300]
     texts = dict(getattr(result, "texts", {}) or {})
-    named = any(names_in_full(name, website, "", t) for t in texts.values())
+    other = tuple(recorded.get("other_names") or ())
+    named = any(names_in_full(name, website, "", t)
+                or _shared_naming()(t, name, other_names=other) for t in texts.values())
     if status == "confirmed" and texts and not named and (
             out["website"].get("status") in ("does_not_name", "could_not_be_opened", "moved")):
         status, reason = "uncertain", ("no page read names the organisation, and its recorded "
                                        "website did not establish it")
-    unsupported = (identity_unsupported(asked, name=name, website=website, texts=texts)
+    unsupported = (identity_unsupported(asked, name=name, website=website, texts=texts,
+                                        other_names=other)
                    if status == "confirmed" else None)
     if unsupported:
         status, reason = "uncertain", unsupported

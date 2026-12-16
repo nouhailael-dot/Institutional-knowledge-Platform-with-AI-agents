@@ -14,14 +14,10 @@ the page it is on, and when the page was read; the run is the candidate's.
 
 from __future__ import annotations
 
-import json
 import re
 from datetime import datetime
 
-from bs4 import BeautifulSoup
-
-from agents.collection.light_pull_reader import _footer_text, quote_on_page
-from agents.discovery.search.actor_scoring import _visible_html_text
+from agents.collection.light_pull_reader import quote_on_page
 
 _TEXT = {"type": ["string", "null"]}
 _LIST = {"type": "array", "items": {"type": "string"}, "maxItems": 6}
@@ -194,39 +190,6 @@ def _item_supported(item: str, text: str, quote: str | None) -> bool:
 
 
 READING_MAX_CHARS = 16000
-_STRUCTURED_TYPES = ("event", "person", "educationevent", "businessevent")
-_KEY_LINK = re.compile(r"regist|ticket|rsvp|agenda|program|linkedin\.com/in/", re.I)
-
-
-def _structured_data(soup) -> list[str]:
-    """schema.org Event or Person blocks (JSON-LD), compact: dates, place, organiser, status."""
-    blocks: list[str] = []
-    for tag in soup.find_all("script", attrs={"type": "application/ld+json"}):
-        try:
-            data = json.loads(tag.string or "")
-        except (TypeError, ValueError):
-            continue
-        items = data if isinstance(data, list) else data.get("@graph", [data]) \
-            if isinstance(data, dict) else []
-        for item in items:
-            kind = item.get("@type") if isinstance(item, dict) else None
-            kinds = kind if isinstance(kind, list) else [kind]
-            if any(str(k or "").lower() in _STRUCTURED_TYPES for k in kinds):
-                blocks.append(json.dumps(item, ensure_ascii=False)[:2000])
-    return blocks[:3]
-
-
-def _key_links(soup) -> list[str]:
-    links, seen = [], set()
-    for a in soup.find_all("a", href=True):
-        text = " ".join(a.get_text(" ", strip=True).split())[:80]
-        href = str(a["href"]).strip()
-        if href not in seen and (_KEY_LINK.search(text) or _KEY_LINK.search(href)):
-            seen.add(href)
-            links.append(f"{text or 'link'}: {href}")
-    return links[:12]
-
-
 def page_text(html: str) -> str:
     """What the agent reads of a page: its readable text, not the raw HTML.
 
@@ -234,19 +197,15 @@ def page_text(html: str) -> str:
     (a median 6% of an event page's text). This is the page's title and
     description, main text, footer, schema.org Event/Person data and its
     registration, agenda and LinkedIn links - the same text quotes are
-    checked against.
+    checked against. 16 Dec 2026: the platform's one HTML reader
+    (``page_reader.html.reading_text``), shared with Explore and Map; moved unchanged.
     """
-    soup = BeautifulSoup(html or "", "html.parser")
-    structured = _structured_data(soup)
-    links = _key_links(soup)
-    footer = _footer_text(html or "")
-    tail = "".join([
-        f"\nStructured data: {' | '.join(structured)}" if structured else "",
-        f"\nLinks: {' | '.join(links)}" if links else "",
-        f"\nFooter: {footer}" if footer else "",
-    ])[:READING_MAX_CHARS // 3]
-    body = _visible_html_text(html or "")[:READING_MAX_CHARS - len(tail)]
-    return body + tail
+    from agents.common.platform_root import on_path
+
+    on_path()
+    from page_reader.html import reading_text as shared
+
+    return shared(html, READING_MAX_CHARS)
 
 
 def reading_text(content: str, content_type: str | None) -> str:

@@ -172,6 +172,7 @@ def light_pull(cur, columns: dict, *, category_code: str | None, reader, topic_t
     kinds = du.column_kinds(cur)
     every = [b for b in du.read_fields(category_code) if b == "location" or du.column_of(b)]
     reader.sector_names = du.sector_names(cur)
+    reader.other_names = tuple(n for n in columns.get("other_names") or () if n)   # 16 Dec 2026
     wanted = [b for b in every
               if (b == "location" and not (columns.get("city") or columns.get("state")))
               or (b != "location" and columns.get(du.column_of(b)) in (None, "", []))]

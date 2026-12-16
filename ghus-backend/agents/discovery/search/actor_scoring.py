@@ -549,28 +549,15 @@ def prepare_actor_rubric_content(
 
 
 def _visible_html_text(content: str) -> str:
-    soup = BeautifulSoup(content, "html.parser")
-    metadata: list[str] = []
-    if soup.title:
-        title = " ".join(soup.title.get_text(" ", strip=True).split())
-        if title:
-            metadata.append(title)
-    for attributes in (
-        {"name": "description"},
-        {"property": "og:description"},
-    ):
-        tag = soup.find("meta", attrs=attributes)
-        description = " ".join(str(tag.get("content") or "").split()) if tag else ""
-        if description and description not in metadata:
-            metadata.append(description)
-    for element in soup.find_all(
-        ["script", "style", "noscript", "nav", "header", "footer", "template"]
-    ):
-        element.decompose()
-    for element in soup.find_all(attrs={"role": ["navigation", "banner", "contentinfo"]}):
-        element.decompose()
-    root = soup.find("main") or soup.find(attrs={"role": "main"}) or soup.body or soup
-    return _normalize_visible_text("\n".join([*metadata, *root.stripped_strings]))
+    """The page's title, description and main text (16 Dec 2026: the platform's one HTML
+    reader, ``page_reader.html.visible_text``, shared with Explore and Map; moved there
+    unchanged)."""
+    from agents.common.platform_root import on_path
+
+    on_path()
+    from page_reader.html import visible_text
+
+    return visible_text(content)
 
 
 def _normalize_visible_text(content: str) -> str:

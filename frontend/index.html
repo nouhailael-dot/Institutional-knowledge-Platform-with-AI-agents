@@ -2544,7 +2544,7 @@ function mergedDetails(details){
   for(const d of details||[]){
     if(!d||!d.label||!d.value) continue;
     const k=plainWords(d.label), row=byLabel.get(k);
-    if(!row) byLabel.set(k,{label:d.label,value:String(d.value)});
+    if(!row) byLabel.set(k,{label:d.label,value:String(d.value),key:d.key});
     else if(!plainWords(row.value).includes(plainWords(d.value))) row.value+="; "+d.value;
   }
   return [...byLabel.values()];
@@ -2562,7 +2562,11 @@ function orgFacts(actor){
     if(PUBLIC_PRIVATE.test(label)){publicPrivate=d.value;continue;}
     if(FOCUS_LIKE.test(label)&&actor.primary_technical_focus) continue;
     if(/^operator$/i.test(label)&&operated) continue;
-    (LISTED_FACT.test(label)?listed:extra).push(d);
+    // A fact under an agreed field's key is the category's own (16 Dec 2026: the card's
+    // details follow the agreed fields file, whose names - "Recent Activity", "Members" -
+    // the label list does not know); only one keyed "other" is additional.
+    const own=d.key&&d.key!=="other";
+    ((own||LISTED_FACT.test(label))?listed:extra).push(d);
   }
   return {rels,listed,extra,publicPrivate};
 }

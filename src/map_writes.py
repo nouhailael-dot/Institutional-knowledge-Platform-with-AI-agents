@@ -177,7 +177,7 @@ def columns(cur, kind: str, entity: dict) -> dict:
         rel = {(_text(r.get("relationship")) or "").casefold(): _text(r.get("organization_name"))
                for r in _relationships(entity)}
         strength = (_text(entity.get("match_strength")) or "").capitalize()
-        return {
+        cols = {
             "name": _text(entity.get("name")), "other_names": _list(entity.get("other_names")),
             "website": _text(entity.get("website")),
             "website_domain": domain(entity.get("website")) or None,
@@ -201,7 +201,9 @@ def columns(cur, kind: str, entity: dict) -> dict:
             "um6p_ocp_status": _um6p(entity),
             "um6p_ocp_connection": _text(entity.get("um6p_ocp_detail")),
             "source_urls": [s.url for s in _sources(entity)] or None,
+            "rankings": entity.get("rankings") or None,
         }
+        return _agreed_details(cur, cols, entity)
     if kind == "event":
         venue, city, state, country = _place_parts(entity.get("location"))
         return {
@@ -236,6 +238,42 @@ def columns(cur, kind: str, entity: dict) -> dict:
         "um6p_ocp_status": _um6p(entity),
         "um6p_ocp_connection": _text(entity.get("um6p_ocp_detail")),
     }
+
+
+def _organization_kinds(cur) -> dict[str, str]:
+    cur.execute("SELECT column_name, udt_name FROM information_schema.columns "
+                "WHERE table_schema = 'directory' AND table_name = 'organization'")
+    return {r["column_name"]: r["udt_name"] for r in cur.fetchall()}
+
+
+def _agreed_details(cur, cols: dict, entity: dict) -> dict:
+    """The card's agreed facts (category_details) in their columns, and every json column
+    in its stored form (16 Dec 2026).
+
+    Before, a map card's category facts (rankings, funding stage, members...) were shown
+    on the card and never saved on the new database. Each now goes to the column the
+    agreed fields file gives its key (writer.boxes.column_of, the one Monitor uses), shaped
+    as the Directory's Edit shapes it (entries for a list field); a column the card already
+    filled is kept, and a fact keyed 'other' stays on the card."""
+    from src.org_fields import edited_value
+    from writer.boxes import READ_AS, column_of, shape_value
+
+    kinds = _organization_kinds(cur)
+    for detail in entity.get("category_details") or []:
+        if not isinstance(detail, dict):
+            continue
+        key, value = detail.get("key"), _text(detail.get("value"))
+        # A map made before 16 Dec keeps its old project keys ("relevant_centers_programs",
+        # "relevant_program"...): they read into Current Activities, as on Monitor (eval A2).
+        column = column_of(READ_AS.get(key, key)) if key and key != "other" else None
+        if not column or not value or column not in kinds or cols.get(column) not in (None, "", []):
+            continue
+        cols[column] = (edited_value(column, value) if kinds[column] == "jsonb"
+                        else shape_value(kinds[column], value))
+    for column, value in list(cols.items()):
+        if isinstance(value, str) and kinds.get(column) == "jsonb":
+            cols[column] = edited_value(column, value)     # entries as entries, not one line
+    return cols
 
 
 # ----------------------------------------------------------------------- who is who

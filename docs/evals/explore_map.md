@@ -91,6 +91,26 @@ updates its line here in the same commit.
 | P3 | Saved with place | Verify "Debankur Sanyal" → Water → Confirm | City Maricopa, state AZ, country United States saved (14 Dec fix); in the Directory's People |
 | P4 | Linked to the organization | Same, after C5 saved the Maricopa center | Linked to "University of Arizona Maricopa Agricultural Center" (close-name link, 14 Dec); shown under Connections |
 
+### E2. Agreed fields saved (16 Dec 2026: one field list for the map and Monitor)
+
+| ID | Feature | How to try it | Expected |
+|---|---|---|---|
+| A1 | Category details saved | Verify "MyLand" → its sector → Confirm | Database: its Technology and Use Case in `technology_use_case`, its Pilot or Customer Evidence in `commercial_validation` (as entries); the card's other fields as before |
+| A2 | Old project details saved | Verify "University of Arizona Cooperative Extension Water Irrigation Efficiency Program" → Confirm | Its "Main Relevant Centers and Programs" detail is in `current_activities` when the card had no Current Activities of its own (old project boxes read into Current Activities, writer.boxes.READ_AS); kept as they were otherwise |
+| A3 | A detail with no agreed field | Same as C11 ("Agribusiness & Water Council of Arizona") | Its "Type" and "Sector and Geographic Scope" details (no agreed field) are not saved anywhere and nothing fails |
+| A4 | Shown in the Directory | Open MyLand in the Directory | Technology and Use Case and Pilot or Customer Evidence under its fields, in the file's names |
+
+### E3. Shared search (free checks, no AI: run outside the browser)
+
+| ID | Feature | How to try it | Expected |
+|---|---|---|---|
+| S1 | PDF read | `fetch_page` on ADWR's 2022 Conservation Report | Its text, format pdf (not "Unsupported page type") |
+| S2 | Same-site redirect | `fetch_page("http://www.cap-az.com/")` | The https page's text; the asked address kept, `final_url` the https one |
+| S3 | Monitor reads PDFs | `OpenWebEventSource.fetch` on the same PDF (backend Python) | Its text as `text/plain`, format pdf, not raw bytes |
+| S4 | One field list | For every category: the map's details plus its own card fields = Monitor's `read_fields` | The same boxes on both pages |
+| S5 | One naming rule | The comparison's pages: ABWC, CAP, Maricopa Agricultural Center; "The Water Council" | Named; not named |
+| S6 | One HTML reader | The map's page text and Monitor's `page_text` for one real page | The same text (the map's cut at 24,000 characters) |
+
 ### F. Needs paid research (Couldn't check without a budget)
 
 | ID | Feature | Expected when checked with a budget |

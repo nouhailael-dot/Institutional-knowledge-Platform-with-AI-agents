@@ -8,9 +8,10 @@
   set, as the one Active account in ``directory.app_user``. The decision and change log
   carry that account, as they would after a real sign-in.
 - Everything that still writes the LIVE database is switched off for this run: Data
-  Feed, Review's admission bridge, the discovery agents' requests, and paid map
-  research. Those pages are not on the new database yet; here they fail or show
-  nothing instead of writing live.
+  Feed, Review's admission bridge and paid map research. Those pages are not on the
+  new database yet; here they fail or show nothing instead of writing live.
+- Monitor and Update (15 Dec 2026) run on the new database, through ghus-backend's
+  Python (GHUS_DISCOVERY_PYTHON, default ghus-backend/.venv). Run now is paid.
 - Its own map and review files, outside the repository.
 - --research (14 Dec 2026): paid map research stays on for this run (Explore and Map's
   Claude web search, within each map's budget). Maps live in the database this run
@@ -66,6 +67,14 @@ def main() -> None:
 
     for name in SWITCHED_OFF:
         os.environ[name] = ""
+    # Monitor and Update (15 Dec 2026): its requests run on the new database since
+    # 9-11 Dec, so they are on here too, through ghus-backend's own Python. Run now is
+    # paid, within each request's own limit; scheduled runs stay off.
+    from scripts.run_hosted_server import _driver_urls
+    backend = ROOT / "ghus-backend"
+    os.environ["DISCOVERY_REQUESTS_DATABASE_URL"] = _driver_urls(new_url)[0]
+    os.environ["GHUS_DISCOVERY_PROJECT_ROOT"] = str(backend)
+    os.environ.setdefault("GHUS_DISCOVERY_PYTHON", str(backend / ".venv" / "bin" / "python"))
     os.environ["DATABASE_URL"] = new_url
     os.environ["DATABASE_SCHEMA"] = "directory"
     os.environ["MAP_RESEARCH_ENABLED"] = "1" if args.research else "false"

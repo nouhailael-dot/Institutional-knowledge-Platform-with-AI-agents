@@ -23,7 +23,7 @@ from src.map_agent.search_backend import ResearchSources, canonical_url, excerpt
 from src.map_agent.select import APPLIED, FAILED, NO_REQUIREMENTS, NONE_MATCHED, apply_request
 from src.map_agent.rankings import (filter_rankings, institution_name, is_ranked_institution,
                                     is_university, same_institution, PUBLISHERS, RANKING_DOMAINS)
-from src.map_agent.actor_profile import _GENERIC_WORDS, LIGHT_GUIDANCE, homepage, normalize_actor_profile, website_matches
+from src.map_agent.actor_profile import LIGHT_GUIDANCE, homepage, normalize_actor_profile, website_matches
 from src.map_agent.people_validation import entity_rows, ExtractionError, affiliation_matches, check_people_evidence
 
 EXTRACTION_MODEL = "claude-sonnet-5-5"
@@ -640,25 +640,19 @@ def _source_filter(entity, available):
 _REFERENCE_LIST = re.compile(r"\n\s*References\b| References \[ edit \]|\u2191")
 
 
-def _words_of(value):
-    return " ".join(re.findall(r"\w+", str(value).casefold()))
-
-
 def names_the_organization(text, entity):
-    """True when the page's own text (not its reference list) names the organization:
-    its name, another name or an acronym it spells out, or most of its name's words."""
+    """True when the page's own text (not its reference list) names the organization.
+
+    16 Dec 2026: the platform's one rule (page_reader.naming), shared with Monitor and
+    Update: its full name, a part of a compound name, its name without a parent's short
+    prefix, one of its other names or an acronym it is known by. Most of its words are no
+    longer enough ("The Water Council" would match any page saying "water council")."""
+    from page_reader.naming import names_organization
+
     cut = _REFERENCE_LIST.search(text or "")
-    body = " " + _words_of((text or "")[:cut.start()] if cut else text) + " "
-    names = [str(entity.get("name") or "")] + [n for n in re.split(r"[;,]", str(entity.get("other_names") or "")) if n.strip()]
-    names += [re.sub(r"\s*\([^)]*\)", "", n) for n in names]
-    if any(f" {_words_of(n)} " in body for n in names if len(_words_of(n)) >= 3):
-        return True
-    acronyms = set(re.findall(r"\(([A-Z][A-Za-z&]{2,7})\)", " ".join(names)))
-    acronyms |= {t for n in names for t in re.findall(r"\b[A-Z][A-Z&]{2,7}\b", n)}
-    if any(f" {a.casefold()} " in body for a in acronyms):
-        return True
-    words = {w for w in _words_of(entity.get("name")).split() if len(w) >= 3 and w not in _GENERIC_WORDS}
-    return bool(words) and 2 * sum(f" {w} " in body for w in words) > len(words)
+    body = (text or "")[:cut.start()] if cut else (text or "")
+    others = [n for n in re.split(r"[;,]", str(entity.get("other_names") or "")) if n.strip()]
+    return names_organization(body, str(entity.get("name") or ""), other_names=others)
 
 
 # The AI's notes about its sources, left inside facts (29 Nov 2026): "specific

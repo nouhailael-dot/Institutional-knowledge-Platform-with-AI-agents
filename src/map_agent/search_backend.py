@@ -14,17 +14,20 @@ import socket
 import ssl
 import time
 from html.parser import HTMLParser
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
 import anthropic
 from dotenv import load_dotenv
 
+from page_reader import MAX_PDF_BYTES, is_pdf, might_be_pdf, pdf_text  # noqa: F401 - pdf_text re-exported
+from page_reader.html import reading_text
 from src.map_agent.costs import paid_message
 from src.map_agent.run_store import BudgetStopped, MapStopped
 
 MAX_BYTES = 1_000_000
 MAX_PAGE_CHARS = 24_000
+MAX_REDIRECTS = 3            # same-site redirects followed per page (16 Dec 2026)
 ROBOTS_MAX_BYTES = 64_000
 AGENT_PRODUCT = "UM6P-MapResearch"
 load_dotenv()
@@ -103,11 +106,42 @@ def _pinned_connection(parts, timeout=12):
     return conn, sock, address, host
 
 
+def _same_site(a, b):
+    """The same host, allowing for "www." (http to https and moved paths are same-site)."""
+    def bare(url):
+        host = urlsplit(url).hostname or ""
+        return host[4:] if host.startswith("www.") else host
+    return bare(a) == bare(b)
+
+
 def fetch_page(url):
-    """No environment proxies, cookies, authorization, redirects, JS, or downloads.
-    Redirects/unsupported pages are reported as gaps, not bypassed.
+    """No environment proxies, cookies, authorization, JS, or downloads.
+
+    A redirect within the same site (http to https, "www.", a moved page) is followed,
+    at most MAX_REDIRECTS times, each new address checked like the first (public
+    address, robots.txt); one to another site is reported as a gap, not followed
+    (16 Dec 2026: before this, every redirect lost the page). The result keeps the
+    address that was asked for, so the map's sources stay the ones it searched.
     """
-    url = canonical_url(url)
+    start = current = canonical_url(url)
+    for _ in range(MAX_REDIRECTS + 1):
+        result = _fetch_once(current)
+        if "redirect" not in result:
+            result["url"] = start
+            if current != start:
+                result["final_url"] = current
+            return result
+        target = canonical_url(urljoin(current, result["redirect"]))
+        if not _same_site(start, target):
+            raise ValueError("Page redirects to another site; not followed")
+        if not robots_allows(target):
+            raise ValueError("Site asks automated readers not to read this page (robots.txt)")
+        current = target
+    raise ValueError("Too many redirects; not followed")
+
+
+def _fetch_once(url):
+    """One request: the page's text, or {"redirect": location} for a redirect."""
     parts = urlsplit(url)
     conn, sock, address, host = _pinned_connection(parts)
     try:
@@ -116,27 +150,43 @@ def fetch_page(url):
             sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
         conn.sock = sock
         conn.request("GET", urlunsplit(("", "", parts.path or "/", parts.query, "")),
-                     headers={"User-Agent": user_agent(), "Accept": "text/html,text/plain",
+                     headers={"User-Agent": user_agent(),
+                              "Accept": "text/html,text/plain,application/pdf",
                               "Accept-Encoding": "identity"})
         response = conn.getresponse()
+        if response.status in (301, 302, 303, 307, 308):
+            location = response.getheader("Location")
+            if not isinstance(location, str) or not location.strip():
+                raise ValueError("Page returned HTTP " + str(response.status) + " with no address; not followed")
+            return {"redirect": location.strip()}
         if response.status != 200:
             raise ValueError("Page returned HTTP " + str(response.status) + "; not followed")
         mime = response.getheader("Content-Type", "").lower()
-        if not any(t in mime for t in ("text/html", "text/plain", "application/xhtml+xml")):
+        maybe_pdf = might_be_pdf(mime)
+        if not maybe_pdf and not any(t in mime for t in ("text/html", "text/plain", "application/xhtml+xml")):
             raise ValueError("Unsupported page type")
         if response.getheader("Content-Encoding", "identity") not in ("", "identity"):
             raise ValueError("Compressed page skipped")
         # Both byte and elapsed-time limits; never execute page content.
-        data, deadline = bytearray(), time.monotonic() + 20
-        while len(data) <= MAX_BYTES:
+        limit = MAX_PDF_BYTES if maybe_pdf else MAX_BYTES
+        data, deadline = bytearray(), time.monotonic() + (30 if maybe_pdf else 20)
+        while len(data) <= limit:
             if time.monotonic() > deadline:
                 raise TimeoutError("Page read deadline reached")
-            chunk = response.read1(min(16384, MAX_BYTES + 1 - len(data)))
+            chunk = response.read1(min(65536, limit + 1 - len(data)))
             if not chunk:
                 break
             data.extend(chunk)
+        if maybe_pdf:
+            if not is_pdf(mime, bytes(data)):
+                raise ValueError("Unsupported page type")
+            text, more = pdf_text(bytes(data))       # Unreadable (a ValueError) when it cannot
+            return {"url": url, "text": text, "kind": "page", "format": "pdf", "truncated": more}
         text = bytes(data[:MAX_BYTES]).decode("utf-8", errors="replace")
-        text = plain_text(text) if "html" in mime else text
+        # 16 Dec 2026: the platform's one HTML reader (page_reader.html), the text Monitor
+        # reads: title and description, the main text without navigation, then the page's
+        # structured data, key links and footer.
+        text = reading_text(text, MAX_PAGE_CHARS) if "html" in mime else text
         return {"url": url, "text": text[:MAX_PAGE_CHARS], "kind": "page",
                 "truncated": len(data) > MAX_BYTES or len(text) > MAX_PAGE_CHARS}
     finally:
