@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from src.map_agent.run_store import RunStore, RunContext, MapStopped, BudgetStopped
 from src.map_agent.research import build_controlled_map, extract
 from src.map_agent.search_backend import (ClaudeSearch, ResearchSources, availability,
-                                          fetch_page, canonical_url, excerpt, plain_text)
+                                          fetch_page, canonical_url, excerpt, pdf_text, plain_text)
 
 
 class Block(SimpleNamespace):
@@ -292,6 +292,71 @@ class FetchSafetyTests(unittest.TestCase):
             dns.assert_called_once()
             sock.return_value.connect.assert_called_once_with(("93.184.216.34", 80))
             connection.return_value.request.assert_called_once()
+
+    @staticmethod
+    def _pdf(text):
+        """A one-page PDF with a text layer, built by hand (no PDF writer needed)."""
+        stream = f"BT /F1 11 Tf 40 700 Td ({text}) Tj ET".encode()
+        objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
+                   b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                   b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                   b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+                   b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+                   b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+        out, offsets = bytearray(b"%PDF-1.4\n"), []
+        for number, body in enumerate(objects, 1):
+            offsets.append(len(out))
+            out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+        xref = len(out)
+        out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+        out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+        out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+        return bytes(out)
+
+    def _fetch(self, body, content_type):
+        addresses = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 80))]
+        with patch("socket.getaddrinfo", return_value=addresses), patch("socket.socket"), \
+             patch("http.client.HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.getheader.side_effect = lambda name, default="": {
+                "Content-Type": content_type}.get(name, default)
+            response.read1.side_effect = [body, b""]
+            return fetch_page("http://example.org/report.pdf")
+
+    REPORT = ("Arizona Department of Water Resources conservation report: irrigation districts "
+              "reduced agricultural water use through lining canals and scheduling deliveries. ") * 3
+
+    def test_a_pdf_page_is_read_as_text(self):
+        page = self._fetch(self._pdf(self.REPORT), "application/pdf")
+        self.assertEqual((page["kind"], page["format"]), ("page", "pdf"))
+        self.assertIn("irrigation districts reduced agricultural water use", page["text"])
+        self.assertFalse(page["truncated"])
+        # A server that calls it a generic download is read too, by the file's own start.
+        page = self._fetch(self._pdf(self.REPORT), "application/octet-stream")
+        self.assertIn("canals", page["text"])
+
+    def test_an_unreadable_pdf_falls_back_to_its_snippet(self):
+        with self.assertRaisesRegex(ValueError, "no readable text"):      # scanned, image only
+            pdf_text(self._pdf("Cover"))
+        with self.assertRaisesRegex(ValueError, "could not be read"):     # broken file
+            self._fetch(b"%PDF-1.4\nnot really a pdf", "application/pdf")
+        with self.assertRaisesRegex(ValueError, "Unsupported page type"):  # a download that is not a PDF
+            self._fetch(b"PK\x03\x04zip", "application/octet-stream")
+        with self.assertRaisesRegex(ValueError, "Unsupported page type"):  # images are still never read
+            self._fetch(b"\x89PNG", "image/png")
+
+    def test_a_long_pdf_keeps_its_first_pages_within_the_limit(self):
+        from pypdf import PdfReader, PdfWriter
+        import io
+        page = PdfReader(io.BytesIO(self._pdf(self.REPORT))).pages[0]
+        writer, out = PdfWriter(), io.BytesIO()
+        for _ in range(60):
+            writer.add_page(page)
+        writer.write(out)
+        text, truncated = pdf_text(out.getvalue())
+        self.assertTrue(truncated)
+        self.assertLessEqual(len(text), 60_000)
 
     def test_extracts_bounded_text_without_executing_page_instructions(self):
         self.assertEqual(plain_text("<script>secret()</script><p>Lab research</p>"), "Lab research")

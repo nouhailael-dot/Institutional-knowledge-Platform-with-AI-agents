@@ -25,6 +25,13 @@ from src.map_agent.run_store import BudgetStopped, MapStopped
 
 MAX_BYTES = 1_000_000
 MAX_PAGE_CHARS = 24_000
+# PDFs (16 Dec 2026): reports, district lists and extension guides were only ever seen as
+# search snippets. A PDF's text is read when it has a text layer; its first pages are
+# mostly cover and contents, so more of it is kept for the excerpt to choose from.
+MAX_PDF_BYTES = 8_000_000
+MAX_PDF_PAGES = 40
+MAX_PDF_CHARS = 60_000
+_PDF_TYPES = ("application/pdf", "application/x-pdf")
 ROBOTS_MAX_BYTES = 64_000
 AGENT_PRODUCT = "UM6P-MapResearch"
 load_dotenv()
@@ -90,6 +97,36 @@ def plain_text(value):
     return "\n".join(parser.parts)
 
 
+def pdf_text(data):
+    """(text, truncated) of a PDF's text layer: at most MAX_PDF_PAGES pages and
+    MAX_PDF_CHARS characters. A protected, broken or scanned (image-only) PDF raises,
+    so the result falls back to its search snippet like any unreadable page."""
+    import io
+    import logging
+
+    from pypdf import PdfReader
+    logging.getLogger("pypdf").setLevel(logging.ERROR)   # its repair notes are not errors
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted and not reader.decrypt(""):
+            raise ValueError("Protected PDF skipped")
+        parts, size, pages = [], 0, len(reader.pages)
+        for page in reader.pages[:MAX_PDF_PAGES]:
+            piece = " ".join((page.extract_text() or "").split())
+            if piece:
+                parts.append(piece)
+                size += len(piece) + 2
+            if size >= MAX_PDF_CHARS:
+                break
+    except Exception as exc:  # noqa: BLE001 - a broken file is a gap, never a crash
+        message = str(exc) if str(exc).startswith("Protected PDF") else "PDF could not be read"
+        raise ValueError(message) from exc
+    text = "\n\n".join(parts)
+    if len(text) < 200:
+        raise ValueError("PDF has no readable text (scanned or image only)")
+    return text[:MAX_PDF_CHARS], pages > MAX_PDF_PAGES or len(text) > MAX_PDF_CHARS
+
+
 def _pinned_connection(parts, timeout=12):
     """Pin a validated public IP to prevent DNS rebinding; TLS still checks hostname."""
     host, port = parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
@@ -116,25 +153,35 @@ def fetch_page(url):
             sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
         conn.sock = sock
         conn.request("GET", urlunsplit(("", "", parts.path or "/", parts.query, "")),
-                     headers={"User-Agent": user_agent(), "Accept": "text/html,text/plain",
+                     headers={"User-Agent": user_agent(),
+                              "Accept": "text/html,text/plain,application/pdf",
                               "Accept-Encoding": "identity"})
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError("Page returned HTTP " + str(response.status) + "; not followed")
         mime = response.getheader("Content-Type", "").lower()
-        if not any(t in mime for t in ("text/html", "text/plain", "application/xhtml+xml")):
+        maybe_pdf = any(t in mime for t in _PDF_TYPES) or "application/octet-stream" in mime
+        if not maybe_pdf and not any(t in mime for t in ("text/html", "text/plain", "application/xhtml+xml")):
             raise ValueError("Unsupported page type")
         if response.getheader("Content-Encoding", "identity") not in ("", "identity"):
             raise ValueError("Compressed page skipped")
         # Both byte and elapsed-time limits; never execute page content.
-        data, deadline = bytearray(), time.monotonic() + 20
-        while len(data) <= MAX_BYTES:
+        limit = MAX_PDF_BYTES if maybe_pdf else MAX_BYTES
+        data, deadline = bytearray(), time.monotonic() + (30 if maybe_pdf else 20)
+        while len(data) <= limit:
             if time.monotonic() > deadline:
                 raise TimeoutError("Page read deadline reached")
-            chunk = response.read1(min(16384, MAX_BYTES + 1 - len(data)))
+            chunk = response.read1(min(65536, limit + 1 - len(data)))
             if not chunk:
                 break
             data.extend(chunk)
+        if maybe_pdf:
+            if not bytes(data[:1024]).lstrip().startswith(b"%PDF-"):
+                raise ValueError("Unsupported page type")
+            if len(data) > limit:
+                raise ValueError("PDF larger than 8 MB skipped")
+            text, more = pdf_text(bytes(data))
+            return {"url": url, "text": text, "kind": "page", "format": "pdf", "truncated": more}
         text = bytes(data[:MAX_BYTES]).decode("utf-8", errors="replace")
         text = plain_text(text) if "html" in mime else text
         return {"url": url, "text": text[:MAX_PAGE_CHARS], "kind": "page",
