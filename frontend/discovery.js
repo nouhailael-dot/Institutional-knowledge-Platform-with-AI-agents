@@ -152,6 +152,9 @@ export const STATUS_LABELS = {
   stalled: "Stopped responding",
   paused: "Paused",
   expired: "Finished",
+  // Has run and nothing more is scheduled (16 Dec 2026): a one-time request after its run.
+  finished: "Finished",
+  failed: "Failed",
   period_over: "Period over",
   cancelled: "Cancelled",
 };
@@ -317,6 +320,13 @@ export function requestStatus(request) {
   // Still active, but nothing more is scheduled: it runs only when asked.
   if (request.status === "active" && !request.next_run && request.skip_reason === "expired") {
     return "period_over";
+  }
+  // 16 Dec 2026: "Scheduled" only when a run is; a request that has run with nothing
+  // more scheduled is Finished, or Failed when its last run failed.
+  const runs = request.runs || [];
+  if (request.status === "active" && !request.next_run && runs.length) {
+    const latest = [...runs].sort((a, b) => String(b.started_at || "").localeCompare(String(a.started_at || "")))[0];
+    return latest.status === "failed" ? "failed" : "finished";
   }
   return request.status;
 }

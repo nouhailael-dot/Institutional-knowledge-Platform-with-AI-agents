@@ -828,3 +828,16 @@ test('a finished request offers only Run again; Pause and Cancel while it runs o
   const paused = {status: 'paused', next_run: null, runs: []};
   assert.deepEqual(requestControls(paused), {pause: false, resume: true, cancel: true});
 });
+
+test('a request that has run with nothing scheduled is Finished, not Scheduled (16 Dec 2026)', async () => {
+  const {requestStatus, STATUS_LABELS, requestControls} = await import('../frontend/discovery.js');
+  const done = {status: 'active', next_run: null, runs: [{status: 'succeeded', started_at: '2026-12-16T10:00:00Z'}]};
+  assert.equal(STATUS_LABELS[requestStatus(done)], 'Finished');
+  assert.deepEqual(requestControls(done), {pause: false, resume: false, cancel: false});
+  const failed = {...done, runs: [{status: 'succeeded', started_at: '2026-12-15T10:00:00Z'},
+                                  {status: 'failed', started_at: '2026-12-16T10:00:00Z'}]};
+  assert.equal(STATUS_LABELS[requestStatus(failed)], 'Failed');
+  const next = {status: 'active', next_run: '2026-12-20', runs: done.runs};
+  assert.equal(STATUS_LABELS[requestStatus(next)], 'Scheduled');
+  assert.equal(STATUS_LABELS[requestStatus({status: 'active', next_run: '2026-12-20', runs: []})], 'Scheduled');
+});
