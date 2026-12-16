@@ -30,7 +30,9 @@ from urllib.parse import urlsplit
 
 _PARTS = re.compile(r"\s[-–—|]\s|:|,")
 _PREFIX = re.compile(r"^(?:the\s+)?[A-Z]{2,5}\s+(?=\S)")
-_ACRONYM = re.compile(r"^[A-Z][A-Z0-9&]{1,9}$")
+# 16 Dec 2026 (Ismail): an acronym has at least 3 letters, so "EP" or "PG" in ordinary
+# text never names an organization; "CAP" and "ABWC" still do.
+_ACRONYM = re.compile(r"^[A-Z][A-Z0-9&]{2,9}$")
 _GENERIC_ACRONYMS = frozenset({"AI", "ML", "US", "USA", "IT", "AG", "LLC", "INC", "UC", "UA", "THE"})
 
 
@@ -49,7 +51,7 @@ def _two_words(phrase: str) -> bool:
 
 
 def acronyms_of(name: str, other_names: Iterable[str] = ()) -> set[str]:
-    out = set(re.findall(r"\(([A-Z][A-Za-z0-9&\-]{1,10})\)", name or ""))
+    out = set(re.findall(r"\(([A-Z][A-Za-z0-9&\-]{2,10})\)", name or ""))
     out |= {n.strip() for n in other_names or () if _ACRONYM.match(str(n or "").strip())}
     return {a for a in out if a.upper() not in _GENERIC_ACRONYMS}
 

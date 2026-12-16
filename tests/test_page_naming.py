@@ -31,6 +31,12 @@ class NamingTests(unittest.TestCase):
         self.assertFalse(names("UA students", "UA Maricopa Agricultural Center"))   # the prefix alone
         self.assertFalse(names("US farms", "Example", other_names=["US"]))           # a generic acronym
 
+    def test_an_acronym_has_at_least_three_letters(self):
+        # 16 Dec 2026 (Ismail): "EP" or "PG" in ordinary text never names an organization.
+        self.assertFalse(names("EP guidance for farms", "Example Partners", other_names=["EP"]))
+        self.assertFalse(names("PG levels rose", "Phospho Group (PG)"))
+        self.assertTrue(names("PGR studies yields", "Phospho Group Research (PGR)"))
+
 
 if __name__ == "__main__":
     unittest.main()

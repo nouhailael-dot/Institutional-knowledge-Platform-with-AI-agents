@@ -183,7 +183,10 @@ SPECS: tuple[FieldSpec, ...] = (
         excludes="slogans, the sector name alone, or a list of everything it does.",
         example='"membrane desalination of brackish groundwater"',
         page_hints=_ABOUT + ("research", "focus-areas", "expertise", "what-we-do"),
-        sought=False,
+        # 16 Dec 2026 (Ismail): searched further when its own pages do not say it; about
+        # $0.02 per empty field, worth it for a field GHUS matches on. Off-site answers
+        # still need a quote on a page that names the organization.
+        searches=('{name} research focus OR technology {topic}',),
     ),
     FieldSpec(
         "technical_approach", "Technical Approach",
@@ -193,7 +196,10 @@ SPECS: tuple[FieldSpec, ...] = (
                  "does) or goals.",
         page_hints=("technology", "capabilities", "facilities", "methods", "research",
                     "how-it-works"),
-        sought=False,
+        # 16 Dec 2026 (Ismail): searched further when its own pages do not say it; about
+        # $0.02 per empty field, worth it for a field GHUS matches on. Off-site answers
+        # still need a quote on a page that names the organization.
+        searches=('{name} technology OR methods OR facilities',),
     ),
     FieldSpec(
         "alternate_names", "Other Names",
@@ -202,7 +208,10 @@ SPECS: tuple[FieldSpec, ...] = (
         excludes="its parent's name, names of its programmes or products, or spelling "
                  "variants of its name.",
         page_hints=_ABOUT,
-        sought=False,
+        # 16 Dec 2026 (Ismail): searched further when its own pages do not say it; about
+        # $0.02 per empty field, worth it for a field GHUS matches on. Off-site answers
+        # still need a quote on a page that names the organization.
+        searches=('"{name}" acronym OR "formerly" OR "also known as"',),
     ),
     FieldSpec(
         "additional_sectors", "Other Sectors",
@@ -212,7 +221,10 @@ SPECS: tuple[FieldSpec, ...] = (
         "definition, for GHUS review to add to the list.",
         excludes="a field it mentions once or touches through a single project.",
         page_hints=_ABOUT + ("what-we-do", "programs", "research"),
-        sought=False,
+        # 16 Dec 2026 (Ismail): searched further when its own pages do not say it; about
+        # $0.02 per empty field, worth it for a field GHUS matches on. Off-site answers
+        # still need a quote on a page that names the organization.
+        searches=('{name} divisions OR programs OR business segments',),
     ),
     # 16 Dec 2026 (Nouhaila): the field list comes from the agreed fields file
     # (writer.boxes.agreed_boxes), so every agreed field read from pages has a spec. The
