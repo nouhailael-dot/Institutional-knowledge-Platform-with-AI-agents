@@ -497,8 +497,8 @@ def check_update(cur, *, actor_id: str, topic_code: str | None = None, scope: st
     reader.sector_names = sector_names(cur)
     # Its other names (16 Dec 2026): a page or quote naming it by one of them names it
     # (page_reader.naming, the rule Explore and Map uses too).
-    reader.other_names = tuple(n for n in org.get("other_names") or () if n)
     org = load_organization(cur, actor_id)
+    reader.other_names = tuple(n for n in org.get("other_names") or () if n)
     actor = summary_of(org)
     topic = plan["topic"]
     terms = [topic["name"]] if topic else []
