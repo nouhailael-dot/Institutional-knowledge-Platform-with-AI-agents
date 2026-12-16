@@ -844,3 +844,15 @@ or only part of one:
       Fixed 16 Dec: the page reader reads a PDF's text layer (pypdf; at most 8 MB, 40 pages, 60,000
       characters); a scanned, protected or broken PDF still falls back to its snippet. Checked on the
       three PDFs above.
+- [x] **16 Dec 2026** - Monitor passed a PDF to its page scorer and the Light Pull as raw bytes decoded as text
+      (`OpenWebEventSource.fetch` used `response.text` whatever the type). Fixed 16 Dec through the shared
+      `page_reader/` (docs/SHARED_SEARCH_PLAN_2026-12-16.md); Ismail to check nothing relied on the PDF type. N
+- [x] **16 Dec 2026** - Explore and Map lost every redirected page ("Page returned HTTP 301; not followed"),
+      e.g. the CAP homepage's http to https. Fixed 16 Dec: same-site redirects followed, at most 3, each
+      re-checked (public address, robots.txt); other sites still refused. N
+- [ ] **16 Dec 2026** - Tests failing before the shared page reader, not caused by it:
+      ghus-backend `tests/db/test_phase12_legacy_preservation.py::test_484_is_generated_from_the_reviewed_csv`
+      (migration 484 no longer matches its CSV render on this Mac, probably line endings);
+      `tests/test_discovery_bridge.py::test_plan_and_check_never_set_the_write_switch_and_only_apply_does`
+      (reads GHUS_DISCOVERY_PYTHON from the local .env); `tests/test_review_runs.py::...reaches_the_screen`
+      (needs Node, not installed here). N

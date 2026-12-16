@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from pdf_fixture import REPORT, make_pdf
 from src.map_agent.run_store import RunStore, RunContext, MapStopped, BudgetStopped
 from src.map_agent.research import build_controlled_map, extract
 from src.map_agent.search_backend import (ClaudeSearch, ResearchSources, availability,
@@ -295,23 +296,7 @@ class FetchSafetyTests(unittest.TestCase):
 
     @staticmethod
     def _pdf(text):
-        """A one-page PDF with a text layer, built by hand (no PDF writer needed)."""
-        stream = f"BT /F1 11 Tf 40 700 Td ({text}) Tj ET".encode()
-        objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
-                   b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-                   b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-                   b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-                   b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
-                   b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
-        out, offsets = bytearray(b"%PDF-1.4\n"), []
-        for number, body in enumerate(objects, 1):
-            offsets.append(len(out))
-            out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
-        xref = len(out)
-        out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
-        out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
-        out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
-        return bytes(out)
+        return make_pdf(text)
 
     def _fetch(self, body, content_type):
         addresses = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 80))]
@@ -324,8 +309,7 @@ class FetchSafetyTests(unittest.TestCase):
             response.read1.side_effect = [body, b""]
             return fetch_page("http://example.org/report.pdf")
 
-    REPORT = ("Arizona Department of Water Resources conservation report: irrigation districts "
-              "reduced agricultural water use through lining canals and scheduling deliveries. ") * 3
+    REPORT = REPORT
 
     def test_a_pdf_page_is_read_as_text(self):
         page = self._fetch(self._pdf(self.REPORT), "application/pdf")
@@ -357,6 +341,43 @@ class FetchSafetyTests(unittest.TestCase):
         text, truncated = pdf_text(out.getvalue())
         self.assertTrue(truncated)
         self.assertLessEqual(len(text), 60_000)
+
+    @staticmethod
+    def _reply(status, headers, body=b""):
+        response = Mock()
+        response.status = status
+        response.getheader.side_effect = lambda name, default="": headers.get(name, default)
+        response.read1.side_effect = [body, b""]
+        return response
+
+    def _fetch_hops(self, replies, url="http://example.org/old", robots=True):
+        addresses = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 80))]
+        with patch("socket.getaddrinfo", return_value=addresses), patch("socket.socket"), \
+             patch("http.client.HTTPConnection") as connection, patch("ssl.create_default_context"), \
+             patch("src.map_agent.search_backend.robots_allows", return_value=robots) as allowed:
+            connection.return_value.getresponse.side_effect = replies
+            return fetch_page(url), allowed
+
+    def test_a_same_site_redirect_is_followed_and_the_asked_address_kept(self):
+        html = {"Content-Type": "text/html"}
+        page, allowed = self._fetch_hops([
+            self._reply(301, {"Location": "https://www.example.org/old"}),       # http to https, www
+            self._reply(302, {"Location": "/new-page"}),                          # a moved page
+            self._reply(200, html, b"<p>Example Lab irrigation research</p>")])
+        self.assertEqual(page["url"], "http://example.org/old")
+        self.assertEqual(page["final_url"], "https://www.example.org/new-page")
+        self.assertIn("irrigation research", page["text"])
+        self.assertEqual(allowed.call_count, 2)                    # robots asked at every new address
+
+    def test_a_redirect_elsewhere_or_refused_or_endless_is_not_followed(self):
+        with self.assertRaisesRegex(ValueError, "another site"):
+            self._fetch_hops([self._reply(302, {"Location": "https://tracker.example.net/x"})])
+        with self.assertRaisesRegex(ValueError, "robots"):
+            self._fetch_hops([self._reply(302, {"Location": "/private"})], robots=False)
+        with self.assertRaisesRegex(ValueError, "Too many redirects"):
+            self._fetch_hops([self._reply(302, {"Location": f"/p{i}"}) for i in range(5)])
+        with self.assertRaisesRegex(ValueError, "Only public HTTP"):          # a non-web address
+            self._fetch_hops([self._reply(302, {"Location": "file:///etc/passwd"})])
 
     def test_extracts_bounded_text_without_executing_page_instructions(self):
         self.assertEqual(plain_text("<script>secret()</script><p>Lab research</p>"), "Lab research")

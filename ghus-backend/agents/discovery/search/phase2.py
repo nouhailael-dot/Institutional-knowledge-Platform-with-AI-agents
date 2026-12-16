@@ -202,17 +202,47 @@ class OpenWebEventSource:
     def fetch(self, url: str) -> FetchedDoc:
         response = self.http.get(url)
         final_url = str(response.url)
+        content_type = response.headers.get("content-type", "text/html")
+        content, extra = response.text, {}
+        pdf = pdf_as_text(content_type, response.content)
+        if pdf is not None:
+            content, content_type, extra = pdf
         return FetchedDoc.from_content(
             url=final_url,
-            content=response.text,
-            content_type=response.headers.get("content-type", "text/html"),
+            content=content,
+            content_type=content_type,
             meta={
                 "status_code": response.status_code,
                 "source_name": self.name,
                 "discovered_domain": normalized_domain(final_url),
                 "untrusted_open_web_content": True,
+                **extra,
             },
         )
+
+
+def pdf_as_text(content_type: str | None, data: bytes) -> tuple[str, str, dict] | None:
+    """A PDF's text through the platform's shared page reader (``page_reader`` at the
+    repository root, 16 Dec 2026), or None when the file is not a PDF.
+
+    Before this a PDF reached the scorer and the Light Pull as its raw bytes decoded
+    as text. An unreadable PDF (scanned, protected, broken, too large) comes back
+    empty with its reason, never as an error: an error would put the whole site on
+    the refused list for a day (``site_access.COOLDOWN``)."""
+    import sys
+
+    repo = str(Path(__file__).resolve().parents[4])
+    if repo not in sys.path:
+        sys.path.append(repo)          # last: the backend's own ``src`` keeps winning
+    from page_reader import Unreadable, is_pdf, might_be_pdf, pdf_text
+
+    if not might_be_pdf(content_type) or not is_pdf(content_type, data or b""):
+        return None
+    try:
+        text, truncated = pdf_text(data)
+    except Unreadable as exc:
+        return "", "text/plain", {"format": "pdf", "unreadable": str(exc)}
+    return text, "text/plain", {"format": "pdf", "truncated": truncated}
 
 
 class InMemoryDiscoveredDomainStore:
