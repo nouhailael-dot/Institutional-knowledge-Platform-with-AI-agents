@@ -1859,8 +1859,14 @@ const editValue=(type,v)=>type==="date"?String(v||"").slice(0,10):String(asText(
 const plainSaveError=m=>{const t=String(m||"").replace(/^.*?(AdmissionValidationError|ValueError):\s*/,"")
   .replace(/^GHUS rejected the decision; no local final decision was recorded\.\s*/,"");
   return t&&t[0].toUpperCase()+t.slice(1);};
+// The Edit form's groups: an organization also lists every field its category has, the
+// empty ones too, so any of them can be filled in (16 Dec 2026).
+const editGroups=(kind,record)=>kind==="actor"&&(record.details||[]).length
+  ?[...EDIT_GROUPS.actor,["Details for its category",record.details.map(([k,label])=>[k,label,"long"])]]
+  :EDIT_GROUPS[kind];
 function RecordEditor({kind,record,options,onClose,onSaved}){
-  const fields=EDIT_GROUPS[kind].flatMap(([,fs])=>fs);
+  const groups=editGroups(kind,record);
+  const fields=groups.flatMap(([,fs])=>fs);
   const editable=fields.filter(([,,t])=>t!=="readonly");
   const choices={...options,frequencies:FREQUENCIES};
   const initial=()=>Object.fromEntries(fields.map(([k,,t])=>[k,editValue(t,record[k])]));
@@ -1888,7 +1894,7 @@ function RecordEditor({kind,record,options,onClose,onSaved}){
   const input=([k,label,type,opts])=>{
     if(type==="readonly") return html`<div class="edit-ro">${draft[k]||html`<span class="dash">—</span>`}</div>`;
     if(type==="long") return html`<textarea class="field edit-long" aria-label=${label} disabled=${saving}
-      rows=${Math.min(10,Math.max(2,Math.ceil((draft[k]||"").length/90)))}
+      placeholder="Not found" rows=${Math.min(10,Math.max(2,Math.ceil((draft[k]||"").length/90)))}
       value=${draft[k]} onInput=${e=>set(k,e.target.value)}></textarea>`;
     if(type==="date") return html`<${DateInput} ariaLabel=${label} value=${draft[k]} onChange=${v=>set(k,v||"")}/>`;
     if(type==="select"){
@@ -1905,7 +1911,7 @@ function RecordEditor({kind,record,options,onClose,onSaved}){
       <strong>Edit ${kind==="actor"?"organization":kind}</strong>
       <button class="example" type="button" disabled=${saving} onClick=${onClose}>Close</button>
     </div>
-    ${EDIT_GROUPS[kind].map(([group,fs])=>html`<div class="edit-group" key=${group}>
+    ${groups.map(([group,fs])=>html`<div class="edit-group" key=${group}>
       <div class="edit-h">${group}${fs.every(([,,t])=>t==="readonly")?html` <span class="hint" style=${{margin:0}}>read only</span>`:""}</div>
       ${fs.map(f=>html`<div class="edit-field" key=${f[0]}><label>${f[1]}</label>${input(f)}</div>`)}
     </div>`)}
@@ -1989,9 +1995,12 @@ function Actors({focus,visit}){
       html`<${Facts} key="facts" items=${[
         ["Current Activities",richOf(sel.current_activities,320)],
         ["Technical Focus",richOf(sel.primary_technical_focus,320)],
+        ["Technical Approach",richOf(sel.technical_approach,320)],
         ["Funding",richOf(sel.funding_summary,320)],
         ["Other Names",keep(sel.alt_names)],
         ["Website",shown(sel.website)?extLink(sel.website):null],
+        // Every other field its category has that holds something (16 Dec 2026).
+        ...(sel.details||[]).map(([k,label])=>[label,richOf(sel[k],320)]),
       ]}/>`,
       shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`,
       // Connections (14 Dec 2026): what this organization is linked to, apart from its own details.

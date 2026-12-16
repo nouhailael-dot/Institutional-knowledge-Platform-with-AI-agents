@@ -164,6 +164,18 @@ class ThroughTheRoutesTests(unittest.TestCase):
                        "FROM directory.organization WHERE record_id=%s", rid)
         self.assertEqual(row, (["PWL", "Prairie Lab"], "CA", "Soil sensors", "Field trials", "Met at CES"))
 
+    def test_edit_fills_a_category_field_by_its_column(self):
+        """16 Dec 2026: Edit lists every field of the category, and saves any of them."""
+        rid = self.record(category="Company / Corporate Organization")
+        out = app.directory_edit("actors", rid, app.DirectoryEdit(
+            changes={"company_size": "About 1,200 employees (2025)",
+                     "products_segments": "Almonds; Almond milk"}))
+        self.assertEqual(out["status"], "applied")
+        self.assertEqual(self.get("SELECT company_size FROM directory.organization WHERE record_id=%s",
+                                  rid)[0], "About 1,200 employees (2025)")
+        with self.assertRaises(HTTPException):
+            app.directory_edit("actors", rid, app.DirectoryEdit(changes={"record_id": "x"}))
+
     def test_edit_sets_a_sector_on_the_list_only(self):
         rid = self.record()
         out = app.directory_edit("actors", rid, app.DirectoryEdit(changes={"primary_sector": "water"}))
@@ -316,3 +328,34 @@ class ThroughTheRoutesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CategoryFieldsTests(unittest.TestCase):
+    """16 Dec 2026 (GHUS): an organization's page shows every field its category has."""
+
+    def test_a_company_has_its_own_fields_and_the_common_ones_not_already_shown(self):
+        from src.org_fields import SHOWN_ELSEWHERE, category_fields
+
+        columns = ["company_size", "products_segments", "us_operations", "recent_activity",
+                   "rankings", "description", "funding_signal"]
+        fields = dict(category_fields("company", columns))
+        self.assertEqual(fields["company_size"], "Company Size")       # no "Company: " prefix
+        self.assertIn("recent_activity", fields)
+        self.assertIn("funding_signal", fields)
+        self.assertNotIn("rankings", fields)                           # a university's field
+        self.assertFalse(set(fields) & SHOWN_ELSEWHERE)
+        self.assertNotIn("us_operations", dict(category_fields("university_academic", columns)))
+
+    def test_entries_show_one_per_line_lists_with_semicolons(self):
+        from src.org_fields import display
+
+        self.assertEqual(display({"entries": [{"date": "March 2026", "description": "Opened a pilot."},
+                                              {"name": "BREW", "kind": "programme",
+                                               "description": "An accelerator."}]}),
+                         "- March 2026 - Opened a pilot.\n- BREW (programme): An accelerator.")
+        self.assertEqual(display("A team (committee): sets priorities; B net (initiative): trials",
+                                 "initiatives_working_groups"),
+                         "- A team (committee): sets priorities\n- B net (initiative): trials")
+        self.assertEqual(display(["Illinois", "Iowa"]), "Illinois; Iowa")
+        self.assertEqual(display(False), "No")
+        self.assertIsNone(display({}))

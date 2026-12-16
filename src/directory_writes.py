@@ -64,6 +64,10 @@ PAGE_FIELDS = {
                "ghus_notes": ("ghus_notes", "text"),              # migration 015
                "sectors": ("sectors", "sectors")},
 }
+# A category field's column type -> how its typed text is stored (16 Dec 2026).
+HOW_BY_TYPE = {"text": "text", "varchar": "text", "_text": "list", "jsonb": "json",
+               "int2": "number", "int4": "number", "int8": "number", "numeric": "number",
+               "bool": "yes_no", "date": "text"}
 # Fields the page shows that the new tables keep differently: refused with a reason.
 NOT_EDITABLE_HERE = {
     ("event", "location"): "Location is now venue, city and state; it can't be edited here yet.",
@@ -186,6 +190,21 @@ def _value(cur, how: str, value):
     if how == "json":
         text = " ".join(str(value or "").split())
         return Jsonb(text) if text else None
+    if how == "number":
+        text = str(value or "").strip().replace(",", "")
+        if not text:
+            return None
+        try:
+            return int(text) if text.isdigit() else float(text)
+        except ValueError:
+            raise WriterError(f"“{value}” is not a number.") from None
+    if how == "yes_no":
+        text = str(value or "").strip().casefold()
+        if not text:
+            return None
+        if text not in ("yes", "no", "true", "false"):
+            raise WriterError("Answer Yes or No.")
+        return text in ("yes", "true")
     if how == "state":
         return _state_code(cur, value)
     if how == "country":
@@ -198,7 +217,14 @@ def columns_for(cur, record_type: str, changes: dict, ghus_notes: str | None) ->
     wanted = dict(changes or {})
     if ghus_notes is not None:
         wanted["ghus_notes"] = ghus_notes
-    fields = PAGE_FIELDS[record_type]
+    fields = dict(PAGE_FIELDS[record_type])
+    if record_type == "organization" and any(k not in fields for k in wanted):
+        # A category's own fields (16 Dec 2026), by their column, stored by its type.
+        from src.org_fields import every_category_column, organization_columns
+
+        kinds = organization_columns(cur)
+        fields.update({c: (c, HOW_BY_TYPE.get(kinds[c], "text"))
+                       for c in every_category_column(kinds)})
     out = {}
     for key, value in wanted.items():
         if (record_type, key) in NOT_EDITABLE_HERE:

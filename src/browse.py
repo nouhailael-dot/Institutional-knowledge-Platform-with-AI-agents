@@ -165,6 +165,7 @@ def load_actors() -> list[dict]:
     page keeps its old keys (actor_type, verification_status...)."""
     sql = f"""
         SELECT o.*, r.status, r.origin, r.updated_at, s.name AS state_name,
+               c.code AS category_code,
                (SELECT string_agg(h.name, '{_HUB_SEP}' ORDER BY h.name)
                   FROM relationship m
                   JOIN hub h ON h.record_id = m.to_record_id
@@ -174,9 +175,12 @@ def load_actors() -> list[dict]:
         FROM organization o
         JOIN record r ON r.record_id = o.record_id
         LEFT JOIN state s ON s.state_code = o.state
+        LEFT JOIN category c ON c.name = o.category
         WHERE {_live('r')}
         ORDER BY r.name
     """
+    from src.org_fields import category_fields, display
+
     out = []
     with _readonly() as conn, conn.cursor() as cur:
         cur.execute(sql)
@@ -184,6 +188,9 @@ def load_actors() -> list[dict]:
         for row in cur.fetchall():
             r = dict(zip(cols, row))
             sectors = [s for s in [r["primary_sector"], *(r["other_sectors"] or [])] if s]
+            # Every field its category has (16 Dec 2026): [column, label, text or None].
+            details = [[key, label, display(r.get(key), key)]
+                       for key, label in category_fields(r["category_code"], cols)]
             out.append({
                 "id": str(r["record_id"]),
                 "name": r["name"],
@@ -210,6 +217,8 @@ def load_actors() -> list[dict]:
                 "ghus_notes": r["ghus_notes"],
                 "updated_at": r["updated_at"].isoformat() if r.get("updated_at") else None,
                 "owner": OWNER_NOT_RECORDED,
+                "details": details,
+                **{key: text for key, _, text in details},
             })
     return out
 
