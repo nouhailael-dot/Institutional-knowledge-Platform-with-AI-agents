@@ -10,7 +10,10 @@ silently. No database import here: the backend's agents use it too (the backend 
 """
 from __future__ import annotations
 
+import importlib.util
 import re
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 # A box of the template -> the organization column it fills: the approved field
@@ -38,6 +41,10 @@ BOX_COLUMNS = {
     "mission_sector_focus": "foundation_mission", "programs_grant_themes": "grant_programs",
     "network_scope_locations": "network_scope", "member_types": "member_types",
     "current_initiative_working_group": "initiatives_working_groups", "linked_members": "named_members",
+    # 16 Dec 2026: two boxes whose agreed fields had columns but no choice made, so their
+    # values were read and dropped. The whole value goes to the column that holds it as
+    # written: Parent Organization (a text name), Development Stage (TRL takes a number only).
+    "parent_name": "parent_organization", "published_stage_or_trl": "development_stage",
 }
 
 
@@ -94,3 +101,110 @@ def split_entries(text: str) -> list:
         out.append({key: named.group(key).strip() for key in ("name", "kind", "description")}
                    if named else part)
     return out
+
+
+# ------------------------------------------------- the agreed field list (16 Dec 2026)
+# Which fields an organization is read for comes from GHUS's agreed fields file
+# (``ghus-backend/agents/collection/definitions/field_definitions.json``), for Explore and
+# Map and for Monitor and Update alike: a field added to the file is looked for by both,
+# with no code change. Before, each page had its own list in code and the file gave only
+# the wording, so Description and Parent Organization were never asked.
+
+_DEFINITIONS_MODULE = (Path(__file__).resolve().parents[1] / "ghus-backend" / "agents"
+                       / "collection" / "field_definitions.py")
+
+# Agreed fields that are not read from an organization's pages, by the file's own key:
+NOT_FROM_PAGES = frozenset({
+    # set by the search or the card itself
+    "name", "website", "category", "category_type", "classification_note", "primary_sector",
+    "source_urls", "topics", "match_strength",
+    # written by people
+    "ghus_notes",
+    # built from other fields: the region from the state, the summary from the
+    # Funding Signal entries
+    "region", "funding_summary",
+})
+# Not read yet: the Location box reads one address (city, state, country).
+NOT_READ_YET = frozenset({"is_multi_location", "other_locations"})
+ADDRESS = frozenset({"city", "state", "country"})
+# Agreed fields the old database kept in one box with another, which the new database
+# keeps in their own column: read in their own box here. Operated By shared Parent
+# Organization's box, so a national laboratory's operator would have been saved as its
+# parent.
+OWN_BOX = {"operated_by": "operated_by"}
+
+# Old per-category boxes that read into one agreed field (GHUS, 16 Dec 2026): Current
+# Activities is the one list of projects for every category; a research centre's research
+# focus is its Technical Focus.
+READ_AS = {"current_project": "current_activities", "current_initiative": "current_activities",
+           "relevant_program": "current_activities",
+           "active_recent_projects": "current_activities",
+           "relevant_centers_programs": "current_activities",
+           "topic_research_focus": "primary_technical_focus"}
+
+
+@lru_cache(maxsize=1)
+def _definitions():
+    """The backend's ``field_definitions`` module, loaded from its file: the one place the
+    agreed fields file and its storage names (``STORAGE``) are read. It uses only the
+    standard library, so the platform and the backend load the same code."""
+    import sys
+
+    name = "ghus_field_definitions"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, _DEFINITIONS_MODULE)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module            # a dataclass needs its module registered
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+def column_of(box: str) -> str | None:
+    """The organization column a box is kept in on the new database: the agreed field's
+    own name (the file uses the new database's names), or, where one box serves two
+    agreed fields, the column ``BOX_COLUMNS`` names."""
+    if box in OWN_BOX.values():
+        return next(c for c, b in OWN_BOX.items() if b == box)
+    columns = [c for c, b in _definitions().STORAGE["actor"].items()
+               if b == box and c not in OWN_BOX]
+    if len(columns) == 1:
+        return columns[0]
+    return BOX_COLUMNS.get(box) if columns else None
+
+
+def agreed_boxes(category: str | None) -> list[dict]:
+    """The boxes an organization of this category is read for, in the file's order:
+    ``{"box", "label", "definition", "common"}``. The address fields are read together as
+    the "location" box; ``NOT_FROM_PAGES`` and ``NOT_READ_YET`` are left out; two agreed
+    fields kept in one box are asked together, each under its own label."""
+    fd = _definitions()
+    grouped: dict[str, list] = {}
+    for d in fd.definitions("actor", layer="light", category=category or None):
+        if d.doc_key in NOT_FROM_PAGES or d.doc_key in NOT_READ_YET:
+            continue
+        if d.doc_key in ADDRESS:
+            box = "location"
+        elif d.doc_key in OWN_BOX:
+            box = OWN_BOX[d.doc_key]
+        elif d.storage:
+            box = READ_AS.get(d.storage, d.storage)
+        else:
+            continue                      # an agreed field with no box: see unread_fields
+        grouped.setdefault(box, []).append(d)
+    out = []
+    for box, items in grouped.items():
+        label = " / ".join(dict.fromkeys(d.label for d in items))
+        definition = (items[0].definition if len(items) == 1 else
+                      " ".join(f"{d.label}: {d.definition}" for d in items))
+        out.append({"box": box, "label": "Location" if box == "location" else label,
+                    "definition": definition,
+                    "common": all(d.category == fd.ALL for d in items)})
+    return out
+
+
+def unread_fields(category: str | None) -> list[str]:
+    """Agreed fields of this category that no box reads: said, never silently dropped."""
+    fd = _definitions()
+    return [d.label for d in fd.definitions("actor", layer="light", category=category or None)
+            if d.doc_key not in NOT_FROM_PAGES and d.doc_key not in NOT_READ_YET
+            and d.doc_key not in ADDRESS and not d.storage]

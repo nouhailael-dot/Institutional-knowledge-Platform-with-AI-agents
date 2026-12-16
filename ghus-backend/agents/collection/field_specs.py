@@ -214,6 +214,50 @@ SPECS: tuple[FieldSpec, ...] = (
         page_hints=_ABOUT + ("what-we-do", "programs", "research"),
         sought=False,
     ),
+    # 16 Dec 2026 (Nouhaila): the field list comes from the agreed fields file
+    # (writer.boxes.agreed_boxes), so every agreed field read from pages has a spec. The
+    # file's definition is what the model reads (``approved_criteria``); these words are
+    # used only where the file gives none.
+    FieldSpec(
+        "description", "Description",
+        "What the organization is and its overall purpose, in 2 to 3 factual sentences in "
+        "the third person, taken from its own account of itself.",
+        excludes="slogans, praise, or a description of its parent or a partner.",
+        page_hints=_ABOUT,
+        sought=False,
+    ),
+    FieldSpec(
+        "parent_name", "Parent Organization",
+        "The organization this one formally belongs to: it is a unit, division, department, "
+        "centre or subsidiary of it. Its name as that organization writes it.",
+        excludes="funders, partners, members, or the organization that only operates it.",
+        page_hints=_ABOUT + ("leadership", "governance", "contact"),
+        sought=False,
+    ),
+    FieldSpec(
+        "operated_by", "Operated By",
+        "The organization that runs this one day to day under a contract or agreement, when "
+        "it differs from the owner or sponsor.",
+        excludes="its owner or parent, funders or partners.",
+        page_hints=_ABOUT + ("governance", "management", "operations"),
+        sought=False,
+    ),
+    FieldSpec(
+        "financial_scale", "Financial Scale",
+        "Financial figures from a tax filing register (IRS Form 990) or an annual report: "
+        "revenue, total assets, annual grantmaking, each with its filing or report year.",
+        excludes="estimates, or figures of another organization.",
+        page_hints=("annual-report", "financials", "990", "transparency"),
+        registries=("propublica",),
+    ),
+    FieldSpec(
+        "tax_exempt_status", "Tax-Exempt Status",
+        "Its US tax-exemption type as a register states it, for example 501(c)(3) or "
+        "501(c)(6), and its NTEE code when given.",
+        excludes="a guess from its category.",
+        page_hints=("about", "donate", "financials", "990"),
+        registries=("propublica",),
+    ),
     # --------------------------------------------------------- university_academic
     FieldSpec(
         "topic_unit_and_work", "Relevant School / Department / Lab on the Topic",

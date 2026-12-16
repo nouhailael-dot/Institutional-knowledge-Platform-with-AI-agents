@@ -95,51 +95,44 @@ def connect(url: str | None = None):
 # ------------------------------------------------------------------ the columns
 
 def column_of(box: str) -> str | None:
-    """The organization column a reader box is kept in on the new database."""
+    """The organization column a reader box is kept in on the new database
+    (``writer.boxes.column_of``, shared with Explore and Map's save)."""
     _repo_on_path()
-    from agents.collection.field_definitions import STORAGE
-    from writer.boxes import BOX_COLUMNS
+    from writer.boxes import column_of as shared
 
-    columns = [c for c, b in STORAGE["actor"].items() if b == box]
-    if len(columns) == 1:
-        return columns[0]
-    return BOX_COLUMNS.get(box) if columns else None
+    return shared(box)
 
 
 # 16 Dec 2026 (GHUS): every approved field of the organization's category that the new
 # database stores is read, not the short Light Pull list. Current Activities is the one
 # list of projects for every category (approved definition), so the old per-category
 # project boxes read into it, and a research centre's research focus is its Technical
-# Focus.
+# Focus (``writer.boxes.READ_AS``).
 EVERY_ORGANIZATION = ("current_activities", "primary_technical_focus", "technical_approach",
                       "alternate_names", "additional_sectors")
-READ_AS = {"current_project": "current_activities", "current_initiative": "current_activities",
-           "relevant_program": "current_activities",
-           "active_recent_projects": "current_activities",
-           "relevant_centers_programs": "current_activities",
-           "topic_research_focus": "primary_technical_focus"}
+_repo_on_path()
+from writer.boxes import READ_AS  # noqa: E402 - the repository root is on the path now
 
 
 def read_fields(category: str | None) -> list[str]:
-    """The boxes an organization of this category is read for on the new database, in
-    order: the common ones, the approved fields every organization has, its category's."""
-    from agents.collection.light_pull import CATEGORY_LIGHT_FIELDS
-    from agents.collection.light_pull_reader import COMMON_READ_FIELDS
+    """The boxes an organization of this category is read for on the new database.
 
-    out: list[str] = []
-    for box in (*COMMON_READ_FIELDS, *EVERY_ORGANIZATION,
-                *CATEGORY_LIGHT_FIELDS.get(category or "", ())):
-        box = READ_AS.get(box, box)
-        if box not in out:
-            out.append(box)
-    return out
+    16 Dec 2026 (Nouhaila): the list comes from GHUS's agreed fields file
+    (``writer.boxes.agreed_boxes``), the same list Explore and Map asks, not a list in
+    code: every agreed field of its category read from pages, the address as "location"
+    first. Before, the file gave only the wording, so Description and Parent Organization
+    were never asked and five old boxes with no field were read and dropped."""
+    from writer.boxes import agreed_boxes
+
+    boxes = [b["box"] for b in agreed_boxes(category)]
+    return (["location"] if "location" in boxes else []) + [b for b in boxes if b != "location"]
 
 
 def category_read_fields(category: str | None) -> list[str]:
-    from agents.collection.light_pull import CATEGORY_LIGHT_FIELDS
+    """The boxes of read_fields that belong to this category only."""
+    from writer.boxes import agreed_boxes
 
-    return list(dict.fromkeys(READ_AS.get(b, b)
-                              for b in CATEGORY_LIGHT_FIELDS.get(category or "", ())))
+    return [b["box"] for b in agreed_boxes(category) if not b["common"]]
 
 
 def sector_names(cur) -> tuple[str, ...]:
@@ -502,6 +495,9 @@ def check_update(cur, *, actor_id: str, topic_code: str | None = None, scope: st
     else:
         reader, meter, model = reader_factory(cap)
     reader.sector_names = sector_names(cur)
+    # Its other names (16 Dec 2026): a page or quote naming it by one of them names it
+    # (page_reader.naming, the rule Explore and Map uses too).
+    reader.other_names = tuple(n for n in org.get("other_names") or () if n)
     org = load_organization(cur, actor_id)
     actor = summary_of(org)
     topic = plan["topic"]

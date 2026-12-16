@@ -418,20 +418,13 @@ FOOTER_CHARS = 1200
 
 
 def _footer_text(content: str) -> str:
-    from bs4 import BeautifulSoup
+    """The footer's text (16 Dec 2026: ``page_reader.html.footer_text``, moved unchanged)."""
+    from agents.common.platform_root import on_path
 
-    soup = BeautifulSoup(content or "", "html.parser")
-    parts = soup.find_all("footer") + soup.find_all(attrs={"role": "contentinfo"})
-    seen, lines = set(), []
-    for part in parts:
-        for element in part.find_all(["script", "style", "noscript", "template"]):
-            element.decompose()
-        for line in part.stripped_strings:
-            line = " ".join(line.split())
-            if line and line not in seen:
-                seen.add(line)
-                lines.append(line)
-    return " ".join(lines)[:FOOTER_CHARS]
+    on_path()
+    from page_reader.html import footer_text
+
+    return footer_text(content)
 
 
 def _page_text(content: str, chars: int = MAX_PAGE_CHARS) -> str:

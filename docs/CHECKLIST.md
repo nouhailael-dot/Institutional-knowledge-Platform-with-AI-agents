@@ -856,3 +856,29 @@ or only part of one:
       `tests/test_discovery_bridge.py::test_plan_and_check_never_set_the_write_switch_and_only_apply_does`
       (reads GHUS_DISCOVERY_PYTHON from the local .env); `tests/test_review_runs.py::...reaches_the_screen`
       (needs Node, not installed here). N
+- [ ] **16 Dec 2026** - Search review (both pages), confirmed in code:
+      1. **Duplicate between Review and the map:** a Monitor "New record" card waits in Review (not in the
+         Directory); the map's match (`src/datafeed/matching.Matcher`) sees only Directory records, so Verify on
+         the same organization in a map adds it; then "Add as new" on the Review card (`writer/review.add_new`)
+         inserts a second one without matching again. No unique rule on organization names in the new database.
+      2. **Monitor downloads whole pages with no size limit** (`http_utils.RobotsAwareHttp`, httpx): a very large
+         file is held in memory on a 2 GB server before anything refuses it (the map stops at 1 MB / 8 MB PDF).
+      3. **Monitor presents itself as a Chrome browser** (user agent "Mozilla/5.0 … Chrome/126.0 …" plus the
+         product and contact); the map says only its product and contact. One identity policy for both.
+      4. **Three field lists:** the map's prompt (`actor_profile.LIGHT_GUIDANCE`, old category facts such as
+         "TRL", "relevant centers"), Monitor's code list (`directory_updates.read_fields`), and the agreed file.
+         See docs/SHARED_SEARCH_PLAN_2026-12-16.md step 2(a).
+      5. **Two identity checks:** map `research.names_the_organization` accepts other names, acronyms or most
+         words; Monitor `site_access.names_this_organisation` needs every distinct word. The same page can pass
+         one and fail the other.
+      6. **Two HTML readers:** map `plain_text` (24,000 characters, then a 3,500 excerpt by the query's words) vs
+         Monitor `page_facts.page_text` (16,000, with structured data, footer and key links). Step 1 shared PDFs only.
+      N
+      16 Dec (afternoon): 4, 5 and 6 fixed (field list from the file, page_reader/naming.py, page_reader/html.py);
+      see docs/SHARED_SEARCH_PLAN_2026-12-16.md "Built on 16 Dec". 1, 2 and 3 still open.
+- [ ] **16 Dec 2026** - Found while building the shared field list: a map card's category facts (rankings,
+      funding stage, members...) and its rankings were never saved on the new database (`src/map_writes.columns`
+      had no line for them), and Monitor read five old boxes with no column (association type, investor type and
+      headquarters...) and dropped what it found. Both fixed 16 Dec; still open: boxes holding two agreed fields
+      in one column (hospital type/scale, company public-private/size, founding year/location, fund size/assets,
+      investment sector/stage), Other Locations not read, and the map asking Funding Summary directly. N

@@ -21,6 +21,7 @@ import anthropic
 from dotenv import load_dotenv
 
 from page_reader import MAX_PDF_BYTES, is_pdf, might_be_pdf, pdf_text  # noqa: F401 - pdf_text re-exported
+from page_reader.html import reading_text
 from src.map_agent.costs import paid_message
 from src.map_agent.run_store import BudgetStopped, MapStopped
 
@@ -182,7 +183,10 @@ def _fetch_once(url):
             text, more = pdf_text(bytes(data))       # Unreadable (a ValueError) when it cannot
             return {"url": url, "text": text, "kind": "page", "format": "pdf", "truncated": more}
         text = bytes(data[:MAX_BYTES]).decode("utf-8", errors="replace")
-        text = plain_text(text) if "html" in mime else text
+        # 16 Dec 2026: the platform's one HTML reader (page_reader.html), the text Monitor
+        # reads: title and description, the main text without navigation, then the page's
+        # structured data, key links and footer.
+        text = reading_text(text, MAX_PAGE_CHARS) if "html" in mime else text
         return {"url": url, "text": text[:MAX_PAGE_CHARS], "kind": "page",
                 "truncated": len(data) > MAX_BYTES or len(text) > MAX_PAGE_CHARS}
     finally:
