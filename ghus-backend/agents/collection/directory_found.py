@@ -202,6 +202,22 @@ def light_pull(cur, columns: dict, *, category_code: str | None, reader, topic_t
         page = evidence.get("source_url")
         if page:
             sources.setdefault(page, []).append(box)
+    # Its Category Type, when the search page did not settle it (16 Dec 2026: cards reached
+    # Review as "Pending Classification"). Chosen from its category's list on the official
+    # pages just read, as an update run does (directory_proposals.type_of); none when the
+    # pages do not show enough.
+    if out.get("category") and not out.get("category_type") and getattr(reader, "client", None):
+        from agents.collection import directory_proposals as dp
+
+        org = {"name": out["name"], "category_code": category_code, "category": out["category"],
+               "category_type": None}
+        typed, _note = dp.type_of(cur, reader.client, org, read)
+        if typed:
+            out["category_type"] = typed["type_name"]
+            if typed.get("category_note"):
+                out["classification_note"] = typed["category_note"]
+            filled.append("category_type")
+            sources.setdefault(typed["source_url"], []).append("category_type")
     return {"columns": out, "filled": filled, "pages": list(getattr(read, "pages", []) or []),
             "error": getattr(read, "error", None),
             "sources": [Source(url=url, supports="Light Pull: " + ", ".join(boxes))

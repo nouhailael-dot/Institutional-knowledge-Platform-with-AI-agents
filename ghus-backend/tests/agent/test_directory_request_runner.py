@@ -407,6 +407,44 @@ class RunnerTests(unittest.TestCase):
                          "Own pages read for 1 of 1 organizations held: 3 empty fields filled.")
         self.assertAlmostEqual(float(run["cost_usd"]), 0.42)
 
+    def test_a_card_with_no_category_type_gets_one_from_its_own_pages(self):
+        """16 Dec 2026 (GHUS): a card the search page left without a type reached Review as
+        Pending Classification; the type is now chosen from the official pages read."""
+        from unittest import mock
+
+        from agents.collection import directory_proposals as dp
+
+        rid = self.find_request()
+        site = f"https://{self.tag}-typed.example.org"
+        fresh = f"Typed Brine Center {uuid.uuid4().hex}"
+        reader = FakeReader({"recent_activity": found("Opened a pilot in 2026.", site + "/news")},
+                            [site + "/", site + "/about"])
+        reader.client = object()
+        seen = {}
+
+        def type_of(cur, client, org, read):
+            seen.update(org=org, client=client)
+            cur.execute("SELECT name FROM directory.category_type WHERE category = %s AND active "
+                        "ORDER BY name LIMIT 1", (org["category"],))
+            return ({"type_name": cur.fetchone()["name"], "category_note": None,
+                     "source_url": site + "/about"}, None)
+
+        with mock.patch.object(dp, "type_of", side_effect=type_of):
+            answer = self.run_now(rid, discover=self.discover([self.candidate(fresh, "auto_high", site=site)],
+                                                              cost=0.30),
+                                  reader_factory=lambda cap: (reader, SimpleNamespace(spent_usd=0.05), "recorded"))
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(seen["org"]["category"], LAB)
+        self.assertIs(seen["client"], reader.client)
+        item = self.get("SELECT * FROM directory.run_item WHERE run_id = %s AND payload->>'name' = %s",
+                        answer["run_id"], fresh)
+        card = self.get("SELECT payload FROM directory.review_item WHERE run_item_id = %s",
+                        item["run_item_id"])["payload"]
+        self.assertTrue(card["columns"].get("category_type"))
+        self.assertIn("category_type", item["payload"]["light_pull"]["filled"])
+        pages = {s["url"]: s["supports"] for s in card["sources"]}
+        self.assertIn("category_type", pages[site + "/about"])
+
     def test_a_request_that_opted_out_of_the_light_pull_reads_nothing(self):
         rid = self.find_request(discovery_options={"pull_depth": "none"})
 
