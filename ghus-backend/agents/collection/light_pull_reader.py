@@ -492,7 +492,11 @@ def quote_on_page(quote: str, page_text: str) -> bool:
     return sum(w in page_words for w in words) / len(words) >= 0.8
 
 
+# 16 Dec 2026: lists of names (Other Names, Other Sectors).
+NAME_LIST_BOXES = frozenset({"alternate_names", "additional_sectors"})
 _VALUE_SHAPES: dict[str, dict] = {
+    "alternate_names": {"type": "array", "maxItems": 6, "items": {"type": "string"}},
+    "additional_sectors": {"type": "array", "maxItems": 2, "items": {"type": "string"}},
     "location": {
         "type": "object", "additionalProperties": False,
         "properties": {"city": {"type": ["string", "null"]},
@@ -1036,6 +1040,9 @@ class LightPullReader:
     """
 
     criteria: Mapping[str, str] = FIELD_CRITERIA
+    # GHUS's sector names, set by the caller from the database: Other Sectors is chosen
+    # from them only (16 Dec 2026).
+    sector_names: tuple[str, ...] = ()
     system = _SYSTEM
     # Added to the prompt when some pages are not its own site, or are registers.
     other_sources_note = _OTHER_SOURCES
@@ -1108,6 +1115,10 @@ class LightPullReader:
         read_at = read_at or datetime.now(UTC)
         self.criteria = approved_criteria(type(self).criteria, actor_category,
                                           layer=self.definitions_layer)
+        if self.sector_names and "additional_sectors" in self.criteria:
+            self.criteria = {**self.criteria, "additional_sectors": (
+                self.criteria["additional_sectors"] + " Choose only from GHUS's sectors: "
+                + "; ".join(self.sector_names) + ".")}
         self._recorded_values = _recorded_context(recorded)
         website = first_address(website)
         result = LightRead()
@@ -1572,6 +1583,20 @@ class LightPullReader:
                 return refuse(f"it names no {' or '.join(core)}, so it is not this kind of fact")
             if not value:
                 return refuse("no part of the answer is in the quotes given: " + "; ".join(dropped))
+        if key == "alternate_names" and isinstance(value, list):
+            # A name is kept only when the quotes give it, word for word.
+            said = " ".join(quotes).casefold()
+            value = [n for n in value if str(n or "").strip() and str(n).strip().casefold() in said]
+            if not value:
+                return refuse("no name given is in the quotes")
+        elif key == "additional_sectors" and isinstance(value, list):
+            # One of GHUS's sectors, when the caller gave them.
+            allowed = {s.casefold(): s for s in self.sector_names}
+            value = [allowed.get(str(n).strip().casefold(), str(n).strip()) for n in value
+                     if str(n or "").strip() and (not allowed
+                                                  or str(n).strip().casefold() in allowed)]
+            if not value:
+                return refuse("not one of GHUS's sectors")
         kind = result.sources.get(page, "official")
         candidate = {"collection_state": "found", "value": value, "source_url": page,
                      "date_read": read_at.isoformat(),

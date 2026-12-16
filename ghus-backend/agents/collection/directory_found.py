@@ -170,7 +170,8 @@ def light_pull(cur, columns: dict, *, category_code: str | None, reader, topic_t
 
     read_at = read_at or datetime.now(UTC)
     kinds = du.column_kinds(cur)
-    every = [b for b in au.schema_fields(category_code) if b == "location" or du.column_of(b)]
+    every = [b for b in du.read_fields(category_code) if b == "location" or du.column_of(b)]
+    reader.sector_names = du.sector_names(cur)
     wanted = [b for b in every
               if (b == "location" and not (columns.get("city") or columns.get("state")))
               or (b != "location" and columns.get(du.column_of(b)) in (None, "", []))]
@@ -191,6 +192,8 @@ def light_pull(cur, columns: dict, *, category_code: str | None, reader, topic_t
         else:
             column = du.column_of(box)
             shaped = shape_value(kinds.get(column), evidence["value"])
+            if column == "other_sectors":
+                shaped = du.fit_sectors(shaped, out.get("primary_sector"), reader.sector_names)
             values = {column: shaped} if shaped not in (None, "", []) else {}
         if not values:
             continue

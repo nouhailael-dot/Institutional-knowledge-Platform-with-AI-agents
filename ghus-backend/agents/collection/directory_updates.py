@@ -106,6 +106,60 @@ def column_of(box: str) -> str | None:
     return BOX_COLUMNS.get(box) if columns else None
 
 
+# 16 Dec 2026 (GHUS): every approved field of the organization's category that the new
+# database stores is read, not the short Light Pull list. Current Activities is the one
+# list of projects for every category (approved definition), so the old per-category
+# project boxes read into it, and a research centre's research focus is its Technical
+# Focus.
+EVERY_ORGANIZATION = ("current_activities", "primary_technical_focus", "technical_approach",
+                      "alternate_names", "additional_sectors")
+READ_AS = {"current_project": "current_activities", "current_initiative": "current_activities",
+           "relevant_program": "current_activities",
+           "active_recent_projects": "current_activities",
+           "relevant_centers_programs": "current_activities",
+           "topic_research_focus": "primary_technical_focus"}
+
+
+def read_fields(category: str | None) -> list[str]:
+    """The boxes an organization of this category is read for on the new database, in
+    order: the common ones, the approved fields every organization has, its category's."""
+    from agents.collection.light_pull import CATEGORY_LIGHT_FIELDS
+    from agents.collection.light_pull_reader import COMMON_READ_FIELDS
+
+    out: list[str] = []
+    for box in (*COMMON_READ_FIELDS, *EVERY_ORGANIZATION,
+                *CATEGORY_LIGHT_FIELDS.get(category or "", ())):
+        box = READ_AS.get(box, box)
+        if box not in out:
+            out.append(box)
+    return out
+
+
+def category_read_fields(category: str | None) -> list[str]:
+    from agents.collection.light_pull import CATEGORY_LIGHT_FIELDS
+
+    return list(dict.fromkeys(READ_AS.get(b, b)
+                              for b in CATEGORY_LIGHT_FIELDS.get(category or "", ())))
+
+
+def sector_names(cur) -> tuple[str, ...]:
+    """GHUS's approved sectors, by name: Other Sectors is chosen from these only."""
+    cur.execute("SELECT name FROM directory.sector WHERE status = 'Approved' ORDER BY name")
+    return tuple(row["name"] for row in cur.fetchall())
+
+
+def fit_sectors(names, primary: str | None, allowed) -> list[str] | None:
+    """Other Sectors as the database takes them: approved names, never the primary
+    sector, at most two."""
+    by = {str(s).casefold(): s for s in allowed}
+    out = []
+    for name in names or ():
+        found = by.get(str(name or "").strip().casefold())
+        if found and found != primary and found not in out:
+            out.append(found)
+    return out[:2] or None
+
+
 def column_kinds(cur) -> dict[str, str]:
     cur.execute("SELECT column_name, udt_name FROM information_schema.columns "
                 "WHERE table_schema = 'directory' AND table_name = 'organization'")
@@ -303,16 +357,14 @@ def plan_update(cur, *, actor_id: str, topic_code: str | None = None, scope: str
     if depth == "deep":
         return _deep_plan(cur, {**base, "topic": topic, "deep": deep}, org, fields=fields,
                           limits=limits, runs_dir=runs_dir)
-    from agents.collection.light_pull import CATEGORY_LIGHT_FIELDS
-
-    every = au.schema_fields(org.get("category_code"))
+    every = read_fields(org.get("category_code"))
     schema = [b for b in every if b == "location" or column_of(b)]
     no_field = [{"field": b, "reason": "The new database has no field for it, so it is not read."}
                 for b in every if b not in schema]
     current = current_values(cur, org, schema)
     to_read, skipped = au.plan_fields(
         scope, schema, current, fields=fields, categories=categories,
-        category_fields=CATEGORY_LIGHT_FIELDS.get(org.get("category_code") or "", ()),
+        category_fields=category_read_fields(org.get("category_code")),
         today=today, limits=limits, tried=last_tried(cur, org["record_id"]))
     from agents.collection.site_access import BLOCKED_SITES, BlockedSites
 
@@ -415,6 +467,7 @@ def check_update(cur, *, actor_id: str, topic_code: str | None = None, scope: st
             config, cap, reader_class=DeepPullReader if deep else DefinitionsUpdateReader)
     else:
         reader, meter, model = reader_factory(cap)
+    reader.sector_names = sector_names(cur)
     org = load_organization(cur, actor_id)
     actor = summary_of(org)
     topic = plan["topic"]
@@ -750,6 +803,10 @@ def apply_check(conn, check_id: str, *, owner: str | None = None, runs_dir: Path
             else:
                 column = column_of(finding["field"])
                 shaped = shape_value(kinds.get(column), value) if column else None
+                if column == "other_sectors":
+                    with conn.cursor() as cur:
+                        shaped = fit_sectors(shaped, load_organization(cur, rid).get(
+                            "primary_sector"), sector_names(cur))
                 values = {column: shaped} if shaped not in (None, "", [], {}) else {}
             if not values:
                 result.update(written=False, error="The value read does not fit the field's form, "

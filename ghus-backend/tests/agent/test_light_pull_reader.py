@@ -671,3 +671,25 @@ def test_a_deep_page_of_its_own_site_keeps_the_whole_site():
                         actor_category="research_center", max_pages=10, topic_pages=3,
                         name="WATER Center")
     assert any(not d.url.startswith("https://www.depts.ttu.edu/waterresources/") for d in docs[1:])
+
+
+def test_other_names_must_be_quoted_and_other_sectors_must_be_ghus_sectors():
+    """16 Dec 2026: Other Names keeps only names the quotes give; Other Sectors only
+    GHUS's sectors, and the question lists them."""
+    model = Model({
+        "alternate_names": {"stated": True, "page": ABOUT_URL,
+                            "value": ["TWC", "Water Council"],
+                            "quote": "The Water Council is a 501(c)(3) nonprofit in Milwaukee"},
+        "additional_sectors": {"stated": True, "page": ABOUT_URL,
+                               "value": ["water security", "Mining"],
+                               "quote": "a global accelerator for water technology startups"},
+    })
+    reader = LightPullReader(model, _fetch)
+    reader.sector_names = ("Water Security", "Energy Transition")
+    read = reader.read(name="The Water Council", website="https://thewatercouncil.com/",
+                       actor_category="association_network", topic_terms=["Water technology"],
+                       read_at=NOW, fields=["alternate_names", "additional_sectors"])
+    assert read.evidence["alternate_names"]["value"] == ["Water Council"]   # TWC is not quoted
+    assert read.evidence["additional_sectors"]["value"] == ["Water Security"]
+    asked = model.schemas[0]["properties"]["additional_sectors"]["description"]
+    assert "Water Security; Energy Transition" in asked

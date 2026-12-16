@@ -46,6 +46,10 @@ FACT_PARTS: dict[str, dict[str, str]] = {
     "founding_year_location": {"founded_year": NUMBER, "founded_in": TEXT},
     "funding_stage": {"stage": TEXT, "amount": TEXT, "date": TEXT, "investors": LIST},
     "pilot_customer_evidence": {"customer": TEXT, "project": TEXT, "date": TEXT},
+    # Current Activities (16 Dec 2026): the one list of projects for every category, in
+    # the approved definition's parts. "end" is a date or "ongoing".
+    "current_activities": {"name": TEXT, "kind": TEXT, "description": TEXT,
+                           "partners": LIST, "funder": TEXT, "start": TEXT, "end": TEXT},
     # ---- research centre, laboratory, facility, hospital
     "parent_and_center_type": {"parent_organization": TEXT, "center_type": TEXT},
     "active_recent_projects": {"projects": LIST},
@@ -100,6 +104,7 @@ NEEDS_ONE_OF: dict[str, tuple[str, ...]] = {
     "current_initiative": ("name",),
     "relevant_program": ("name",),
     "current_initiative_working_group": ("name",),
+    "current_activities": ("name",),
 }
 
 
@@ -130,6 +135,7 @@ DESCRIPTIVE = frozenset({
     "testing_demonstration_scope", "clinical_research_focus", "topic_business_segment_product",
     "technology_and_problem", "topic_investment_thesis", "topic_mandate_program",
     "mission_sector_focus", "association_type", "description",
+    "primary_technical_focus", "technical_approach",
 })
 
 # Kept inside a stored value to say which parts an earlier reading supplied.
@@ -142,13 +148,15 @@ CARRIED_OVER = "carried_over"
 ENTRY_BOXES = frozenset({
     "funding_signal", "recent_activity", "current_project", "current_initiative",
     "relevant_program", "pilot_customer_evidence", "current_initiative_working_group",
-    "international_connection",
+    "international_connection", "current_activities",
 })
 ENTRIES = "entries"
 STATUS = "status"
 MAX_ENTRIES = 10
 MAX_ENTRIES_PER_READ = 5
 ENTRY_YEARS = 2
+# Current Activities keeps projects completed in the last three years (approved definition).
+YEARS_KEPT = {"current_activities": 3}
 
 _STOP = frozenset({"the", "and", "for", "with", "its", "from", "this", "that", "are", "has",
                    "was", "our", "inc", "llc", "ltd", "corp"})
@@ -330,7 +338,7 @@ def entries_of(value) -> list:
 
 
 def _entry_year(entry) -> int | None:
-    text = " ".join(str(entry.get(part) or "") for part in ("date", "end_year", "year")) \
+    text = " ".join(str(entry.get(part) or "") for part in ("date", "end_year", "year", "end")) \
         if isinstance(entry, Mapping) else ""
     years = [int(y) for y in re.findall(r"(?<!\d)((?:19|20)\d{2})(?!\d)", text)]
     return max(years) if years else None
@@ -416,7 +424,8 @@ def entry_value(entries, *, today_year: int | None = None, key: str | None = Non
     if key == "funding_signal":
         return _funding_value(entries, year)
     ordered = sorted(entries, key=lambda e: _entry_year(e) or year, reverse=True)
-    kept = [e for e in ordered if (_entry_year(e) or year) >= year - ENTRY_YEARS]
+    kept = [e for e in ordered
+            if (_entry_year(e) or year) >= year - YEARS_KEPT.get(key or "", ENTRY_YEARS)]
     # Never an empty box from a found value: when every entry is old, the newest stays.
     return {ENTRIES: (kept or ordered[:1])[:MAX_ENTRIES]}
 

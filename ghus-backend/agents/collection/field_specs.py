@@ -158,6 +158,60 @@ SPECS: tuple[FieldSpec, ...] = (
         page_hints=("partners", "international", "africa", "morocco", "news"),
         searches=('{name} UM6P OR "Mohammed VI Polytechnic" OR "OCP Group" OR OCP Morocco',),
     ),
+    # 16 Dec 2026 (GHUS): every approved field of an organization is read, not a short
+    # list. Each is asked in the approved definition's words (``approved_criteria``);
+    # these are the built-in words used only where the document gives none.
+    FieldSpec(
+        "current_activities", "Current Activities",
+        "What it is actively doing on the topic: each named project, initiative, programme "
+        "or service, with its name, kind, a one-sentence description, partners, funder when "
+        "stated, and start and end dates (end 'ongoing' when it runs now). Projects "
+        "completed in the last three years are kept. It is the one field for projects in "
+        "every category.",
+        excludes="mission statements, plans not yet started, or unnamed 'projects'.",
+        example='"WaterSense Pilot (project): tests soil-moisture irrigation control on 40 '
+                'farms; partners: USDA ARS; start 2024; end ongoing."',
+        page_hints=("projects", "programs", "programmes", "initiatives", "research",
+                    "services", "what-we-do"),
+        searches=('{name} {topic} project OR program OR initiative',),
+        entries=True,
+    ),
+    FieldSpec(
+        "primary_technical_focus", "Technical Focus",
+        "The technical or scientific subjects it works on, in a few precise words, narrower "
+        "than its sector. For a research centre, its research focus on the topic.",
+        excludes="slogans, the sector name alone, or a list of everything it does.",
+        example='"membrane desalination of brackish groundwater"',
+        page_hints=_ABOUT + ("research", "focus-areas", "expertise", "what-we-do"),
+        sought=False,
+    ),
+    FieldSpec(
+        "technical_approach", "Technical Approach",
+        "How it does its technical work: the methods, technologies, equipment, facilities "
+        "and platforms its pages name, in one or two sentences.",
+        excludes="marketing claims ('cutting-edge', 'AI-powered' without saying what it "
+                 "does) or goals.",
+        page_hints=("technology", "capabilities", "facilities", "methods", "research",
+                    "how-it-works"),
+        sought=False,
+    ),
+    FieldSpec(
+        "alternate_names", "Other Names",
+        "Every other name that refers to this organisation and only to it: its acronym, "
+        "short names it uses for itself, former names, its legal name when different.",
+        excludes="its parent's name, names of its programmes or products, or spelling "
+                 "variants of its name.",
+        page_hints=_ABOUT,
+        sought=False,
+    ),
+    FieldSpec(
+        "additional_sectors", "Other Sectors",
+        "Up to two more of GHUS's sectors it substantially works in (a programme, product "
+        "line or department in it), most important first, never its primary sector.",
+        excludes="a field it mentions once or touches through a single project.",
+        page_hints=_ABOUT + ("what-we-do", "programs", "research"),
+        sought=False,
+    ),
     # --------------------------------------------------------- university_academic
     FieldSpec(
         "topic_unit_and_work", "Relevant School / Department / Lab on the Topic",

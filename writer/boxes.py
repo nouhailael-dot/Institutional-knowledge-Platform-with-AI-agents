@@ -73,7 +73,8 @@ def shape_value(kind: str | None, value) -> Any:
 # The boxes that hold several dated or named entries, by their column (15 Dec 2026). Their
 # values are {"entries": [...]}; one imported from a spreadsheet may be a line of text.
 ENTRY_COLUMNS = frozenset({"recent_activity", "funding_signal", "international_connections",
-                           "commercial_validation", "initiatives_working_groups"})
+                           "commercial_validation", "initiatives_working_groups",
+                           "current_activities"})
 
 _ENTRY_SPLIT = re.compile(r";\s+(?=[A-Z0-9])")
 _NAMED_ENTRY = re.compile(r"^(?P<name>[^():;]{2,120}?)\s*\((?P<kind>[^()]{1,40})\)\s*:\s*(?P<description>.+)$",
