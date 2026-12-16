@@ -1123,10 +1123,11 @@ def fetch_score_stage_actors(
                 page_fetched=True,
                 fit_score=score.total,
                 rubric=analysis.rubric,
-                record_preview=_with_found_for_topic(
+                record_preview={**_with_found_for_topic(
                     analysis.record, actor_context, candidate.url, matched_sectors,
                     analysis.rubric,
-                ),
+                ), **({"request_checks": analysis.checks} if getattr(analysis, "checks", None)
+                      else {})},
                 score_breakdown=score.contributions,
                 score_band=band,
                 hub_matches=matched_hubs,

@@ -199,15 +199,30 @@ test('what a person typed always beats what the brief implies', async () => {
   assert.equal(draft.areaKind, 'us');
 });
 
-test('a brief naming no known sector is refused, and says so', async () => {
-  const {draftProblems} = await import('../frontend/discovery.js');
+test('with no sector chosen, only the sectors related to the topic are searched (16 Dec 2026)', async () => {
+  const {relatedSectors, resolveDraft, draftHints, draftProblems, draftPayload} = await import('../frontend/discovery.js');
+  const topics = [
+    {code: 'WATER', name: 'Water', examples_included: 'desalination; wastewater treatment and water reuse; groundwater and hydrology; irrigation water management'},
+    {code: 'AGRI', name: 'Agriculture', examples_included: 'fertilizer use and crop nutrition; agtech and precision farming; irrigation and farm water'},
+    {code: 'ENERGY', name: 'Energy', examples_included: 'solar; wind; batteries and energy storage'},
+    {code: 'HEALTH', name: 'Health', examples_included: 'hospitals and clinical care'}];
+  const options = {...OPTIONS, topics};
+  const brief = 'University research centers in Texas working on agricultural water management, irrigation efficiency and water reuse for farming';
+  assert.deepEqual(relatedSectors(brief, topics).sort(), ['AGRI', 'WATER']);
+  assert.deepEqual(relatedSectors('Battery storage startups', topics), ['ENERGY']);
+  assert.deepEqual(relatedSectors('interesting places near me', topics), []);
+  const draft = resolveDraft(form({title: '', sector: '', focusTerms: [], brief}), options);
+  assert.deepEqual(draft.sectors.sort(), ['AGRI', 'WATER']);
+  assert.deepEqual(draftPayload(draft).sector_codes.sort(), ['AGRI', 'WATER']);     // never every sector
+  assert.match(draftHints(form({title: '', sector: '', focusTerms: [], brief}), options).sector,
+               /Water and Agriculture|Agriculture and Water/);
+  // Nothing clearly related: the person chooses.
   const vague = form({title: '', sector: '', focusTerms: [], brief: 'interesting places near me'});
-  const problems = draftProblems(vague, OPTIONS);
-  assert.match(problems.brief, /Name one of the sectors/);
-  assert.ok(problems.sector);
-  // With a sector named, the same brief is accepted.
-  assert.equal(draftProblems(form({title: '', sector: '', focusTerms: [],
-    brief: 'Energy organizations, battery storage'}), OPTIONS).sector, undefined);
+  assert.match(draftProblems(vague, options).sector, /choose one/);
+  // A sector the person chose is theirs: no hint, and only it is searched.
+  const chosen = form({sector: 'ENERGY', brief});
+  assert.deepEqual(draftHints(chosen, options), {});
+  assert.deepEqual(draftPayload(resolveDraft(chosen, options)).sector_codes, ['ENERGY']);
 });
 
 test('a long line is flagged: every word of it must appear on the page', async () => {
@@ -800,4 +815,29 @@ test('a run whose process is gone says Interrupted, explains it, and can be run 
   const request = {status: 'active', runs: [dead]};
   assert.equal(isRunning(request), false);                 // Run now is offered again
   assert.equal(requestStatus(request), 'stalled');
+});
+
+test('a finished request offers only Run again; Pause and Cancel while it runs or is scheduled', async () => {
+  const {requestControls} = await import('../frontend/discovery.js');
+  const done = {status: 'active', next_run: null, runs: [{status: 'succeeded'}]};
+  assert.deepEqual(requestControls(done), {pause: false, resume: false, cancel: false});
+  const running = {status: 'active', next_run: null, runs: [{status: 'running'}]};
+  assert.deepEqual(requestControls(running), {pause: true, resume: false, cancel: true});
+  const scheduled = {status: 'active', next_run: '2026-12-22', runs: [{status: 'succeeded'}]};
+  assert.deepEqual(requestControls(scheduled), {pause: true, resume: false, cancel: true});
+  const paused = {status: 'paused', next_run: null, runs: []};
+  assert.deepEqual(requestControls(paused), {pause: false, resume: true, cancel: true});
+});
+
+test('a request that has run with nothing scheduled is Finished, not Scheduled (16 Dec 2026)', async () => {
+  const {requestStatus, STATUS_LABELS, requestControls} = await import('../frontend/discovery.js');
+  const done = {status: 'active', next_run: null, runs: [{status: 'succeeded', started_at: '2026-12-16T10:00:00Z'}]};
+  assert.equal(STATUS_LABELS[requestStatus(done)], 'Finished');
+  assert.deepEqual(requestControls(done), {pause: false, resume: false, cancel: false});
+  const failed = {...done, runs: [{status: 'succeeded', started_at: '2026-12-15T10:00:00Z'},
+                                  {status: 'failed', started_at: '2026-12-16T10:00:00Z'}]};
+  assert.equal(STATUS_LABELS[requestStatus(failed)], 'Failed');
+  const next = {status: 'active', next_run: '2026-12-20', runs: done.runs};
+  assert.equal(STATUS_LABELS[requestStatus(next)], 'Scheduled');
+  assert.equal(STATUS_LABELS[requestStatus({status: 'active', next_run: '2026-12-20', runs: []})], 'Scheduled');
 });

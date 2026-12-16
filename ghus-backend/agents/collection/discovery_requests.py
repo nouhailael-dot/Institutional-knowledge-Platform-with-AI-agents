@@ -156,8 +156,10 @@ def expand_any_sector(fields: dict, codes: dict[str, str]) -> dict:
     if ANY_SECTOR in chosen:
         chosen = every
     if every and set(chosen) >= set(every) and not fields.get("focus_terms"):
-        raise SubscriptionError("“Any sector” needs a topic or sub-topic to search for: "
-                                "an area alone is the unscoped sweep this design replaces")
+        # 16 Dec 2026 (GHUS): never every sector unasked. With no sector chosen, the form
+        # sends the sectors the request relates to; every sector needs topics to search.
+        raise SubscriptionError("A request across every sector needs topics to search for: "
+                                "choose the sector your request is about")
     return {**fields, "sector_codes": chosen}
 
 

@@ -353,6 +353,22 @@ def default_discover(*, runs_dir: Path = RUNS_DIR, conn=None) -> Callable:
     return discover
 
 
+def outside_request(candidate) -> str | None:
+    """Why a kept page is not what the request asked for, from the page scorer's own
+    checks (15 Dec 2026): U.S. Geological Survey, El Paso Water and a national research
+    hub were held in Review, and their pages paid for, on a request for university
+    research centers. Only a requirement the page plainly fails ("no"), or a page that is
+    no organization's; "unclear" still goes to a person."""
+    checks = (_get(candidate, "record_preview") or {}).get("request_checks") or {}
+    if checks.get("identity") == "not_an_organisation":
+        return "Not kept: the page is not an organization's."
+    unmet = [r["requirement"] for r in checks.get("requirements") or []
+             if isinstance(r, dict) and r.get("met") == "no" and r.get("requirement")]
+    if unmet:
+        return ("Not kept: it does not meet the request (" + "; ".join(unmet))[:300] + ")."
+    return None
+
+
 def _get(candidate, key, default=None):
     if isinstance(candidate, dict):
         return candidate.get(key, default)
@@ -452,7 +468,8 @@ def pull_light(conn, run_id: str, row: dict, columns: dict, candidate, *, trigge
                error=f"{type(exc).__name__}: {exc}"[:300])
         return columns, [], {"error": f"its pages could not be read ({type(exc).__name__})"}
     settle(conn, usage, float(getattr(meter, "spent_usd", 0) or 0))
-    return pulled["columns"], pulled["sources"], {"filled": pulled["filled"], "pages": pulled["pages"]}
+    return pulled["columns"], pulled["sources"], {"filled": pulled["filled"], "pages": pulled["pages"],
+                                                  "new_sectors": pulled.get("new_sectors") or []}
 
 
 def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discover: Callable,
@@ -498,7 +515,10 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
     pulls = {"read": 0, "filled": 0, "not_read": []}
     kept = [c for c in result.get("candidates") or []
             if _get(c, "entity_type") == entity and _get(c, "score_band") in KEPT]
-    for candidate in kept[: sub.max_new_actors_per_run]:
+    # The request's cap counts what it asked for; pages set aside are only recorded.
+    kept = ([c for c in kept if not outside_request(c)][: sub.max_new_actors_per_run]
+            + [c for c in kept if outside_request(c)])
+    for candidate in kept:
         links, missing = [], []
         with conn.cursor() as cur:
             if entity == "actor":
@@ -508,6 +528,7 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
                 builder = found.event if entity == "event" else found.person
                 columns, payload, wanted = builder(cur, candidate, row.get("scope") or {})
                 sector = found.sector_name(cur, candidate, row.get("scope") or {})
+        outside = outside_request(candidate)
         strong = _get(candidate, "score_band") == STRONG
         why = columns.get("match_reason") or _get(candidate, "triage_reason")
         item = dict(record_type=record_type, payload=payload, why=why,
@@ -526,6 +547,11 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
         else:
             match = found.match(matcher, entity, columns)
             links, missing = found.links(matcher, wanted)
+        if outside:
+            # Set aside before its pages are paid for: Review gets only what was asked.
+            counts["outside_request"] = counts.get("outside_request", 0) + 1
+            run_item(conn, run_id, **item, outcome="Rejected", note=outside)
+            continue
         if match.get("pending_deletion"):
             d = match["pending_deletion"]
             run_item(conn, run_id, **item, note=(
@@ -537,7 +563,7 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
             run_item(conn, run_id, **item, outcome="Duplicate",
                      note=f"Already in the Directory as {match['name']} ({match['reason']}).")
             continue
-        extra_sources = []
+        extra_sources, new_sectors = [], []
         if light and reader_factory and columns.get("website"):
             columns, extra_sources, pulled = pull_light(
                 conn, run_id, row, columns, candidate, trigger=trigger, config=config,
@@ -548,14 +574,18 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
                 pulls["read"] += 1
                 pulls["filled"] += len(pulled["filled"])
                 item["payload"] = {**item["payload"], "light_pull": pulled}
+                new_sectors = pulled.get("new_sectors") or []
         note = f"Monitor request: {row['title']}"
         if missing:
             note += f". Not in the Directory yet, kept as text: {'; '.join(missing)}"
+        if new_sectors:
+            note += ". " + du.new_sector_note(new_sectors)
         card = Card(record_type=record_type, columns=columns, origin=ORIGIN, sector=sector,
                     sources=[Source(url=_get(candidate, "url"), supports="found by the request's search",
                                     title=_get(candidate, "title")), *extra_sources],
                     links=links, source_ref=f"request:{row['request_id']}", note=note,
-                    suggested_hubs=list(_get(candidate, "hub_matches") or ()))
+                    suggested_hubs=list(_get(candidate, "hub_matches") or ()),
+                    new_other_sectors=new_sectors)
         item_id = run_item(conn, run_id, **item)
         try:
             if match.get("kind") == "possible":

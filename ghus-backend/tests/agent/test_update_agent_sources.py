@@ -19,7 +19,10 @@ NOW = datetime(2026, 11, 29, tzinfo=UTC)
 
 # ----------------------------------------------------------- the definitions
 def test_every_box_has_one_definition_and_the_reader_reads_it():
-    boxes = set(COMMON_READ_FIELDS) | {k for v in CATEGORY_LIGHT_FIELDS.values() for k in v}
+    from agents.collection.directory_updates import EVERY_ORGANIZATION
+
+    boxes = (set(COMMON_READ_FIELDS) | {k for v in CATEGORY_LIGHT_FIELDS.values() for k in v}
+             | set(EVERY_ORGANIZATION))   # 16 Dec 2026: every approved field
     assert boxes == set(field_specs.FIELDS)
     for key in boxes:
         assert FIELD_CRITERIA[key] == field_specs.FIELDS[key].criteria()

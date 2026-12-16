@@ -511,3 +511,18 @@ def test_a_run_without_a_session_scores_against_the_categories_and_hubs_it_is_gi
                    "hub_names": ["Central Valley Agriculture Hub"]})
     assert given == {"actor_types": ["university_academic", "company"],
                      "hub_names": ["Central Valley Agriculture Hub"]}
+
+
+def test_every_sector_without_topics_is_refused():
+    """16 Dec 2026 (GHUS): a request never runs across every sector unasked; the form sends
+    the sectors the request relates to instead."""
+    import pytest
+
+    from agents.collection.discovery_requests import SubscriptionError, expand_any_sector
+
+    codes = {"t1": "WATER", "t2": "AGRI", "t3": "ENERGY"}
+    with pytest.raises(SubscriptionError):
+        expand_any_sector({"title": "Startups working on drip irrigation sensors in Texas",
+                           "sector_codes": ["ANY"]}, codes)
+    two = expand_any_sector({"title": "Irrigation", "sector_codes": ["WATER", "AGRI"]}, codes)
+    assert two["sector_codes"] == ["WATER", "AGRI"]

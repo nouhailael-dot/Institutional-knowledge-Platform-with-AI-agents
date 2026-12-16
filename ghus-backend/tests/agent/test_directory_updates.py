@@ -141,7 +141,12 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(plan["topic"]["name"], "Water")
         self.assertIn("main_funders", plan["fields"])
         self.assertNotIn("topic_research_focus", plan["fields"])
-        self.assertIn("topic_research_focus", [s["field"] for s in plan["skipped"]])
+        # 16 Dec 2026: every approved field is read; its research focus is its Technical
+        # Focus and its projects go to Current Activities, the one list of projects.
+        for box in ("primary_technical_focus", "technical_approach", "current_activities",
+                    "alternate_names", "additional_sectors"):
+            self.assertIn(box, plan["fields"])
+        self.assertNotIn("active_recent_projects", plan["fields"])
         self.assertIn("never more than", plan["summary"].lower())
 
     def test_missing_information_skips_what_is_filled(self):
@@ -326,3 +331,48 @@ class UpdateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EveryApprovedFieldTests(unittest.TestCase):
+    """16 Dec 2026 (GHUS): an organization is read for every approved field its category
+    has on the new database, and Current Activities is the one list of projects."""
+
+    def test_every_category_reads_the_approved_fields_every_organization_has(self):
+        from agents.collection.light_pull import CATEGORY_LIGHT_FIELDS
+
+        for category in CATEGORY_LIGHT_FIELDS:
+            boxes = du.read_fields(category)
+            for box in du.EVERY_ORGANIZATION:
+                self.assertIn(box, boxes, category)
+                self.assertTrue(du.column_of(box), box)
+            for project_box in du.READ_AS:
+                self.assertNotIn(project_box, boxes, category)
+            self.assertEqual(len(boxes), len(set(boxes)))
+
+    def test_the_new_boxes_land_in_their_columns(self):
+        self.assertEqual(du.column_of("current_activities"), "current_activities")
+        self.assertEqual(du.column_of("primary_technical_focus"), "technical_focus")
+        self.assertEqual(du.column_of("technical_approach"), "technical_approach")
+        self.assertEqual(du.column_of("alternate_names"), "other_names")
+        self.assertEqual(du.column_of("additional_sectors"), "other_sectors")
+
+    def test_other_sectors_are_approved_names_never_the_primary_and_at_most_two(self):
+        allowed = ("Water Security", "Agriculture & Food Systems", "Energy Transition",
+                   "Chemistry")
+        self.assertEqual(du.fit_sectors(["water security", "Chemistry", "Mining", "Energy Transition"],
+                                        "Chemistry", allowed),
+                         ["Water Security", "Energy Transition"])
+        self.assertIsNone(du.fit_sectors(["Mining"], None, allowed))
+
+    def test_current_activities_keeps_named_projects_ongoing_or_recently_completed(self):
+        from agents.common import fact_parts as fp
+
+        entries = [{"name": "Old pilot", "end": "2019"},
+                   {"name": "Finished last year", "end": "2023"},
+                   {"name": "Running", "start": "2015", "end": "ongoing"}]
+        kept = [e["name"] for e in fp.entry_value(entries, today_year=2026,
+                                                  key="current_activities")["entries"]]
+        self.assertIn("Running", kept)
+        self.assertIn("Finished last year", kept)
+        self.assertNotIn("Old pilot", kept)
+        self.assertEqual(fp.missing_core("current_activities", {"description": "x"}), ("name",))

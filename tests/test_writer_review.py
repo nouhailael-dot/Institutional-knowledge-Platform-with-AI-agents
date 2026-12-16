@@ -209,6 +209,40 @@ class ReviewWriterTest(unittest.TestCase):
         self.assertEqual(self.one("SELECT current_activities FROM directory.organization WHERE record_id=%s",
                                   rid)[0], ["Pilot farm", "Water lab"])
 
+    def test_a_suggested_sector_joins_the_list_only_when_a_person_approves_it(self):
+        """16 Dec 2026 (GHUS): the agents may suggest a sector GHUS's list does not have;
+        approving the card adds it (Approved, Added through Compass, with its definition)."""
+        who = self.account()
+        sector = f"Advanced Manufacturing {uuid.uuid4().hex[:6]}"
+        rid = self.record("Sector Org", primary_sector="Water")
+        iid = str(self.one(
+            "INSERT INTO directory.review_item (kind, record_id, field_name, current_value, proposed_value, payload) "
+            "VALUES ('New value', %s, 'other_sectors', NULL, %s, %s) RETURNING review_item_id",
+            rid, Jsonb(["Energy", sector]),
+            Jsonb({"new_sectors": [{"name": sector, "definition": "Making products with new technologies."}]}))[0])
+        self.assertIsNone(self.one("SELECT 1 FROM directory.sector WHERE name=%s", sector))   # not before
+        r.decide_value(self.conn, who, iid, use_new=True)
+        self.assertEqual(self.one("SELECT status, created_from, description FROM directory.sector WHERE name=%s",
+                                  sector), ("Approved", "Added through Compass", "Making products with new technologies."))
+        self.assertEqual(self.one("SELECT other_sectors FROM directory.organization WHERE record_id=%s", rid)[0],
+                         ["Energy", sector])
+        # A rejected suggestion adds nothing.
+        other = f"Space Industry {uuid.uuid4().hex[:6]}"
+        no = str(self.one(
+            "INSERT INTO directory.review_item (kind, record_id, field_name, current_value, proposed_value, payload) "
+            "VALUES ('New value', %s, 'other_sectors', %s, %s, %s) RETURNING review_item_id",
+            rid, Jsonb(["Energy", sector]), Jsonb([other]),
+            Jsonb({"new_sectors": [{"name": other, "definition": "Satellites and launch."}]}))[0])
+        r.decide_value(self.conn, who, no, use_new=False)
+        self.assertIsNone(self.one("SELECT 1 FROM directory.sector WHERE name=%s", other))
+        # A new record's card: approving it adds the suggested sector too.
+        third = f"Robotics {uuid.uuid4().hex[:6]}"
+        card = self.card(new_other_sectors=[{"name": third, "definition": "Designing and building robots."}])
+        out = r.add_new(self.conn, who, card)
+        self.assertEqual(self.one("SELECT other_sectors FROM directory.organization WHERE record_id=%s",
+                                  out["record_id"])[0], [third])
+        self.assertEqual(self.one("SELECT status FROM directory.sector WHERE name=%s", third)[0], "Approved")
+
     # -- Category doubt -----------------------------------------------------------------
     def test_categories_are_confirmed_all_or_nothing(self):
         who = self.account()

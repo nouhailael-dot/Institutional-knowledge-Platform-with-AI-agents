@@ -627,3 +627,89 @@ def test_a_deep_item_not_in_the_quotes_is_dropped_and_the_rest_kept():
     assert kept == ["Water Reuse Testbed - lead, 2025"]
     assert dropped == ["Invented Project (2026)"]
     assert deep_items_supported("One thing", []) == (["One thing"], [])
+
+
+# 15 Dec 2026: a unit on its parent's site was read on the parent's other pages.
+UNI_HOME = ('<html><head><title>Texas Tech University Departments</title></head><body>'
+            '<a href="/toreadormedia/">Student media news</a><a href="/admissions/about/">About us</a>'
+            '<a href="/research/funding/">Research funding</a></body></html>')
+UNIT = ('<html><head><title>WATER Center</title></head><body>'
+        '<a href="/waterresources/about/">About the center</a>'
+        '<a href="/waterresources/projects/">Water projects</a>'
+        '<a href="/waterresources/news/">News</a><p>The WATER Center studies water.</p></body></html>')
+UNI_PAGES = {
+    "https://www.depts.ttu.edu/": UNI_HOME,
+    "https://www.depts.ttu.edu/waterresources/index.php": UNIT,
+    "https://www.depts.ttu.edu/waterresources/about/": "<p>About the WATER Center.</p>",
+    "https://www.depts.ttu.edu/waterresources/projects/": "<p>Projects.</p>",
+    "https://www.depts.ttu.edu/waterresources/news/": "<p>News.</p>",
+    "https://www.depts.ttu.edu/toreadormedia/": "<p>Student media.</p>",
+    "https://www.depts.ttu.edu/admissions/about/": "<p>Admissions.</p>",
+    "https://www.depts.ttu.edu/research/funding/": "<p>Funding.</p>",
+}
+
+
+def _uni_fetch(url):
+    return FetchedDoc.from_content(url=url, content=UNI_PAGES[url], content_type="text/html")
+
+
+def test_a_unit_on_its_parents_site_is_read_on_its_own_section():
+    docs = choose_pages(_uni_fetch, "https://www.depts.ttu.edu/waterresources/index.php",
+                        topic_terms=["water"], actor_category="research_center",
+                        max_pages=10, topic_pages=3, name="Water and the Environment Research Center")
+    urls = [d.url for d in docs]
+    assert urls[:2] == ["https://www.depts.ttu.edu/", "https://www.depts.ttu.edu/waterresources/index.php"]
+    assert all(u.startswith("https://www.depts.ttu.edu/waterresources/") for u in urls[1:]), urls
+    assert "https://www.depts.ttu.edu/waterresources/projects/" in urls
+
+
+def test_a_deep_page_of_its_own_site_keeps_the_whole_site():
+    pages = {**UNI_PAGES, "https://www.depts.ttu.edu/": UNI_HOME.replace(
+        "Texas Tech University Departments", "WATER Center")}
+    docs = choose_pages(lambda url: FetchedDoc.from_content(url=url, content=pages[url], content_type="text/html"),
+                        "https://www.depts.ttu.edu/waterresources/index.php", topic_terms=["water"],
+                        actor_category="research_center", max_pages=10, topic_pages=3,
+                        name="WATER Center")
+    assert any(not d.url.startswith("https://www.depts.ttu.edu/waterresources/") for d in docs[1:])
+
+
+def test_other_names_must_be_quoted_and_other_sectors_may_suggest_a_defined_new_one():
+    """16 Dec 2026: Other Names keeps only names the quotes give. Other Sectors keeps
+    GHUS's sectors by their listed name, and a new sector only with its definition."""
+    model = Model({
+        "alternate_names": {"stated": True, "page": ABOUT_URL,
+                            "value": ["TWC", "Water Council"],
+                            "quote": "The Water Council is a 501(c)(3) nonprofit in Milwaukee"},
+        "additional_sectors": {"stated": True, "page": ABOUT_URL,
+                               "value": [{"name": "water security"},
+                                         {"name": "Mining"},
+                                         {"name": "Advanced Manufacturing",
+                                          "definition": "Making products with new production technologies."}],
+                               "quote": "a global accelerator for water technology startups"},
+    })
+    reader = LightPullReader(model, _fetch)
+    reader.sector_names = ("Water Security", "Energy Transition")
+    read = reader.read(name="The Water Council", website="https://thewatercouncil.com/",
+                       actor_category="association_network", topic_terms=["Water technology"],
+                       read_at=NOW, fields=["alternate_names", "additional_sectors"])
+    assert read.evidence["alternate_names"]["value"] == ["Water Council"]   # TWC is not quoted
+    assert read.evidence["additional_sectors"]["value"] == [
+        {"name": "Water Security"},                                         # its listed name
+        {"name": "Advanced Manufacturing",
+         "definition": "Making products with new production technologies."}]  # Mining: no definition
+    asked = model.schemas[0]["properties"]["additional_sectors"]["description"]
+    assert "Water Security; Energy Transition" in asked and "new sector" in asked
+
+
+def test_sector_choice_splits_listed_and_new_sectors():
+    from agents.collection import directory_updates as du
+
+    allowed = ("Water", "Finance & Investment", "Energy")
+    names, new = du.sector_choice(
+        [{"name": "Finance and Investments"}, {"name": "Water"},
+         {"name": "Advanced Manufacturing", "definition": "Making products with new technologies."}],
+        "Water", allowed)
+    assert names == ["Finance & Investment", "Advanced Manufacturing"]   # never the primary
+    assert new == [{"name": "Advanced Manufacturing", "definition": "Making products with new technologies."}]
+    assert du.sector_choice([{"name": "Robotics"}], None, allowed) == (None, [])   # no definition
+    assert du.sector_choice(["Energy"], None, allowed) == (["Energy"], [])         # an older answer

@@ -170,17 +170,19 @@ def light_pull(cur, columns: dict, *, category_code: str | None, reader, topic_t
 
     read_at = read_at or datetime.now(UTC)
     kinds = du.column_kinds(cur)
-    every = [b for b in au.schema_fields(category_code) if b == "location" or du.column_of(b)]
+    every = [b for b in du.read_fields(category_code) if b == "location" or du.column_of(b)]
+    reader.sector_names = du.sector_names(cur)
     wanted = [b for b in every
               if (b == "location" and not (columns.get("city") or columns.get("state")))
               or (b != "location" and columns.get(du.column_of(b)) in (None, "", []))]
     if not wanted:
-        return {"columns": columns, "sources": [], "filled": [], "pages": [], "error": None}
+        return {"columns": columns, "sources": [], "filled": [], "new_sectors": [], "pages": [],
+                "error": None}
     read = reader.read(name=columns["name"], website=columns.get("website"),
                        actor_category=category_code or "", category_type="",
                        topic_terms=list(topic_terms), read_at=read_at, fields=wanted,
                        state=str(columns.get("state") or ""))
-    out, sources, filled = dict(columns), {}, []
+    out, sources, filled, new_sectors = dict(columns), {}, [], []
     for box in wanted:
         evidence = (getattr(read, "evidence", {}) or {}).get(box) or {}
         if evidence.get("collection_state") != "found" or evidence.get("value") in (None, ""):
@@ -190,7 +192,20 @@ def light_pull(cur, columns: dict, *, category_code: str | None, reader, topic_t
                       if not out.get(k)}
         else:
             column = du.column_of(box)
-            shaped = shape_value(kinds.get(column), evidence["value"])
+            if column == "other_sectors":
+                # A suggested new sector waits with the card; approving it adds it to the
+                # list (16 Dec 2026, writer.save.add_sector).
+                shaped, suggested = du.sector_choice(evidence["value"], out.get("primary_sector"),
+                                                     reader.sector_names)
+                known = [n for n in shaped or [] if n not in {s["name"] for s in suggested}]
+                shaped = known or None
+                if suggested:
+                    new_sectors.extend(suggested)
+                    filled.append(box)
+                    if page := evidence.get("source_url"):
+                        sources.setdefault(page, []).append(box)
+            else:
+                shaped = shape_value(kinds.get(column), evidence["value"])
             values = {column: shaped} if shaped not in (None, "", []) else {}
         if not values:
             continue
@@ -199,7 +214,24 @@ def light_pull(cur, columns: dict, *, category_code: str | None, reader, topic_t
         page = evidence.get("source_url")
         if page:
             sources.setdefault(page, []).append(box)
-    return {"columns": out, "filled": filled, "pages": list(getattr(read, "pages", []) or []),
+    # Its Category Type, when the search page did not settle it (16 Dec 2026: cards reached
+    # Review as "Pending Classification"). Chosen from its category's list on the official
+    # pages just read, as an update run does (directory_proposals.type_of); none when the
+    # pages do not show enough.
+    if out.get("category") and not out.get("category_type") and getattr(reader, "client", None):
+        from agents.collection import directory_proposals as dp
+
+        org = {"name": out["name"], "category_code": category_code, "category": out["category"],
+               "category_type": None}
+        typed, _note = dp.type_of(cur, reader.client, org, read)
+        if typed:
+            out["category_type"] = typed["type_name"]
+            if typed.get("category_note"):
+                out["classification_note"] = typed["category_note"]
+            filled.append("category_type")
+            sources.setdefault(typed["source_url"], []).append("category_type")
+    return {"columns": out, "filled": list(dict.fromkeys(filled)), "new_sectors": new_sectors,
+            "pages": list(getattr(read, "pages", []) or []),
             "error": getattr(read, "error", None),
-            "sources": [Source(url=url, supports="Light Pull: " + ", ".join(boxes))
+            "sources": [Source(url=url, supports="Light Pull: " + ", ".join(dict.fromkeys(boxes)))
                         for url, boxes in sources.items()]}

@@ -64,6 +64,10 @@ PAGE_FIELDS = {
                "ghus_notes": ("ghus_notes", "text"),              # migration 015
                "sectors": ("sectors", "sectors")},
 }
+# A category field's column type -> how its typed text is stored (16 Dec 2026).
+HOW_BY_TYPE = {"text": "text", "varchar": "text", "_text": "list", "jsonb": "json",
+               "int2": "number", "int4": "number", "int8": "number", "numeric": "number",
+               "bool": "yes_no", "date": "text"}
 # Fields the page shows that the new tables keep differently: refused with a reason.
 NOT_EDITABLE_HERE = {
     ("event", "location"): "Location is now venue, city and state; it can't be edited here yet.",
@@ -186,6 +190,21 @@ def _value(cur, how: str, value):
     if how == "json":
         text = " ".join(str(value or "").split())
         return Jsonb(text) if text else None
+    if how == "number":
+        text = str(value or "").strip().replace(",", "")
+        if not text:
+            return None
+        try:
+            return int(text) if text.isdigit() else float(text)
+        except ValueError:
+            raise WriterError(f"“{value}” is not a number.") from None
+    if how == "yes_no":
+        text = str(value or "").strip().casefold()
+        if not text:
+            return None
+        if text not in ("yes", "no", "true", "false"):
+            raise WriterError("Answer Yes or No.")
+        return text in ("yes", "true")
     if how == "state":
         return _state_code(cur, value)
     if how == "country":
@@ -193,12 +212,21 @@ def _value(cur, how: str, value):
     return value
 
 
-def columns_for(cur, record_type: str, changes: dict, ghus_notes: str | None) -> dict:
-    """The page's changes as the new table's columns."""
+def columns_for(cur, record_type: str, changes: dict, ghus_notes: str | None,
+                current: dict | None = None) -> dict:
+    """The page's changes as the new table's columns. ``current``: the record's row, so an
+    edited json field keeps its form (``org_fields.edited_value``)."""
     wanted = dict(changes or {})
     if ghus_notes is not None:
         wanted["ghus_notes"] = ghus_notes
-    fields = PAGE_FIELDS[record_type]
+    fields = dict(PAGE_FIELDS[record_type])
+    if record_type == "organization" and any(k not in fields for k in wanted):
+        # A category's own fields (16 Dec 2026), by their column, stored by its type.
+        from src.org_fields import every_category_column, organization_columns
+
+        kinds = organization_columns(cur)
+        fields.update({c: (c, HOW_BY_TYPE.get(kinds[c], "text"))
+                       for c in every_category_column(kinds)})
     out = {}
     for key, value in wanted.items():
         if (record_type, key) in NOT_EDITABLE_HERE:
@@ -206,6 +234,12 @@ def columns_for(cur, record_type: str, changes: dict, ghus_notes: str | None) ->
         if key not in fields:
             raise WriterError(f"{key.replace('_', ' ').capitalize()} can't be edited here.")
         column, how = fields[key]
+        if how == "json" and record_type == "organization":
+            from src.org_fields import edited_value
+
+            shaped = edited_value(column, value, (current or {}).get(column))
+            out[column] = Jsonb(shaped) if shaped is not None else None
+            continue
         out[column] = _value(cur, how, value)
     if record_type == "organization" and "state" in out:
         # The region follows the state, never typed in (field definitions; 14 Dec 2026).
@@ -226,7 +260,11 @@ def _edit(conn, who, record_id, record_type, changes, ghus_notes):
         row = cur.fetchone()
         if row is None or row["record_type"] != record_type:
             raise NotFound("Unknown record.")
-        columns = columns_for(cur, record_type, changes, ghus_notes)
+        current = None
+        if record_type == "organization":
+            cur.execute("SELECT * FROM directory.organization WHERE record_id = %s", (_uuid(record_id),))
+            current = cur.fetchone()
+        columns = columns_for(cur, record_type, changes, ghus_notes, current)
     conn.commit()                                  # end the read before the writer's change
     result = buttons.edit(conn, who, record_id, columns)
     if record_type == "organization" and {"city", "state"} & set(columns):

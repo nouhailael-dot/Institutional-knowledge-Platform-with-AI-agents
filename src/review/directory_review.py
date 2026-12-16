@@ -300,6 +300,9 @@ class DirectoryReviewStore:
                 if p.get("suggested_hubs"):
                     meta["hub_suggestions"] = [{"name": h, "reason": "matched on its pages"}
                                                for h in p["suggested_hubs"]]
+                # Sectors the agent suggests adding to GHUS's list (16 Dec 2026).
+                if p.get("new_other_sectors"):
+                    meta["new_sectors"] = list(p["new_other_sectors"])
             if kind == "Possible duplicate":
                 match = {"entity_id": str(row["other_record_id"]), "name": row.get("other_name"),
                          "reason": p.get("reason")}
@@ -341,7 +344,12 @@ class DirectoryReviewStore:
                                  "field_key": field,
                                  "current": {"value": _shown(row["field_name"], row.get("current_value"))},
                                  "proposed": {"value": _shown(row["field_name"], row.get("proposed_value")),
-                                              "source_url": row.get("source_url")}}})
+                                              "source_url": row.get("source_url")},
+                                 # What the agent says about it: a suggested new sector, its
+                                 # definition, and that approving adds it (16 Dec 2026).
+                                 "note": p.get("note")}})
+                if p.get("new_sectors"):
+                    meta["new_sectors"] = list(p["new_sectors"])
                 if row.get("source_url"):
                     evidence = [{"url": row["source_url"], "supports": field, "evidence_type": ""}]
                 reason = "pending_update"

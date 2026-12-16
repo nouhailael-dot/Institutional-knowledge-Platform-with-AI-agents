@@ -146,11 +146,18 @@ def _source(cur, url: str | None, run_id: str | None) -> str | None:
 
 def propose_value(conn, who: Who, record_id: str, field_name: str, proposed, *, source_url: str | None = None,
                   note: str | None = None, run_id: str | None = None, run_item_id: str | None = None,
-                  owner_user_id: str | None = None) -> dict:
+                  owner_user_id: str | None = None, new_sectors: list[dict] | None = None) -> dict:
     """A "New value" card: the field holds something else, so a person chooses. The card
-    keeps the value it was raised against, so a later change to the field is noticed."""
+    keeps the value it was raised against, so a later change to the field is noticed.
+
+    ``new_sectors`` (Other Sectors only, 16 Dec 2026): sectors the value names that are
+    not on GHUS's list yet, each {name, definition}. Approving the card adds them to the
+    list first (``writer.save.add_sector``)."""
     _agent(who)
     _not_people_only([field_name])
+    suggested = clean_new_sectors(new_sectors)
+    if suggested and field_name != "other_sectors":
+        raise WriterError("Only Other Sectors can suggest a new sector.")
     with change(conn, who, run_id=run_id) as cur:
         record = lock_record(cur, record_id)
         table = record["record_type"]
@@ -167,9 +174,27 @@ def propose_value(conn, who: Who, record_id: str, field_name: str, proposed, *, 
             return {"outcome": "already_waiting", "review_item_id": waiting}
         item = _card(cur, "New value", record_id=record["record_id"], field_name=field_name,
                      current_value=current, proposed_value=proposed, source_id=_source(cur, source_url, run_id),
-                     payload={"note": clean_text(note, 1000) or None, "agent": who.agent},
+                     payload={"note": clean_text(note, 1000) or None, "agent": who.agent,
+                              **({"new_sectors": suggested} if suggested else {})},
                      run_id=run_id, run_item_id=run_item_id, owner_user_id=owner_user_id)
     return {"outcome": "raised", "review_item_id": item}
+
+
+def clean_new_sectors(items) -> list[dict]:
+    """Suggested sectors as a card keeps them: a name and its one-line definition each."""
+    from writer.save import SECTOR_DEFINITION_MAX, SECTOR_NAME_MAX
+
+    out = []
+    for item in items or ():
+        name = " ".join(str((item or {}).get("name") or "").split())
+        definition = " ".join(str((item or {}).get("definition") or "").split())
+        if not name or not definition:
+            raise WriterError("A suggested sector needs its name and a one-line definition.")
+        if len(name) > SECTOR_NAME_MAX or len(definition) > SECTOR_DEFINITION_MAX:
+            raise WriterError(f"A suggested sector's name has at most {SECTOR_NAME_MAX} characters "
+                              f"and its definition at most {SECTOR_DEFINITION_MAX}.")
+        out.append({"name": name, "definition": definition})
+    return out
 
 
 def propose(conn, who: Who, record_id: str, proposal: str, payload: dict, *, run_id: str | None = None,
@@ -203,6 +228,8 @@ def _held(cur, kind, card: save.Card, *, reason, other_record_id=None, run_id=No
                "sources": [s.__dict__ for s in card.sources], "links": [l.__dict__ for l in card.links]}
     if card.suggested_hubs:
         payload["suggested_hubs"] = list(dict.fromkeys(str(h) for h in card.suggested_hubs if h))
+    if card.new_other_sectors:
+        payload["new_other_sectors"] = clean_new_sectors(card.new_other_sectors)
     item = _card(cur, kind, other_record_id=other_record_id, payload=payload, run_id=run_id,
                  run_item_id=run_item_id, owner_user_id=owner_user_id)
     if run_item_id:

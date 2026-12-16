@@ -893,7 +893,7 @@
   .edit-form .attach-row .example,.delete-panel .attach-row .example{padding:8px 16px;font-size:14px;line-height:1.3}
 </style>
 <link rel="stylesheet" href="/review.css?v=20261215b"/>
-<link rel="stylesheet" href="/discovery.css?v=20261125a"/>
+<link rel="stylesheet" href="/discovery.css?v=20261216b"/>
 <link rel="stylesheet" href="/datafeed.css?v=20261113b"/>
 <link rel="stylesheet" href="/dashboard.css?v=20261120c"/>
 <script type="importmap">
@@ -925,8 +925,8 @@ import React,{useState,useEffect,useRef} from "react";
 import {createRoot} from "react-dom/client";
 import htm from "htm";
 import {marked} from "marked";
-import {createReviewPage} from "./review.js?v=20261215c";
-import {createDiscoveryPage} from "./discovery.js?v=20261215b";
+import {createReviewPage} from "./review.js?v=20261216a";
+import {createDiscoveryPage} from "./discovery.js?v=20261216d";
 import {createDateInput, usDate} from "./dates.js?v=20261110b";
 import {createDataFeedPage} from "./datafeed.js?v=20261215b";
 import {createAccountPages} from "./accounts.js?v=20261129d";
@@ -1859,8 +1859,36 @@ const editValue=(type,v)=>type==="date"?String(v||"").slice(0,10):String(asText(
 const plainSaveError=m=>{const t=String(m||"").replace(/^.*?(AdmissionValidationError|ValueError):\s*/,"")
   .replace(/^GHUS rejected the decision; no local final decision was recorded\.\s*/,"");
   return t&&t[0].toUpperCase()+t.slice(1);};
+// An organization's fields come from the field definitions (16 Dec 2026): every field its
+// category has, in the document's sections and order, the empty ones too. A field the page
+// knows by another name keeps that key; Category, State and Region are chosen from lists.
+const ORG_PAGE_KEYS={name:"name",other_names:"alt_names",category:"actor_type",category_type:"category_type",
+  website:"website",city:"city",state:"state",country:"country_raw",region:"region",description:"description",
+  technical_focus:"primary_technical_focus",technical_approach:"technical_approach",
+  current_activities:"current_activities",funding_summary:"funding_summary",primary_sector:"primary_sector"};
+const ORG_EDIT_TYPES={category:["select","types"],state:["select","states"],region:["select","regions"],
+  primary_sector:["readonly"],other_sectors:["readonly"]};
+const ORG_SHORT=new Set(["name","other_names","category_type","website","city","country","founding_year",
+  "is_multi_location","match_strength"]);
+// Shown above the facts: the heading, the tags, the strip and the description.
+const SHOWN_ABOVE=new Set(["name","category","category_type","primary_sector","other_sectors","city","state","parent_organization","operated_by",
+  "region","country","description"]);
+const orgGroups=record=>{
+  const groups=[];
+  for(const [k,label,section] of record.details){
+    const [type,opts]=ORG_EDIT_TYPES[k]||[ORG_SHORT.has(k)?"text":"long"];
+    let g=groups.find(x=>x[0]===section);
+    if(!g){g=[section,[]];groups.push(g);}
+    g[1].push([ORG_PAGE_KEYS[k]||k,label,type,opts]);
+  }
+  const classification=groups.find(x=>x[0]==="Classification")||groups[0];
+  classification[1].push(["hubs","Hubs","readonly"]);
+  return groups;
+};
+const editGroups=(kind,record)=>kind==="actor"&&(record.details||[]).length?orgGroups(record):EDIT_GROUPS[kind];
 function RecordEditor({kind,record,options,onClose,onSaved}){
-  const fields=EDIT_GROUPS[kind].flatMap(([,fs])=>fs);
+  const groups=editGroups(kind,record);
+  const fields=groups.flatMap(([,fs])=>fs);
   const editable=fields.filter(([,,t])=>t!=="readonly");
   const choices={...options,frequencies:FREQUENCIES};
   const initial=()=>Object.fromEntries(fields.map(([k,,t])=>[k,editValue(t,record[k])]));
@@ -1888,7 +1916,7 @@ function RecordEditor({kind,record,options,onClose,onSaved}){
   const input=([k,label,type,opts])=>{
     if(type==="readonly") return html`<div class="edit-ro">${draft[k]||html`<span class="dash">—</span>`}</div>`;
     if(type==="long") return html`<textarea class="field edit-long" aria-label=${label} disabled=${saving}
-      rows=${Math.min(10,Math.max(2,Math.ceil((draft[k]||"").length/90)))}
+      placeholder="Not found" rows=${Math.min(10,Math.max(2,Math.ceil((draft[k]||"").length/90)))}
       value=${draft[k]} onInput=${e=>set(k,e.target.value)}></textarea>`;
     if(type==="date") return html`<${DateInput} ariaLabel=${label} value=${draft[k]} onChange=${v=>set(k,v||"")}/>`;
     if(type==="select"){
@@ -1905,7 +1933,7 @@ function RecordEditor({kind,record,options,onClose,onSaved}){
       <strong>Edit ${kind==="actor"?"organization":kind}</strong>
       <button class="example" type="button" disabled=${saving} onClick=${onClose}>Close</button>
     </div>
-    ${EDIT_GROUPS[kind].map(([group,fs])=>html`<div class="edit-group" key=${group}>
+    ${groups.map(([group,fs])=>html`<div class="edit-group" key=${group}>
       <div class="edit-h">${group}${fs.every(([,,t])=>t==="readonly")?html` <span class="hint" style=${{margin:0}}>read only</span>`:""}</div>
       ${fs.map(f=>html`<div class="edit-field" key=${f[0]}><label>${f[1]}</label>${input(f)}</div>`)}
     </div>`)}
@@ -1987,11 +2015,17 @@ function Actors({focus,visit}){
     sections=${profile=>[
       shown(sel.description)&&html`<div class="mdesc" key="about"><${RichText} text=${sel.description}/></div>`,
       html`<${Facts} key="facts" items=${[
-        ["Current Activities",richOf(sel.current_activities,320)],
-        ["Technical Focus",richOf(sel.primary_technical_focus,320)],
-        ["Funding",richOf(sel.funding_summary,320)],
-        ["Other Names",keep(sel.alt_names)],
-        ["Website",shown(sel.website)?extLink(sel.website):null],
+        // Every field its category has that holds something, in the field definitions'
+        // order (16 Dec 2026); what the heading, the strip and the description show is not
+        // repeated. Before the new database's fields reached the page: the six below.
+        ...((sel.details||[]).length?sel.details.filter(([k])=>!SHOWN_ABOVE.has(k)).map(([k,label])=>
+          [label,k==="website"?(shown(sel.website)?extLink(sel.website):null)
+            :k==="other_names"?keep(sel.alt_names):richOf(sel[ORG_PAGE_KEYS[k]||k],320)])
+        :[["Current Activities",richOf(sel.current_activities,320)],
+          ["Technical Focus",richOf(sel.primary_technical_focus,320)],
+          ["Funding",richOf(sel.funding_summary,320)],
+          ["Other Names",keep(sel.alt_names)],
+          ["Website",shown(sel.website)?extLink(sel.website):null]]),
       ]}/>`,
       shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`,
       // Connections (14 Dec 2026): what this organization is linked to, apart from its own details.

@@ -115,7 +115,8 @@ def card_of(item: dict, columns: dict | None = None) -> save.Card:
         links=[save.Link(**{k: l[k] for k in ("type", "other_record_id", "outgoing", "role") if k in l})
                for l in p.get("links") or [] if isinstance(l, dict) and l.get("other_record_id")],
         source_ref=p.get("source_ref"),
-        note=p.get("note"))
+        note=p.get("note"),
+        new_other_sectors=list(p.get("new_other_sectors") or []))
 
 
 def edit_card(conn, who: Who, review_item_id: str, columns: dict) -> dict:
@@ -285,9 +286,20 @@ def decide_value(conn, who: Who, review_item_id: str, *, use_new: bool,
             if item.get("current_value") is not None and not _same(now, item["current_value"]):
                 raise WriterError("This field changed since the card was raised; "
                                   "nothing was overwritten. Reject the card or check the record.")
+            proposed = item["proposed_value"]
+            suggested = (item.get("payload") or {}).get("new_sectors") or []
+            if column == "other_sectors" and suggested:
+                # New sectors the agent suggested join the list first, as a person approved
+                # them (16 Dec 2026); a near-duplicate is the sector already there.
+                from writer.save import add_sector
+
+                named = {}
+                for new in suggested:
+                    named[new["name"]], _ = add_sector(cur, new["name"], new["definition"])
+                proposed = list(dict.fromkeys(named.get(n, n) for n in proposed or []))
             cur.execute(sql.SQL("UPDATE directory.{} SET {} = %s WHERE record_id = %s")
                         .format(sql.Identifier(table), sql.Identifier(column)),
-                        (_as_param(item["proposed_value"], data_type), record["record_id"]))
+                        (_as_param(proposed, data_type), record["record_id"]))
             if item.get("source_id"):
                 cur.execute("INSERT INTO directory.record_source (record_id, source_id, field_name) "
                             "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",

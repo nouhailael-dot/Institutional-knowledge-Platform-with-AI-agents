@@ -162,7 +162,21 @@ class ThroughTheRoutesTests(unittest.TestCase):
         self.assertEqual(out["status"], "applied")
         row = self.get("SELECT other_names, state, technical_focus, current_activities, ghus_notes "
                        "FROM directory.organization WHERE record_id=%s", rid)
-        self.assertEqual(row, (["PWL", "Prairie Lab"], "CA", "Soil sensors", "Field trials", "Met at CES"))
+        # Current Activities is saved as its entries (16 Dec 2026).
+        self.assertEqual(row, (["PWL", "Prairie Lab"], "CA", "Soil sensors",
+                               {"entries": [{"description": "Field trials"}]}, "Met at CES"))
+
+    def test_edit_fills_a_category_field_by_its_column(self):
+        """16 Dec 2026: Edit lists every field of the category, and saves any of them."""
+        rid = self.record(category="Company / Corporate Organization")
+        out = app.directory_edit("actors", rid, app.DirectoryEdit(
+            changes={"company_size": "About 1,200 employees (2025)",
+                     "products_segments": "Almonds; Almond milk"}))
+        self.assertEqual(out["status"], "applied")
+        self.assertEqual(self.get("SELECT company_size FROM directory.organization WHERE record_id=%s",
+                                  rid)[0], "About 1,200 employees (2025)")
+        with self.assertRaises(HTTPException):
+            app.directory_edit("actors", rid, app.DirectoryEdit(changes={"record_id": "x"}))
 
     def test_edit_sets_a_sector_on_the_list_only(self):
         rid = self.record()
@@ -316,3 +330,58 @@ class ThroughTheRoutesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CategoryFieldsTests(unittest.TestCase):
+    """16 Dec 2026 (GHUS): an organization's page shows every field its category has."""
+
+    def test_a_company_has_its_own_fields_in_the_definitions_order_and_sections(self):
+        from src.org_fields import NOT_LISTED, category_fields
+
+        columns = ["company_size", "products_segments", "us_operations", "recent_activity",
+                   "rankings", "description", "funding_signal", "name", "source_urls"]
+        rows = category_fields("company", columns)
+        fields = {k: (label, section) for k, label, section in rows}
+        self.assertEqual(fields["company_size"], ("Company Size", "Company / Corporate Organization"))
+        self.assertEqual(fields["name"][1], "Identity")
+        self.assertEqual(fields["recent_activity"][1], "Activity")
+        self.assertNotIn("rankings", fields)                           # a university's field
+        self.assertFalse(set(fields) & NOT_LISTED)
+        order = [k for k, _, _ in rows]
+        self.assertLess(order.index("name"), order.index("recent_activity"))
+        self.assertLess(order.index("funding_signal"), order.index("company_size"))  # common first
+        self.assertNotIn("us_operations", {k for k, _, _ in category_fields("university_academic", columns)})
+
+    def test_entries_show_one_per_line_lists_with_semicolons(self):
+        from src.org_fields import display
+
+        self.assertEqual(display({"entries": [{"date": "March 2026", "description": "Opened a pilot."},
+                                              {"name": "BREW", "kind": "programme",
+                                               "description": "An accelerator."}]}),
+                         "- March 2026 - Opened a pilot.\n- BREW (programme): An accelerator.")
+        self.assertEqual(display("A team (committee): sets priorities; B net (initiative): trials",
+                                 "initiatives_working_groups"),
+                         "- A team (committee): sets priorities\n- B net (initiative): trials")
+        self.assertEqual(display(["Illinois", "Iowa"]), "Illinois; Iowa")
+        self.assertEqual(display(False), "No")
+        self.assertIsNone(display({}))
+
+    def test_an_edited_entry_field_is_saved_as_its_entries(self):
+        """16 Dec 2026: a line left as it was keeps its entry and every part; a new line is
+        an entry of its own; a field of parts left as it was keeps its parts."""
+        from src.org_fields import display, edited_value
+
+        current = {"entries": [{"name": "BREW", "kind": "programme", "description": "An accelerator.",
+                                "partners": ["A. O. Smith"], "start": "2024"}]}
+        text = display(current, "current_activities") + "\n- Pilot Plant (project): Treats brackish water."
+        saved = edited_value("current_activities", text, current)
+        self.assertEqual(saved["entries"][0], current["entries"][0])          # every part kept
+        self.assertEqual(saved["entries"][1], {"name": "Pilot Plant", "kind": "project",
+                                               "description": "Treats brackish water."})
+        dated = edited_value("recent_activity", "- March 2026 - Opened a pilot.", None)
+        self.assertEqual(dated, {"entries": [{"date": "March 2026", "description": "Opened a pilot."}]})
+        imported = "A team (committee): sets priorities; B net (initiative): trials"
+        self.assertEqual(len(edited_value("initiatives_working_groups", imported, imported)["entries"]), 2)
+        size = {"employees": 1200, "employees_year": "2025"}
+        self.assertEqual(edited_value("company_size", display(size), size), size)
+        self.assertIsNone(edited_value("recent_activity", "  ", current))

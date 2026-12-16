@@ -196,7 +196,8 @@ def _states_an_address(docs) -> bool:
 
 def choose_pages(fetch, website: str, *, topic_terms: Sequence[str] = (),
                  actor_category: str | None = None, want_location: bool = False,
-                 max_pages: int = MAX_LIGHT_PULL_FETCHES, topic_pages: int = 1) -> list:
+                 max_pages: int = MAX_LIGHT_PULL_FETCHES, topic_pages: int = 1,
+                 name: str = "") -> list:
     """Homepage, About page, topic or category pages, evidence pages: same site.
 
     ``max_pages`` bounds the pages (Light Pull: MAX_LIGHT_PULL_FETCHES); an
@@ -217,13 +218,28 @@ def choose_pages(fetch, website: str, *, topic_terms: Sequence[str] = (),
     # 6 Nov 2026: a unit whose website is a page of its parent's site
     # (watereuse.org/sections/watereuse-arizona) had only its parent's pages
     # read. Its own page is read right after the site's home page.
+    unit = None
     if urlsplit(website).path.strip("/") and website.rstrip("/") != home.url.rstrip("/"):
         try:
-            docs.append(fetch(website))
+            unit = fetch(website)
+            docs.append(unit)
         except Exception as exc:  # noqa: BLE001 - the parent's pages still count
             logger.info("unit page unavailable for %s: %s", website, exc)
-    about = about_link(home)
-    if about:
+    # 15 Dec 2026: the rest of a unit's pages are its own section's, chosen from its own
+    # page. Texas Tech's water center was read on the university's student-media and
+    # admissions pages, picked from the university's home page.
+    # Only on its parent's site: a deep page of its own site (imagineh2o.org/accelerator,
+    # whose site title names it) keeps the whole site.
+    title = re.search(r"<title[^>]*>(.*?)</title>", home.content or "", re.S | re.I)
+    own_site = bool(name) and bool(title) and quotes_name(name, [title.group(1)])
+    section = unit_section(website) if unit is not None and not own_site else ""
+    sources = [unit, home] if unit is not None else [home]
+
+    def in_scope(target: str) -> bool:
+        return not section or urlsplit(target).path.casefold().startswith(section)
+
+    about = about_link(unit) if unit is not None else about_link(home)
+    if about and in_scope(about):
         try:
             docs.append(fetch(about))
         except Exception as exc:  # noqa: BLE001 - the homepage alone still counts
@@ -232,9 +248,10 @@ def choose_pages(fetch, website: str, *, topic_terms: Sequence[str] = (),
     hints = _CATEGORY_PAGE_HINTS.get(actor_category or "", _GENERIC_HINTS)
     seen = {d.url.rstrip("/") for d in docs}
     scored: dict[str, tuple[int, str]] = {}
-    for href, label in _HREF.findall(home.content or ""):
-        target = urljoin(home.url, href.strip())
-        if registrable_domain(target) != site or target.rstrip("/") in seen:
+    for href, label, source in ((h, l, doc) for doc in sources
+                                for h, l in _HREF.findall(doc.content or "")):
+        target = urljoin(source.url, href.strip())
+        if registrable_domain(target) != site or target.rstrip("/") in seen or not in_scope(target):
             continue
         if re.search(r"\.(pdf|jpg|png|zip|docx?)$|^mailto:|/(login|cart|donate)", target, re.I):
             continue
@@ -255,7 +272,9 @@ def choose_pages(fetch, website: str, *, topic_terms: Sequence[str] = (),
     # funding, projects), leaving a place for the contact page when the location
     # is still unstated.
     reserve = 1 if want_location and not _states_an_address(docs) else 0
-    for target in _evidence_pages(home, site, {d.url.rstrip("/") for d in docs}):
+    evidence = [t for doc in sources for t in _evidence_pages(doc, site, {d.url.rstrip("/") for d in docs})
+                if in_scope(t)]
+    for target in dict.fromkeys(evidence):
         if len(docs) >= max_pages - reserve:
             break
         try:
@@ -276,6 +295,19 @@ def choose_pages(fetch, website: str, *, topic_terms: Sequence[str] = (),
                     logger.info("contact page unavailable for %s: %s", website, exc)
                 break
     return docs[:max_pages]
+
+
+def unit_section(website: str) -> str:
+    """The part of its parent's site a unit's pages sit under, from its own address:
+    /waterresources/index.php -> /waterresources/; /research/texas-water-research-network
+    -> /research/texas-water-research-network/."""
+    path = urlsplit(website or "").path.casefold()
+    if not path.strip("/"):
+        return ""
+    last = path.rstrip("/").rsplit("/", 1)[-1]
+    if "." in last:
+        path = path.rstrip("/").rsplit("/", 1)[0] + "/"
+    return path if path.endswith("/") else path + "/"
 
 
 def _evidence_pages(home, site: str, seen: set[str]) -> list[str]:
@@ -460,7 +492,18 @@ def quote_on_page(quote: str, page_text: str) -> bool:
     return sum(w in page_words for w in words) / len(words) >= 0.8
 
 
+# 16 Dec 2026: lists of names (Other Names, Other Sectors).
+NAME_LIST_BOXES = frozenset({"alternate_names", "additional_sectors"})
 _VALUE_SHAPES: dict[str, dict] = {
+    "alternate_names": {"type": "array", "maxItems": 6, "items": {"type": "string"}},
+    # 16 Dec 2026 (GHUS): a sector GHUS's list does not have yet may be suggested, with a
+    # one-line definition; a person approves it in Review before it joins the list.
+    "additional_sectors": {"type": "array", "maxItems": 2, "items": {
+        "type": "object", "required": ["name"],
+        "properties": {"name": {"type": "string"},
+                       "definition": {"type": "string", "description": (
+                           "Only for a sector not on GHUS's list: one line saying what the "
+                           "sector covers, in general terms, not about this organization.")}}}},
     "location": {
         "type": "object", "additionalProperties": False,
         "properties": {"city": {"type": ["string", "null"]},
@@ -1004,6 +1047,9 @@ class LightPullReader:
     """
 
     criteria: Mapping[str, str] = FIELD_CRITERIA
+    # GHUS's sector names, set by the caller from the database: Other Sectors is chosen
+    # from them only (16 Dec 2026).
+    sector_names: tuple[str, ...] = ()
     system = _SYSTEM
     # Added to the prompt when some pages are not its own site, or are registers.
     other_sources_note = _OTHER_SOURCES
@@ -1076,6 +1122,13 @@ class LightPullReader:
         read_at = read_at or datetime.now(UTC)
         self.criteria = approved_criteria(type(self).criteria, actor_category,
                                           layer=self.definitions_layer)
+        if self.sector_names and "additional_sectors" in self.criteria:
+            self.criteria = {**self.criteria, "additional_sectors": (
+                self.criteria["additional_sectors"] + " GHUS's sectors: "
+                + "; ".join(self.sector_names) + ". Use one of these names when one fits. When "
+                "it substantially works in a field none of them covers, name that field as a new "
+                "sector, a short general name like those above, with a one-line definition; GHUS "
+                "review decides whether it joins the list.")}
         self._recorded_values = _recorded_context(recorded)
         website = first_address(website)
         result = LightRead()
@@ -1099,7 +1152,8 @@ class LightPullReader:
                 docs = choose_pages(fetch, website, topic_terms=topic_terms,
                                     actor_category=actor_category,
                                     want_location="location" in wanted,
-                                    max_pages=self.max_pages, topic_pages=self.topic_pages)
+                                    max_pages=self.max_pages, topic_pages=self.topic_pages,
+                                    name=name)
             except Exception as exc:  # noqa: BLE001 - an unreachable site is a stated outcome
                 failure = failure_of(exc)
             if failure is not None and failure["kind"] in ("unreachable", "not_found", "timeout"):
@@ -1110,7 +1164,7 @@ class LightPullReader:
                                             actor_category=actor_category,
                                             want_location="location" in wanted,
                                             max_pages=self.max_pages,
-                                            topic_pages=self.topic_pages)
+                                            topic_pages=self.topic_pages, name=name)
                     except Exception:  # noqa: BLE001 - the first failure is the one reported
                         continue
                     failure = None
@@ -1539,6 +1593,38 @@ class LightPullReader:
                 return refuse(f"it names no {' or '.join(core)}, so it is not this kind of fact")
             if not value:
                 return refuse("no part of the answer is in the quotes given: " + "; ".join(dropped))
+        if key == "alternate_names" and isinstance(value, list):
+            # A name is kept only when the quotes give it, word for word.
+            said = " ".join(quotes).casefold()
+            value = [n for n in value if str(n or "").strip() and str(n).strip().casefold() in said]
+            if not value:
+                return refuse("no name given is in the quotes")
+        elif key == "additional_sectors" and isinstance(value, list):
+            # One of GHUS's sectors by its listed name, or a new one with its definition
+            # (16 Dec 2026): a name off the list without a definition is not kept.
+            # Near-duplicates of a listed name are matched later (directory_updates.
+            # sector_choice); the limits are writer.save's SECTOR_NAME_MAX and _DEFINITION_MAX.
+            SECTOR_NAME_MAX, SECTOR_DEFINITION_MAX = 60, 400
+
+            def sector_key(text):
+                return " ".join(str(text).casefold().split())
+
+            allowed = {sector_key(s): s for s in self.sector_names}
+            kept = []
+            for item in value:
+                name = " ".join(str((item.get("name") if isinstance(item, dict) else item) or "").split())
+                definition = " ".join(str((item.get("definition") if isinstance(item, dict) else "")
+                                          or "").split())
+                if not name:
+                    continue
+                if sector_key(name) in allowed:
+                    kept.append({"name": allowed[sector_key(name)]})
+                elif (definition and len(name) <= SECTOR_NAME_MAX
+                      and len(definition) <= SECTOR_DEFINITION_MAX):
+                    kept.append({"name": name, "definition": definition})
+            value = kept
+            if not value:
+                return refuse("no sector of GHUS's list, and no new sector with its definition")
         kind = result.sources.get(page, "official")
         candidate = {"collection_state": "found", "value": value, "source_url": page,
                      "date_read": read_at.isoformat(),

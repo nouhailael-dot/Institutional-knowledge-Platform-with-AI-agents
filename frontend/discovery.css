@@ -10,6 +10,7 @@
 .discovery-field input:focus,.discovery-field select:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
 .discovery-field.invalid input,.discovery-field.invalid select{border-color:#b42318}
 .discovery-field .field-error{color:#b42318}
+.discovery-field .field-hint{color:var(--muted,#667085);line-height:1.35}
 .discovery-inline{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .discovery-segment{display:flex;flex-wrap:wrap;gap:6px}
 .discovery-segment button{border:1px solid var(--line-strong);background:var(--surface);color:var(--muted);border-radius:8px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer}
@@ -327,7 +328,10 @@
 .requests-pill::before{content:"";width:7px;height:7px;border-radius:50%;background:#6b7079}
 .requests-pill.running,.requests-pill.stalled{background:#fff3ec;color:#b2400f}
 .requests-pill.running::before,.requests-pill.stalled::before{background:#e8590c}
-.requests-pill.expired,.requests-pill.succeeded,.requests-pill.period_over{background:#ecfdf3;color:#05603a}
+.requests-pill.expired,.requests-pill.succeeded,.requests-pill.period_over,.requests-pill.finished{background:#ecfdf3;color:#05603a}
+.requests-pill.failed{background:#fef2f2;color:#991b1b}
+.discovery-status.finished{background:#ecfdf5;color:#065f46;border-color:#a7f3d0}
+.discovery-status.failed{background:#fef2f2;color:#991b1b;border-color:#fecaca}
 .requests-pill.expired::before,.requests-pill.succeeded::before,.requests-pill.period_over::before{background:#12b76a}
 .requests-pill.attention{background:#fffaeb;color:#93370d}
 .requests-pill.attention::before{background:#f79009}

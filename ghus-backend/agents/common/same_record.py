@@ -637,6 +637,11 @@ def best_match(kind: str, record: Mapping, held: Iterable[Mapping]) -> Match:
             possible.append((candidate, verdict))
         elif verdict.outcome == OTHER_EDITION:
             editions.append((candidate, verdict))
+    # Several held records it may be: one with exactly its name comes first (16 Dec 2026:
+    # the first one read was taken, and could be a near name instead of the same one).
+    own = plain(_name(record))
+    possible.sort(key=lambda pair: plain(_name(pair[0])) != own)
+    same.sort(key=lambda pair: plain(_name(pair[0])) != own)
     if len(same) == 1:
         return Match(SAME, same[0][0], same[0][1], tuple(c for c, _ in possible))
     if len(same) > 1:

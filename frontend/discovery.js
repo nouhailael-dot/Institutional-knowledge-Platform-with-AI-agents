@@ -152,6 +152,9 @@ export const STATUS_LABELS = {
   stalled: "Stopped responding",
   paused: "Paused",
   expired: "Finished",
+  // Has run and nothing more is scheduled (16 Dec 2026): a one-time request after its run.
+  finished: "Finished",
+  failed: "Failed",
   period_over: "Period over",
   cancelled: "Cancelled",
 };
@@ -318,7 +321,29 @@ export function requestStatus(request) {
   if (request.status === "active" && !request.next_run && request.skip_reason === "expired") {
     return "period_over";
   }
+  // 16 Dec 2026: "Scheduled" only when a run is; a request that has run with nothing
+  // more scheduled is Finished, or Failed when its last run failed.
+  const runs = request.runs || [];
+  if (request.status === "active" && !request.next_run && runs.length) {
+    const latest = [...runs].sort((a, b) => String(b.started_at || "").localeCompare(String(a.started_at || "")))[0];
+    return latest.status === "failed" ? "failed" : "finished";
+  }
   return request.status;
+}
+
+/**
+ * Which of Pause, Resume and Cancel a request offers (16 Dec 2026): Pause and Cancel
+ * only while it runs or while a run is scheduled; a request that has finished its
+ * runs offers only Run again. A paused request can be resumed or cancelled.
+ */
+export function requestControls(request) {
+  const running = !!runningRun(request);
+  const scheduled = request.status === "active" && !!request.next_run;
+  return {
+    pause: request.status === "active" && (running || scheduled),
+    resume: request.status === "paused",
+    cancel: running || scheduled || request.status === "paused",
+  };
 }
 
 /** The run button: "Run again" once it has run or its period is over. */
@@ -609,6 +634,42 @@ export function briefMatches(text, options = {}) {
   };
 }
 
+// Words that say nothing about a sector's subject.
+const SECTOR_FILLER = new Set(["and", "the", "of", "for", "with", "from", "into", "their", "its",
+  "including", "other", "systems", "system", "sector", "sectors", "security", "transition",
+  "services", "products", "technologies", "technology", "management", "research", "related",
+  "companies", "company", "organizations", "organisations", "organization", "startups", "startup",
+  "centers", "centres", "center", "centre", "institutes", "institute", "university", "universities",
+  "production", "producers", "development", "working", "work", "based", "new", "united", "states",
+  "in", "on", "at", "to", "by", "or", "an", "as", "is", "it", "we", "us", "be", "do"]);
+const stemOf = (w) => (w.length > 5 ? w.slice(0, 5) : w);
+const stemsOf = (text) => [...new Set((String(text || "").toLowerCase().match(/[a-z]+/g) || [])
+  .filter((w) => w.length > 1 && !SECTOR_FILLER.has(w)).map(stemOf))];
+
+/**
+ * The sectors a request's topic is strongly related to (16 Dec 2026, GHUS): when no sector
+ * is chosen, the request searches these only, never every sector. Each sector is judged
+ * on its name and its definition's examples ("desalination; wastewater treatment and water
+ * reuse; ..."), on word stems ("agricultural" finds Agriculture). Its name counts 2, and so
+ * does each example the request matches: two of its words, or its subject (first word,
+ * "batteries" in "batteries and energy storage"). Kept: those scoring 2 or more and at
+ * least a third of the best.
+ */
+export function relatedSectors(text, topics = []) {
+  const said = new Set(stemsOf(text));
+  const scored = (topics || []).map((t) => {
+    let score = stemsOf(t.name).some((w) => said.has(w)) ? 2 : 0;
+    for (const example of String(t.examples_included || "").split(/[;\n]+/)) {
+      const own = stemsOf(example);
+      const hits = own.filter((w) => said.has(w)).length;
+      if (hits >= 2 || (hits === 1 && said.has(own[0]))) score += 2;
+    }
+    return {code: t.code, score};
+  }).filter((s) => s.score >= 2).sort((a, b) => b.score - a.score);
+  const best = scored.length ? scored[0].score : 0;
+  return scored.filter((s) => s.score * 3 >= best).map((s) => s.code);
+}
+
 /** The request's name: the brief's first line, which is what a person reads. */
 export function briefTitle(text) {
   const first = String(text || "").split(/[\n.;]/)[0].trim();
@@ -623,10 +684,14 @@ export function resolveDraft(form, options = {}) {
   const brief = String(form.brief || "").trim();
   if (!brief) return form;
   const found = briefMatches(brief, options);
+  // 16 Dec 2026 (GHUS): no sector chosen - the sectors strongly related to the request's
+  // topic, never every sector. Shown in the Sector box; none found asks for one.
+  const related = form.sector ? [] : relatedSectors(brief, options.topics);
   const resolved = {
     ...form,
     title: form.title.trim() || briefTitle(brief),
-    sector: form.sector || found.sector || "",
+    sector: form.sector || related[0] || "",
+    sectors: form.sector ? [form.sector] : related,
     focusTerms: form.focusTerms.length
       ? form.focusTerms
       : briefTerms(brief, options.max_focus_terms || 8),
@@ -1144,7 +1209,7 @@ export const PULL_DEPTH_LABELS = {
 export function draftPayload(form) {
   const payload = {
     title: form.title.trim(),
-    sector_codes: form.sector ? [form.sector] : [],
+    sector_codes: (form.sectors || []).length ? form.sectors : form.sector ? [form.sector] : [],
     focus_terms: form.focusTerms,
     start_date: form.startDate,
     end_date: scheduleEnd(form),
@@ -1168,17 +1233,12 @@ export function draftProblems(rawForm, options) {
     problems.brief = "Say what you are looking for.";
     problems.title = "Give the request a name.";
   }
-  if (form.sector === ANY_SECTOR && !form.focusTerms.length) {
-    problems.sector = "All sectors needs a sub-topic to search for.";
-    problems.brief = "With all sectors, add at least one line naming what to search for.";
-  }
+  // 16 Dec 2026: with no sector chosen, the sectors related to the topic; when none is
+  // clearly related, the person chooses (a request never runs across every sector unasked).
   if (!form.sector) {
-    problems.sector = "Choose a sector.";
-    if (String(rawForm.brief || "").trim()) {
-      // The brief named no sector the catalog knows, so the agent has no part
-      // of the map to grow. Said here rather than only in the hidden panel.
-      problems.brief = "Name one of the sectors below, or choose one in Details.";
-    }
+    problems.sector = String(rawForm.brief || "").trim()
+      ? "Your request does not point clearly to a sector: choose one."
+      : "Choose a sector.";
   }
   if (form.areaKind === "region" && !form.region) problems.area = "Choose a region.";
   if (form.areaKind === "state" && !form.state) problems.area = "Choose a state.";
@@ -1186,6 +1246,26 @@ export function draftProblems(rawForm, options) {
   const maxCap = options?.max_new_actors_per_run || 50;
   if (!Number.isInteger(cap) || cap < 1 || cap > maxCap) problems.cap = `Between 1 and ${maxCap}.`;
   return {...problems, ...scheduleProblems(form)};
+}
+
+/**
+ * Advice under the Sector box that does not stop the request (16 Dec 2026): which sector
+ * was taken from its words, or that naming one gives better results than every sector.
+ */
+export function draftHints(rawForm, options = {}) {
+  const brief = String(rawForm.brief || "").trim();
+  if (!brief || rawForm.sector) return {};
+  const {sectors} = resolveDraft(rawForm, options);
+  if (!sectors.length) return {};
+  return {sector: sectors.length > 1
+    ? `Searched in the sectors your request relates to: ${sectorNames(sectors, options).join(" and ")}. `
+      + "Choose one to search a single sector."
+    : `Searched in ${sectorNames(sectors, options)[0]}, which your request relates to. Choose another if it is wrong.`};
+}
+
+/** Sector names, for the page. */
+export function sectorNames(codes, options = {}) {
+  return (codes || []).map((code) => (options.topics || []).find((t) => t.code === code)?.name || code);
 }
 
 // ------------------------------------------------------- events and people
@@ -1482,12 +1562,13 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
     return body;
   }
 
-  function Field({label, error, children, wide}) {
+  function Field({label, error, hint, children, wide}) {
     // A div, not a label: a label forwards clicks on its text to the first
     // button inside it, which would flip the segmented controls.
     return html`<div role="group" aria-label=${label} class=${"discovery-field" + (wide ? " wide" : "") + (error ? " invalid" : "")}>
       <span class="discovery-label">${label}</span>${children}
       ${error && html`<small class="field-error">${error}</small>`}
+      ${!error && hint && html`<small class="field-hint">${hint}</small>`}
     </div>`;
   }
 
@@ -2141,6 +2222,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
     const last = runs[0];
     const live = request.status === "active" || request.status === "paused";
     const current = runningRun(request);
+    const controls = requestControls(request);
     const entity = request.discovery_entity || "actor";
     const canEdit = find && live && request.cadence !== "once";
     const brief = !find ? updateRequestScope(request, options?.topics || [])
@@ -2175,9 +2257,9 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
         ${current ? html`<button class="btn running" disabled aria-live="polite">Running…</button>`
           : request.status === "active" && html`<button class="btn" disabled=${!!busy} onClick=${() => onRun(row)}>${runButtonLabel(request)}</button>`}
         ${canEdit && html`<button class="btn ghost" onClick=${() => setEditing(!editing)}>${editing ? "Done editing" : "✎ Edit Request"}</button>`}
-        ${request.status === "active" && html`<button class="btn ghost" disabled=${!!busy} onClick=${() => onAction(row, "pause")}>❚❚ Pause</button>`}
-        ${request.status === "paused" && html`<button class="btn ghost" disabled=${!!busy} onClick=${() => onAction(row, "resume")}>▶ Resume</button>`}
-        ${live && html`<button class="btn ghost danger requests-cancel" disabled=${!!busy} onClick=${() => onAction(row, "cancel")}>🗑 Cancel Request</button>`}
+        ${controls.pause && html`<button class="btn ghost" disabled=${!!busy} onClick=${() => onAction(row, "pause")}>❚❚ Pause</button>`}
+        ${controls.resume && html`<button class="btn ghost" disabled=${!!busy} onClick=${() => onAction(row, "resume")}>▶ Resume</button>`}
+        ${controls.cancel && html`<button class="btn ghost danger requests-cancel" disabled=${!!busy} onClick=${() => onAction(row, "cancel")}>🗑 Cancel Request</button>`}
       </div>
       ${editing && html`<p class="muted requests-hint">For now the end date is the part of a request that can be changed.</p>`}
       <section><h4>Run History</h4>
@@ -2307,6 +2389,7 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
     // draft, so the brief and the panel can never disagree about what will run.
     const draft = resolveDraft(form, options || {});
     const problems = draftProblems(form, options || {});
+    const hints = draftHints(form, options || {});
     const valid = Object.keys(problems).length === 0;
     const shown = touched ? problems : {};
 
@@ -2426,9 +2509,10 @@ export function createDiscoveryPage({html, useState, useEffect, useRef = () => (
             onInput=${(e) => set({brief: e.target.value})}></textarea>
         <//>
         <div class="discovery-row3">
-          <${Field} label="Sector" error=${shown.sector}>
-            <select value=${draft.sector} onChange=${(e) => set({sector: e.target.value})}>
-              ${!draft.sector && html`<option value="">Choose a sector</option>`}
+          <${Field} label="Sector" error=${shown.sector} hint=${hints.sector}>
+            <select value=${form.sector || ""} onChange=${(e) => set({sector: e.target.value})}>
+              <option value="">${(draft.sectors || []).length
+                ? `From your request: ${sectorNames(draft.sectors, options).join(", ")}` : "Choose a sector"}</option>
               <option value=${ANY_SECTOR}>Any</option>
               ${options.topics.map((t) => html`<option key=${t.code} value=${t.code}>${t.name}</option>`)}
             </select>
