@@ -114,7 +114,8 @@ test('a parent\'s units sit in its sector boxes, and a unit names its parent in 
   // "Units in [sector] (n)" as links; the unit's page shows "Parent:" as a link back.
   assert.match(page, /function SectorBoxes\(\{boxes,onOpen\}\)/);
   assert.match(page, /`Units in \$\{b\.label\}`/);
-  assert.match(page, /<div class="mhead">Sector Boxes<\/div>/);
+  assert.match(page, /<div class="mhead">Linked Ecosystem Intelligence<\/div>/);
+  assert.match(page, /b\.groups\.map\(g=>html`<div class="sector-box-g" key=\$\{g\.category\}>/);
   assert.match(page, /<\$\{SectorBoxes\} key="sectors"/);
   assert.match(page, /x\.type==="unit_of"\?"Parent:":"Operated by:"/);
   assert.doesNotMatch(page, /title:"Units, by sector"/);
