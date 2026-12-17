@@ -108,3 +108,16 @@ test('map cards: Not Found, research notes left out, the name\'s own acronym', (
   assert.doesNotMatch(page, /Verified, not saved yet/);
   assert.doesNotMatch(page, /"Save to Compass"/);
 });
+
+test('a parent\'s units sit in its sector boxes, and a unit names its parent in its info (17 Dec 2026)', () => {
+  // Sectors document 2.8 and 2.9: organization info, then one box per sector holding
+  // "Units in [sector] (n)" as links; the unit's page shows "Parent:" as a link back.
+  assert.match(page, /function SectorBoxes\(\{boxes,onOpen\}\)/);
+  assert.match(page, /`Units in \$\{b\.label\}`/);
+  assert.match(page, /<\$\{SectorBoxes\} key="sectors"/);
+  assert.match(page, /x\.type==="unit_of"\?"Parent:":"Operated by:"/);
+  assert.doesNotMatch(page, /title:"Units, by sector"/);
+  assert.doesNotMatch(page, /class="hint"> · operated by this organization/);
+  // The boxes come before Connections on the organization page.
+  assert.ok(page.indexOf('<${SectorBoxes} key="sectors"') < page.indexOf('<${Connections} key="connections" groups=${[\n          {title:"Organizations"'));
+});

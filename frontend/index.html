@@ -882,6 +882,17 @@
   .sector-box-g .k{font-size:13.5px;font-weight:650;color:var(--slate)}
   .sector-box-g ul{margin:2px 0 0;padding-left:18px}
   .sector-box-g li{margin:2px 0}
+  /* Sector boxes (sectors document 2.8 and 2.9, drawing "One set of organization info,
+     then one box per mapped sector"; 17 Dec 2026). */
+  .sector-boxes .sector-box{background:var(--card,#fff)}
+  .sb-arrow{display:inline-block;width:14px;color:var(--muted);transition:transform .15s}
+  .sector-box[open] .sb-arrow{transform:rotate(90deg)}
+  .sector-box-u{font-weight:650;font-size:14.5px;margin:4px 0 6px}
+  .unit-row{display:flex;flex-wrap:wrap;gap:6px 26px}
+  .unit-row .linkbtn{display:inline;text-align:left}
+  .unit-op{color:var(--muted);font-size:13.5px}
+  .mparent{margin:0 0 12px}
+  .mparent .conn-k{margin-right:8px}
   /* Select and Delete several on a Directory list (28 Nov 2026). */
   .dir-actions{display:inline-flex;flex-wrap:wrap;gap:8px;align-items:center}
   table.grid .pick-cell{width:36px;padding-right:0}
@@ -1704,25 +1715,29 @@ function CardSection({title,children}){
    the record says about itself, in one framed section at the end of its page: units by
    sector, organizations, events and people. Each name opens that record's own page;
    a group with nothing in it is left out, and so is the section when nothing is linked.
-   Units (sectors document Part 2.9; meeting of 8 Dec 2026): a parent's units, the
-   organizations that are a unit of it or that it operates, in one collapsed box per
-   sector, grouped by category. Names only: nothing is copied from the unit. */
+   Units (sectors document 2.8 and 2.9; 17 Dec 2026): a parent's units, the organizations
+   that are a unit of it or that it operates, are not here but in the page's sector boxes,
+   right after the organization info: one collapsed box per sector, "Units in [sector]"
+   with the names in a row. Names only: nothing is copied from the unit. A unit's own
+   parent shows in its organization info as "Parent:" (or "Operated by:"). */
 const LINK_ICON=html`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/>
   <path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/></svg>`;
-function UnitBoxes({boxes,onOpen}){
-  return boxes.map(b=>html`<details class="sector-box" key=${b.label}>
-      <summary>
-        <span class="sector-box-t">${b.label}${b.suggested?html` <span class="mtag">Suggested</span>`:null}</span>
-        <span class="sector-box-n">${b.role?`${b.role} · `:""}${b.sector?`Units in ${b.label}`:"Units with no sector yet"} (${b.count})<span class="mchev" aria-hidden="true"> ▾</span></span>
-      </summary>
-      ${b.groups.map(g=>html`<div class="sector-box-g" key=${g.category}>
-        <div class="k">${g.category}</div>
-        <ul>${g.units.map(u=>html`<li key=${u.id}>
-          <button class="linkbtn" type="button" onClick=${()=>onOpen(u.id)}>${u.name}</button>
-          ${u.link==="operated by"?html`<span class="hint"> · operated by this organization</span>`:null}</li>`)}</ul>
-      </div>`)}
-    </details>`);
+function SectorBoxes({boxes,onOpen}){
+  if(!boxes.length) return null;
+  return html`<div class="msec sector-boxes"><div class="mhead">Sectors</div>
+    ${boxes.map(b=>{
+      const units=b.groups.flatMap(g=>g.units.map(u=>({...u,category:g.category})));
+      return html`<details class="sector-box" key=${b.label}>
+        <summary>
+          <span class="sector-box-t"><span class="sb-arrow" aria-hidden="true">▸</span>${b.label}${b.suggested?html` <span class="mtag">Suggested</span>`:null}</span>
+          <span class="sector-box-n">${b.role?`${b.role} · `:""}${b.count} ${b.count===1?"unit":"units"}</span>
+        </summary>
+        <div class="sector-box-u">${b.sector?`Units in ${b.label}`:"Units with no sector yet"} (${b.count})</div>
+        <div class="unit-row">${units.map(u=>html`<span key=${u.id}>
+          <button class="linkbtn" type="button" title=${u.category} onClick=${()=>onOpen(u.id)}>${u.name}</button>${u.link==="operated by"?html`<span class="unit-op"> · operated by this organization</span>`:null}</span>`)}</div>
+      </details>`;})}
+  </div>`;
 }
 // One line of a group: what the link is, then the linked records.
 const connRow=(label,items,kind,extra)=>{
@@ -2000,8 +2015,8 @@ function Actors({focus,visit}){
   // own page; one not on the Directory (deleted, merged) stays plain text.
   const openActor=id=>{const row=actors.find(a=>String(a.id)===String(id));
     if(row){setSel(row);window.scrollTo(0,0);}};
-  // The parent's own units are listed by sector below, not one by one in the facts.
-  const unitLink=x=>!x.outgoing&&(x.type==="unit_of"||x.type==="operated_by");
+  // A parent's units are in its sector boxes; a unit's parent is in its organization info.
+  const parentLink=x=>x.type==="unit_of"||x.type==="operated_by";
   if(sel) return html`<${RecordPage} kind="actor" r=${sel} options=${editOptions} onBack=${()=>setSel(null)} onChanged=${changed}
     onSaved=${(v,d)=>{setSel(x=>({...x,...v,...((d&&d.saved)||{})}));setVersion(n=>n+1);}}
     tags=${(typeOf(sel)||(sel.sectors||[]).length>0)&&html`<div class="mtags">${typeOf(sel)&&html`<span class="mtag">${typeOf(sel)}</span>`}
@@ -2013,6 +2028,13 @@ function Actors({focus,visit}){
       [us&&sel.hubs.length>1?"Hubs":"Hub",us&&sel.hubs.length?html`${sel.hubs.map(h=>html`<div key=${h}>${h}</div>`)}`:null],
     ]}
     sections=${profile=>[
+      // Parent: UC Davis (sectors document 2.9): a link back, or the typed name when the
+      // parent is not in the Directory yet.
+      (()=>{const ups=((profile&&profile.relationships)||[]).filter(x=>x.outgoing&&parentLink(x)&&shown(x.name));
+        return ups.length?html`<div class="mparent" key="parent">${ups.map(x=>html`<div key=${x.type+x.name}>
+          <span class="conn-k">${x.type==="unit_of"?"Parent:":"Operated by:"}</span>${x.id
+            ?html`<button class="linkbtn" type="button" onClick=${()=>openActor(x.id)}>${x.name}</button>`
+            :html`${x.name}<span class="conn-x"> · not in the Directory yet</span>`}</div>`)}</div>`:null;})(),
       shown(sel.description)&&html`<div class="mdesc" key="about"><${RichText} text=${sel.description}/></div>`,
       html`<${Facts} key="facts" items=${[
         // Every field its category has that holds something, in the field definitions'
@@ -2028,18 +2050,18 @@ function Actors({focus,visit}){
           ["Website",shown(sel.website)?extLink(sel.website):null]]),
       ]}/>`,
       shown(sel.ghus_notes)&&html`<${CardSection} key="notes" title="GHUS Notes"><${RichText} text=${sel.ghus_notes}/></${CardSection}>`,
+      // Then one box per sector (sectors document 2.8): its units, as links.
+      html`<${SectorBoxes} key="sectors" boxes=${(profile&&profile.sector_boxes)||[]} onOpen=${openActor}/>`,
       // Connections (14 Dec 2026): what this organization is linked to, apart from its own details.
       (()=>{
         const boxes=(profile&&profile.sector_boxes)||[];
         const byLabel={};
-        ((profile&&profile.relationships)||[]).filter(x=>!(unitLink(x)&&boxes.length)).forEach(x=>{
+        ((profile&&profile.relationships)||[]).filter(x=>!(parentLink(x)&&(x.outgoing||boxes.length))).forEach(x=>{
           const label=(RELATION_LABELS[x.type]||[x.type,x.type])[x.outgoing?0:1];
           (byLabel[label]=byLabel[label]||[]).push(x);});
         const roles=(profile&&profile.events_by_role)||{};
         const staff=profile&&profile.people?profile.people:(people||[]);   // linked, or naming it
         return html`<${Connections} key="connections" groups=${[
-          {title:"Units, by sector",rows:boxes.length?[{key:"units",count:boxes.reduce((n,b)=>n+(b.count||0),0),
-            node:html`<${UnitBoxes} key="units" boxes=${boxes} onOpen=${openActor}/>`}]:[]},
           {title:"Organizations",rows:Object.entries(byLabel).map(([label,xs])=>connRow(label,xs,"actor",
             y=>y.id?"":html`<span class="conn-x"> · not in the Directory yet</span>`))},
           {title:"Events",rows:[connRow("Organizes",roles.organizes,"event",withDate),
