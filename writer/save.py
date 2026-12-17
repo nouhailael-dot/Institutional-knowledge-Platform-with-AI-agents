@@ -110,7 +110,49 @@ def _clean_columns(cur, card: Card) -> dict:
         out[name] = Jsonb(value) if types[name] == "jsonb" else value
     if "state" in out:
         out["state"] = _state(cur, out["state"])
+    _place(cur, out, types, card.record_type)
     return out
+
+
+US = "United States"
+
+
+def _place(cur, out: dict, types: dict, record_type: str) -> None:
+    """What the address says of itself (17 Dec 2026, GHUS: a card showed Reno, Nevada with
+    its country 'Not Provided'). A city with no state takes its state only when a single US
+    state has a city of that name ("Lake Orion" is Michigan's; "Reno" is in Nevada, Texas and
+    Ohio, so it is left for a person, never guessed). A US state means the United States.
+    An organization's region follows its state."""
+    country = str(out.get("country") or "").strip()
+    if country and "country" in types:
+        # Written in full, as the table requires: "USA" was refused when a card was approved.
+        country = out["country"] = _full_country(country)
+    in_us = not country or country == US
+    if ("state" in types and not out.get("state") and out.get("city") and in_us
+            and not washington_dc(out["city"])):
+        cur.execute("SELECT DISTINCT state_code FROM directory.us_city "
+                    "WHERE lower(name) = lower(%s) OR normalized_name = %s LIMIT 2",
+                    (out["city"], re.sub(r"[^a-z0-9]+", " ", str(out["city"]).lower()).strip()))
+        rows = cur.fetchall()
+        if len(rows) == 1:
+            out["state"] = rows[0]["state_code"]
+    if out.get("state") and "country" in types and not country:
+        out["country"] = US
+    if (record_type == "organization" and out.get("state") and "region" in types
+            and not out.get("region")):
+        cur.execute("SELECT region FROM directory.state WHERE state_code = %s", (out["state"],))
+        row = cur.fetchone()
+        if row and row["region"]:
+            out["region"] = row["region"]
+
+
+_COUNTRY_SPELLINGS = {"us": US, "u.s.": US, "usa": US, "u.s.a.": US,
+                      "united states of america": US, "america": US}
+
+
+def _full_country(value) -> str:
+    text = " ".join(str(value or "").split())
+    return _COUNTRY_SPELLINGS.get(text.casefold(), text)
 
 
 def _state(cur, value) -> str:

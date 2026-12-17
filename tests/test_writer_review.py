@@ -115,6 +115,23 @@ class ReviewWriterTest(unittest.TestCase):
         self.assertIn("not one of the 50 US states", str(refused.exception))
         self.assertEqual(self.item(iid), ("Waiting", False))        # nothing half-saved
 
+    def test_the_address_fills_what_it_says_of_itself(self):
+        # 17 Dec 2026 (GHUS): a card read "Reno, Nevada" with its country "Not Provided".
+        who = self.account()
+        cases = ((("Reno", "Nevada", None), ("NV", "United States", "Mountain West / Rocky Mountain")),
+                 (("Lake Orion", None, None), ("MI", "United States", "Midwest / Great Lakes")),
+                 (("Reno", None, None), (None, None, None)),            # three Renos: never guessed
+                 (("Lake Orion", None, "Canada"), (None, "Canada", None)),
+                 (("Fresno", "California", "USA"), ("CA", "United States", "West Coast / Pacific")))
+        for (city, state, country), want in cases:
+            name = f"Place Lab {uuid.uuid4().hex[:6]}"
+            columns = {"name": name, "city": city}
+            columns.update({k: v for k, v in (("state", state), ("country", country)) if v})
+            out = r.add_new(self.conn, who, self.card(name=name, columns=columns))
+            got = self.one("SELECT state, country, region FROM directory.organization "
+                           "WHERE record_id=%s", out["record_id"])
+            self.assertEqual(tuple(got), want, (city, state, country))
+
     def test_same_as_fills_only_empty_fields_of_the_chosen_record(self):
         who = self.account()
         existing = self.record("Center X", website="https://center-x.org")

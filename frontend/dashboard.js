@@ -447,8 +447,6 @@ export function createDashboardPage({html, useState, useEffect}) {
         <span class="dash-spending-icon">${ICONS.coins}</span>
         <div class="dash-spending-label"><strong>My Spending This Month</strong><span>${monthRangeLabel(now)}</span></div>
         <strong class="dash-spending-amount">${(ledger || allReady) ? formatUsd(spent) || "$0.00" : "…"}</strong>
-        ${ledger && (ledger.not_counted || []).length > 0 && html`<span class="hint dash-spending-note">
-          Not counted yet: ${ledger.not_counted.join(", ")}.</span>`}
       </div>`}
 
       ${(notes || deletions) && html`<div class="dash-panels">
