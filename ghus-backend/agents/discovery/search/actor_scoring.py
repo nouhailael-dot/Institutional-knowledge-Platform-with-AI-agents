@@ -10,6 +10,7 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 
+from agents.common import um6p_profile
 from agents.common.actor_classification import (
     NonActorRecord,
     classify_actor_category_type,
@@ -109,16 +110,20 @@ PRIORITY_COMPONENT_NAMES = (
     "network_membership",
     "distinctiveness",
     "hub_match",
+    "um6p_fit",
 )
+# 18 Dec 2026: um6p_fit (the page serves a need in agents/common/um6p_profile.json)
+# takes 0.05 from use_cases and 0.05 from distinctiveness.
 DEFAULT_PRIORITY_WEIGHTS = {
-    "use_cases": 0.30,
+    "use_cases": 0.25,
     "open_programmes": 0.12,
     "named_route_in": 0.12,
     "partnership_precedent": 0.10,
     "partnerships_or_tech_transfer": 0.10,
     "network_membership": 0.06,
-    "distinctiveness": 0.15,
+    "distinctiveness": 0.10,
     "hub_match": 0.05,
+    "um6p_fit": 0.10,
 }
 # Kept in step with actor_quality and agents/config/sources.yaml.
 DEFAULT_AUTO_LOW = 0.45
@@ -159,6 +164,7 @@ ACTOR_RUBRIC_ANCHORS: tuple[dict[str, object], ...] = (
             },
             "sector_codes": [{"code": "MINING", "evidence": "Mining and minerals research is explicit."}],
             "hub_matches": [{"name": "Colorado Mining & Earth Systems Hub (Golden – Denver – Boulder)+A29", "evidence": "Colorado location and mining focus match."}],
+            "um6p_matches": [{"name": "Research partner: geology and sustainable mining", "evidence": "Named mining and minerals research facilities and programmes."}],
         },
     },
     {
@@ -198,6 +204,7 @@ ACTOR_RUBRIC_ANCHORS: tuple[dict[str, object], ...] = (
             },
             "sector_codes": [{"code": "WATER", "evidence": "Water is the organisation's explicit focus."}],
             "hub_matches": [{"name": "Texas Water Systems Hub", "evidence": "Texas geography and water focus match."}],
+            "um6p_matches": [{"name": "Research partner: water and environment", "evidence": "Collaborative water initiatives are named."}],
         },
     },
     {
@@ -217,6 +224,7 @@ ACTOR_RUBRIC_ANCHORS: tuple[dict[str, object], ...] = (
             },
             "sector_codes": [{"code": "WATER", "evidence": "Municipal water service is explicit."}],
             "hub_matches": [{"name": "Arizona Water Innovation Hub (Phoenix- Tueson)", "evidence": "Phoenix water geography matches."}],
+            "um6p_matches": [],
         },
     },
 )
@@ -475,6 +483,8 @@ class ActorRubricExtractor:
                     "actor_type_enum": actor_types,
                     "seeded_sector_codes": sector_codes,
                     "hub_names": hub_names,
+                    "um6p_needs": um6p_profile.needs_brief(),
+                    "um6p_rule": um6p_profile.NEEDS_RULE,
                     "rubric_rule": (
                         "For every checklist item set present=true only when the page contains "
                         "specific supporting evidence, and quote or tightly paraphrase it. "
@@ -645,6 +655,20 @@ def actor_rubric_record_schema(
             "required": ["name", "evidence"],
         },
     }
+    # 18 Dec 2026: the UM6P needs this page's organisation could serve (um6p_profile).
+    rubric_properties["um6p_matches"] = {
+        "type": "array",
+        "maxItems": 4,
+        "items": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "name": {"type": "string", "enum": um6p_profile.need_names()},
+                "evidence": {"type": "string", "minLength": 1, "maxLength": 300},
+            },
+            "required": ["name", "evidence"],
+        },
+    }
     return {
         "type": "object",
         "additionalProperties": False,
@@ -653,7 +677,8 @@ def actor_rubric_record_schema(
                 "type": "object",
                 "additionalProperties": False,
                 "properties": rubric_properties,
-                "required": [*RUBRIC_ITEM_NAMES, "use_cases", "sector_codes", "hub_matches"],
+                "required": [*RUBRIC_ITEM_NAMES, "use_cases", "sector_codes", "hub_matches",
+                             "um6p_matches"],
             },
             "record": actor_record_schema(actor_types),
             **({"checks": REQUEST_CHECKS_SCHEMA} if with_checks else {}),
@@ -684,6 +709,12 @@ def _drop_unlisted_matches(payload: dict, *, sector_codes, hub_names) -> dict:
             rubric["hub_matches"] = [
                 row for row in rubric["hub_matches"]
                 if not isinstance(row, dict) or row.get("name") in allowed_hubs
+            ]
+        if isinstance(rubric.get("um6p_matches"), list):
+            allowed_needs = set(um6p_profile.need_names())
+            rubric["um6p_matches"] = [
+                row for row in rubric["um6p_matches"]
+                if not isinstance(row, dict) or row.get("name") in allowed_needs
             ]
         if isinstance(rubric.get("sector_codes"), list):
             rubric["sector_codes"] = [
@@ -837,6 +868,7 @@ def score_actor_rubric(
         "network_membership": float(present["network_membership"]),
         "distinctiveness": distinctiveness,
         "hub_match": float(bool(rubric_hub_matches(rubric))),
+        "um6p_fit": float(bool(rubric_um6p_matches(rubric))),
     }
     relevance = weighted_score(relevance_values, weights=actor_relevance_weights(config))
     priority = weighted_score(priority_values, weights=actor_priority_weights(config))
@@ -935,6 +967,29 @@ def rubric_sector_codes(rubric: dict[str, object]) -> tuple[str, ...]:
     )
 
 
+def rubric_um6p_matches(rubric: dict[str, object]) -> tuple[dict[str, str], ...]:
+    """The UM6P needs the page serves, each with the page's words (um6p_profile)."""
+    rows = rubric.get("um6p_matches") if isinstance(rubric, dict) else None
+    if not isinstance(rows, list):
+        return ()
+    allowed = set(um6p_profile.need_names())
+    return tuple(
+        {"name": str(row["name"]), "evidence": " ".join(str(row.get("evidence") or "").split())}
+        for row in rows
+        if isinstance(row, dict) and row.get("name") in allowed
+        and str(row.get("evidence") or "").strip()
+    )
+
+
+def um6p_fit_line(rubric: dict[str, object]) -> str:
+    """'Fits UM6P: <need> (<the page's words>).' for why a record matched; empty when none."""
+    rows = rubric_um6p_matches(rubric)
+    if not rows:
+        return ""
+    return "Fits UM6P: " + "; ".join(
+        f"{row['name']} ({row['evidence'][:160].rstrip(' .')})" for row in rows[:2]) + "."
+
+
 def rubric_hub_matches(rubric: dict[str, object]) -> tuple[str, ...]:
     rows = rubric.get("hub_matches")
     if not isinstance(rows, list):
@@ -955,7 +1010,9 @@ def _validate_rubric(
         "sector_codes",
         "hub_matches",
     }
-    if set(rubric) != expected_fields:
+    # um6p_matches (18 Dec 2026) is asked of every page; an answer saved before it
+    # existed is still valid.
+    if set(rubric) - {"um6p_matches"} != expected_fields:
         raise RuntimeError("actor rubric fields do not match the required checklist")
     for name in RUBRIC_ITEM_NAMES:
         _validate_item(rubric.get(name), name)
@@ -982,6 +1039,11 @@ def _validate_rubric(
     for hub in rubric_hub_matches(rubric):
         if hub not in allowed_hubs:
             raise RuntimeError(f"actor rubric hub {hub!r} is outside the supplied hub list")
+    need_rows = rubric.get("um6p_matches", [])
+    if not isinstance(need_rows, list):
+        raise TypeError("actor rubric um6p_matches must be a list")
+    for index, row in enumerate(need_rows):
+        _validate_evidence_match(row, key="name", name=f"um6p_matches[{index}]")
 
 
 def _validate_item(value: object, name: str) -> None:

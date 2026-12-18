@@ -897,10 +897,11 @@ def test_actor_distinctiveness_is_deterministic_from_database_count():
 
     assert score.existing_actor_count == 4
     assert score.distinctiveness == pytest.approx(0.2)
-    # Distinctiveness is engagement PRIORITY since 2026-10-15 (weight 0.15):
-    # being rare on the map makes an actor more valuable, not more relevant.
-    assert score.contributions["priority.distinctiveness"] == pytest.approx(0.03)
-    assert score.priority == pytest.approx(0.03)
+    # Distinctiveness is engagement PRIORITY since 2026-10-15 (weight 0.10 since
+    # 18 Dec 2026, when um6p_fit took 0.05 of it): being rare on the map makes an
+    # actor more valuable, not more relevant.
+    assert score.contributions["priority.distinctiveness"] == pytest.approx(0.02)
+    assert score.priority == pytest.approx(0.02)
     assert score.total == pytest.approx(0.0)
 
 

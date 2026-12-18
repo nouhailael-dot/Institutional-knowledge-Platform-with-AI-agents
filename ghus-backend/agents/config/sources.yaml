@@ -183,16 +183,19 @@
           "partnerships_or_tech_transfer": 0.15,
           "identity_stated": 0.15,
         },
+      # 18 Dec 2026: um6p_fit - the page serves a need in agents/common/um6p_profile.json -
+      # takes 0.05 from use_cases and 0.05 from distinctiveness.
       "actor_priority_rubric_weights":
         {
-          "use_cases": 0.30,
+          "use_cases": 0.25,
           "open_programmes": 0.12,
           "named_route_in": 0.12,
           "partnership_precedent": 0.10,
           "partnerships_or_tech_transfer": 0.10,
           "network_membership": 0.06,
-          "distinctiveness": 0.15,
+          "distinctiveness": 0.10,
           "hub_match": 0.05,
+          "um6p_fit": 0.10,
         },
       # Decision 2026-10-14: an ACCEPTED actor (score and every gate) is created
       # Verified, labelled agent_auto_accept (migration 560). "parked" sends it

@@ -18,8 +18,10 @@ import re
 from datetime import datetime
 
 from agents.collection.light_pull_reader import quote_on_page
+from agents.common import um6p_profile
 
 _TEXT = {"type": ["string", "null"]}
+_UM6P_UNITS = um6p_profile.units_line()
 _LIST = {"type": "array", "items": {"type": "string"}, "maxItems": 6}
 
 
@@ -63,8 +65,9 @@ PERSON_FACT_SCHEMA = {
         "relevant_work": {"type": "array", "maxItems": 3, "items": {"type": "string"},
                           "description": "Up to three named projects, programmes, grants or "
                                          "publications, each a short title."},
-        "um6p_ocp_connection": {**_TEXT, "description": "Any stated link with UM6P, OCP Group "
-                                                        "or Morocco."},
+        "um6p_ocp_connection": {**_TEXT, "description": "Any stated link with UM6P (or one "
+                                                        "of its units: " + _UM6P_UNITS + "), "
+                                                        "OCP Group or Morocco."},
         "work_location": {**_TEXT, "description": "Where the person works - the city and "
                                                   "state of their office or campus - only "
                                                   "as the page states it. Never a home."},
@@ -105,8 +108,10 @@ EVENT_FACT_SCHEMA = {
                                         "description": "Sponsors, partners, exhibitors or "
                                                        "participating organisations the page "
                                                        "names, each its name."},
-        "um6p_ocp_involvement": {**_TEXT, "description": "Any visible UM6P, OCP Group or "
-                                                         "INNOVX involvement, as stated."},
+        "um6p_ocp_involvement": {**_TEXT, "description": "Any visible UM6P (or one of its "
+                                                         "units: " + _UM6P_UNITS + "), OCP "
+                                                         "Group or INNOVX involvement, as "
+                                                         "stated."},
         "standing_claims": {"type": "array", "maxItems": 3, "items": {"type": "string"},
                             "description": "Claims the page makes about the event's scale, "
                                            "reputation or standing (e.g. 'the largest water "

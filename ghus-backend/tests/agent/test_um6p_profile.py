@@ -1,0 +1,232 @@
+"""UM6P's needs, from its institutional deck, guide the agents (18 Dec 2026).
+
+1. The UM6P/OCP Connection check knows UM6P's units by name.
+2. Standing requests per need are saved Paused, and only with --live.
+3. The topic step and the event query writer get UM6P's own words for the field.
+4. The scoring call names the needs a page serves; they add to priority and to why
+   a record matched, and never fill the record.
+"""
+import copy
+import re
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from agents.collection import discovery_requests as dr
+from agents.collection import field_standard as fs
+from agents.common import um6p_profile
+from agents.discovery.search import actor_scoring as sc
+from agents.discovery.search.discovery_request import DiscoveryRequest
+from agents.discovery.search.request_topics import with_planned_topics
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+# ------------------------------------------------------------ 1. unit names
+
+@pytest.mark.parametrize("text", [
+    "Partnered with Green Energy Park on solar module testing (2025).",
+    "A research agreement with Africa Business School.",
+    "Alumni of the 1337 coding school run the lab.",
+    "Selected for Filaha Innovation's agtech programme.",
+    "Work with the Lycée Mohammed VI d’Excellence.",
+    "Co-designed with SIL CoopLab.",
+    "UM6P-led consortium", "OCP's foundation", "INNOVX",
+])
+def test_a_page_naming_um6p_or_one_of_its_units_names_um6p(text):
+    assert um6p_profile.entity_pattern().search(text)
+    assert not fs.grade("actor", "um6p_ocp_connection", text, quotes=[text])
+
+
+@pytest.mark.parametrize("text", [
+    "A member of Plug and Play Tech Center.",      # a US accelerator of its own
+    "Story School alumni", "Asari Farms", "Joined the Explorer programme",
+    "a Moroccan partner",
+])
+def test_names_other_organisations_use_too_do_not_count_alone(text):
+    assert not um6p_profile.entity_pattern().search(text)
+    assert fs.grade("actor", "um6p_ocp_connection", text, quotes=[text])
+
+
+def test_the_readers_are_told_um6ps_units():
+    assert "Green Energy Park" in fs.standard("actor", "um6p_ocp_connection").bring
+    from agents.collection.field_specs import SPECS
+
+    spec = next(s for s in SPECS if s.key == "um6p_ocp_connection")
+    assert "Green Energy Park" in spec.criteria()
+    # Still one search for the box.
+    assert len(spec.searches) == 1 and '"Green Energy Park"' in spec.searches[0]
+
+
+# ------------------------------------------------------- 2. standing requests
+
+def _script():
+    import importlib.util
+
+    path = ROOT / "scripts" / "um6p_standing_requests.py"
+    spec = importlib.util.spec_from_file_location("um6p_standing_requests", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+NEW_DATABASE_SECTORS = {"AGRI", "WATER", "ENERGY", "HEALTH", "MINING", "CHEM", "SUSTAIN",
+                        "AI", "CHEMISTRY", "FINANCE"}
+
+
+def test_every_standing_request_passes_the_pages_own_rules():
+    script = _script()
+    start = date.today()
+    drafts = script.drafts(start=start, days=180, cadence="monthly", per_run=10, email=None)
+    assert len(drafts) == len(um6p_profile.standing_requests()) >= 6
+    needs = set(um6p_profile.need_names())
+    for item, draft in zip(um6p_profile.standing_requests(), drafts):
+        assert item["need"] in needs
+        fields = dr._draft_fields(draft)
+        assert set(fields["sector_codes"]) <= NEW_DATABASE_SECTORS
+        assert 1 <= len(fields["focus_terms"]) <= dr.MAX_FOCUS_TERMS
+        assert fields["discovery_entity"] == "actor"
+
+
+class _Cursor:
+    def __init__(self, titles=()):
+        self.titles = [{"title": t} for t in titles]
+
+    def execute(self, sql, params=None):
+        pass
+
+    def fetchall(self):
+        return self.titles
+
+
+def test_saved_paused_and_only_live(monkeypatch):
+    script = _script()
+    made, paused = [], []
+
+    def create(cur, draft, *, owner, live):
+        made.append((draft["title"], live))
+        return {"live": live, "subscription_id": "id-" + str(len(made)) if live else None,
+                "queries": ["q"]}
+
+    monkeypatch.setattr(script.directory_requests, "create", create)
+    monkeypatch.setattr(script.store, "change_status",
+                        lambda cur, rid, action, **kw: paused.append((rid, action, kw["live"])))
+    drafts = script.drafts(start=date.today(), days=30, cadence="monthly", per_run=5, email=None)
+    first = drafts[0]["title"]
+    report = script.save(_Cursor([first]), drafts, owner=None, live=False)
+    assert report[0]["outcome"] == "already saved"
+    assert all(not live for _, live in made) and paused == []
+    made.clear()
+    report = script.save(_Cursor(), drafts[:2], owner="u1", live=True)
+    assert [r["outcome"] for r in report] == ["saved, Paused"] * 2
+    assert [p[1] for p in paused] == ["pause", "pause"]
+
+
+def test_live_needs_an_owner():
+    with pytest.raises(SystemExit):
+        _script().main(["--live"])
+
+
+# ------------------------------------------------------------ 3. UM6P's words
+
+class _Client:
+    def __init__(self):
+        self.calls = []
+
+    def extract_with_tool(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"topics": ["soil health sensors", "precision fertilization", "crop phenotyping"]}
+
+
+def test_the_topic_step_gets_um6ps_words_for_the_field_only_when_it_is_one_of_its_themes():
+    import json
+
+    client = _Client()
+    with_planned_topics(DiscoveryRequest(subscription_id="r", title="Agtech startups",
+                                         sector_codes=("AGRI",)), client)
+    asked = json.loads(client.calls[0]["user"])
+    assert "soil health" in asked["um6p_terms"]
+    assert "um6p_terms" in client.calls[0]["system"]
+    client = _Client()
+    with_planned_topics(DiscoveryRequest(subscription_id="r", title="Banks",
+                                         sector_codes=("FINANCE",)), client)
+    assert "um6p_terms" not in json.loads(client.calls[0]["user"])
+
+
+def test_terms_follow_the_sector_or_the_words_of_the_request():
+    assert "green hydrogen" in um6p_profile.terms_for(["ENERGY"])
+    assert "desalination" in um6p_profile.terms_for([], "companies doing desalination")
+    assert um6p_profile.terms_for(["FINANCE"], "community banks") == ()
+
+
+# ------------------------------------------------------------ 4. fit to UM6P
+
+def _anchor_rubric():
+    return copy.deepcopy(sc.ACTOR_RUBRIC_ANCHORS[0]["rubric"])
+
+
+def test_the_scoring_call_asks_which_needs_the_page_serves():
+    schema = sc.actor_rubric_record_schema(actor_types=["company"], sector_codes=["MINING"],
+                                           hub_names=["H"])
+    rubric = schema["properties"]["rubric"]
+    assert "um6p_matches" in rubric["required"]
+    assert rubric["properties"]["um6p_matches"]["items"]["properties"]["name"]["enum"] \
+        == um6p_profile.need_names()
+
+
+def test_an_answer_from_before_the_needs_is_still_valid_and_an_unlisted_need_is_dropped():
+    old = _anchor_rubric()
+    old.pop("um6p_matches")
+    sc._validate_rubric(old, sector_codes=["MINING"],
+                        hub_names=[old["hub_matches"][0]["name"]])
+    new = _anchor_rubric()
+    new["um6p_matches"].append({"name": "Invented need", "evidence": "x"})
+    cleaned = sc._drop_unlisted_matches({"rubric": new}, sector_codes=["MINING"],
+                                        hub_names=[new["hub_matches"][0]["name"]])
+    assert [r["name"] for r in cleaned["rubric"]["um6p_matches"]] == [
+        "Research partner: geology and sustainable mining"]
+
+
+def test_a_need_served_raises_priority_and_says_why():
+    fits, plain = _anchor_rubric(), _anchor_rubric()
+    plain["um6p_matches"] = []
+    with_fit = sc.score_actor_rubric(fits, existing_actor_count=0, config={})
+    without = sc.score_actor_rubric(plain, existing_actor_count=0, config={})
+    assert with_fit.priority == pytest.approx(without.priority + 0.10)
+    # Relevance, which decides the band, does not change.
+    assert with_fit.total == without.total
+    line = sc.um6p_fit_line(fits)
+    assert line.startswith("Fits UM6P: Research partner: geology and sustainable mining (")
+    assert sc.um6p_fit_line(plain) == "" and sc.um6p_fit_line(None) == ""
+
+
+def test_the_configured_priority_weights_include_um6p_fit_and_sum_to_one():
+    import yaml
+
+    config = yaml.safe_load((ROOT / "agents/config/sources.yaml").read_text(encoding="utf-8"))
+    section = next(v for v in config.values()
+                   if isinstance(v, dict) and "actor_priority_rubric_weights" in v)
+    weights = sc.actor_priority_weights(section)
+    assert weights["um6p_fit"] == 0.10
+    assert weights == sc.DEFAULT_PRIORITY_WEIGHTS
+
+
+def test_the_reason_a_record_matched_names_the_need():
+    from agents.discovery.search.phase2 import _with_found_for_topic
+
+    record = _with_found_for_topic(
+        {"name": "Colorado School of Mines"},
+        {"request_topic": {"code": "MINING", "topic_id": "t", "request_title": "Mining research"}},
+        "https://mines.edu", ["MINING"], _anchor_rubric())
+    assert "Fits UM6P: Research partner: geology and sustainable mining" in record["match_reason"]
+    assert "um6p_needs" not in record
+
+
+def test_the_profile_points_to_its_slides_and_never_counts_as_evidence():
+    data = um6p_profile.profile()
+    assert "never evidence" in data["status"]
+    for row in [*data["themes"], *data["units"], *data["needs"]]:
+        assert row["slides"], row
+    assert "never says the organisation works with UM6P" in um6p_profile.NEEDS_RULE
+    assert re.search(r"\bfit, not a connection\b", um6p_profile.NEEDS_RULE)

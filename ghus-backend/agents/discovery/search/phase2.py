@@ -74,6 +74,7 @@ from agents.discovery.search.actor_scoring import (
     read_analysis_cache,
     rerank_top_actor_candidates,
     rubric_hub_matches,
+    um6p_fit_line,
     rubric_sector_codes,
     score_actor_rubric,
     write_analysis_cache,
@@ -834,11 +835,14 @@ def _with_found_for_topic(
         " on the page's own sector evidence." if evidenced
         else ", pending confirmation of its sector."
     )
+    # 18 Dec 2026: the UM6P needs it serves, in the page's words (um6p_profile).
+    fits = um6p_fit_line(rubric)
+    reason = f"{evidence} {placement}" if evidence else placement
     return {
         **record,
         "topic_id": topic["topic_id"],
         "match_strength": "strong" if evidenced else "moderate",
-        "match_reason": f"{evidence} {placement}" if evidence else placement,
+        "match_reason": f"{reason} {fits}" if fits else reason,
     }
 
 

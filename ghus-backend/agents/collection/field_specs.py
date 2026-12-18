@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from agents.common import um6p_profile
+
 ALL = "*"
 
 
@@ -149,14 +151,17 @@ SPECS: tuple[FieldSpec, ...] = (
     ),
     FieldSpec(
         "um6p_ocp_connection", "UM6P/OCP Connection",
-        "Any link a page states with UM6P (Mohammed VI Polytechnic University), OCP Group, "
+        "Any link a page states with UM6P (Mohammed VI Polytechnic University, or one of "
+        "its units: " + um6p_profile.units_line() + "), OCP Group, "
         "OCP Foundation, INNOVX or Morocco: partnership, joint project, member, office, "
         "agreement or event they hold together.",
         excludes="Morocco in a list of countries it sells to, or a link with another "
                  "Moroccan organisation that is not UM6P or OCP.",
         example='"Signed a research agreement with UM6P on phosphate-based fertilizers (2025)."',
         page_hints=("partners", "international", "africa", "morocco", "news"),
-        searches=('{name} UM6P OR "Mohammed VI Polytechnic" OR "OCP Group" OR OCP Morocco',),
+        # One search, as before; the two UM6P units US organisations name most were added.
+        searches=('{name} UM6P OR "Mohammed VI Polytechnic" OR "OCP Group" OR OCP Morocco '
+                  'OR InnovX OR "Green Energy Park"',),
     ),
     # 16 Dec 2026 (GHUS): every approved field of an organization is read, not a short
     # list. Each is asked in the approved definition's words (``approved_criteria``);

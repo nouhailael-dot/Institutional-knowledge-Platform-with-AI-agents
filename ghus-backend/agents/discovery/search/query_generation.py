@@ -319,6 +319,17 @@ class QueryGenerator:
                     "country, a foreign city or a world region."
                 ),
             }
+            # 18 Dec 2026: UM6P's own words for these fields (agents/common/um6p_profile),
+            # as title terms the writer may use; no search is added for them.
+            from agents.common import um6p_profile
+
+            um6p_terms = um6p_profile.terms_for(
+                [row.get("code") for row in search_sectors if isinstance(row, dict)])
+            if um6p_terms:
+                prompt_context["um6p_terms"] = list(um6p_terms)
+                prompt_context["um6p_terms_rule"] = (
+                    "um6p_terms are the words UM6P (the university GHUS serves) uses for "
+                    "these fields: use them as event title terms where they fit.")
         elif entity_type == "actor" and request is not None:
             from agents.discovery.search.discovery_request import request_actor_queries
 

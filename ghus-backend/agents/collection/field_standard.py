@@ -30,6 +30,8 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 from urllib.parse import urlsplit
 
+from agents.common import um6p_profile
+
 # ------------------------------------------------------------------ sources
 
 # Kinds of source, as the plan and the brief name them.
@@ -97,6 +99,10 @@ _FREQUENCY_ROLES = ("annual", "annually", "every year", "each year", "yearly", "
                     "since 20", "returns", "return", "again this year")
 
 STANDARDS: dict[str, dict[str, Standard]] = {"event": {}, "person": {}, "actor": {}}
+
+
+# UM6P's distinctive unit names, so a reader knows a page naming one names UM6P.
+_UNITS = um6p_profile.units_line()
 
 
 def _add(record_type: str, key: str, doc_key: str | None = None, **kw) -> None:
@@ -205,7 +211,7 @@ _add("event", "agenda", sources=(EDITION_SITE,), page_hints=_PROGRAM_HINTS,
      cites=("Only from a published program",))
 _add("event", "um6p_ocp_connection", sources=(EDITION_SITE, SPONSOR_NEWS),
      page_hints=_SPONSOR_HINTS + _SPEAKER_HINTS,
-     bring="UM6P, OCP or INNOVX involvement and how", bar=("names_entity",),
+     bring="UM6P (or one of its units: " + _UNITS + "), OCP or INNOVX involvement and how", bar=("names_entity",),
      cites=("doesn't count",))
 _add("event", "other_editions", sources=(EDITION_SITE,), page_hints=_PAST_HINTS,
      bring="other editions a source shows, upcoming first, each with dates and place",
@@ -252,7 +258,7 @@ _add("person", "linkedin_url", sources=(EMPLOYER_PROFILE,),
      bring="their LinkedIn profile, only when sure it is the same person",
      cites=("only when you can be sure it's the same person",))
 _add("person", "um6p_ocp_connection", sources=(OWN_WORK, EMPLOYER_PROFILE),
-     bring="a work link with UM6P, OCP or INNOVX and what it is", bar=("names_entity",),
+     bring="a work link with UM6P (or one of its units: " + _UNITS + "), OCP or INNOVX and what it is", bar=("names_entity",),
      cites=("doesn't count",))
 _add("person", "applied_experience", sources=(EMPLOYER_PROFILE, OWN_WORK),
      page_hints=("teaching", "courses", "extension", "outreach"),
@@ -297,7 +303,7 @@ _add("actor", "why_matched", "match_reason", sources=(ORG_SITE,),
      bring="why it fits, citing what its own pages say it does on the topic",
      cites=("citing what its own pages say it does on the requested topic",))
 _add("actor", "um6p_ocp_connection", sources=(ORG_SITE, RELIABLE_THIRD_PARTY),
-     bring="a specific, evidenced link with UM6P, OCP or INNOVX", bar=("names_entity",),
+     bring="a specific, evidenced link with UM6P (or one of its units: " + _UNITS + "), OCP or INNOVX", bar=("names_entity",),
      cites=("both names merely mentioned on the same page",))
 
 
@@ -397,8 +403,9 @@ _MONEY = re.compile(
     r"award(ed|s)?|contract(s|ed)?|loan|invest(ed|ment|ments)?|"
     r"fund(ed|ing)? (of|totall?ing|worth|from|by|via|through)|funded|"
     r"raised|budget|appropriat\w*|financ(ed|ing))\b", re.I)
-_ENTITY = re.compile(r"\b(um6p|ocp|innovx|mohammed vi polytechnic|mohammed 6 polytechnic|"
-                     r"universit[eé] mohammed vi|office ch[eé]rifien)", re.I)
+# 18 Dec 2026: UM6P's units count as UM6P (the approved definition says "UM6P and its
+# units"): a page naming Green Energy Park or Africa Business School alone is kept.
+_ENTITY = um6p_profile.entity_pattern()
 _US = frozenset({"us", "u.s.", "usa", "u.s.a.", "united states", "united states of america",
                  "america"})
 
