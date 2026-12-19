@@ -230,3 +230,52 @@ def test_the_profile_points_to_its_slides_and_never_counts_as_evidence():
         assert row["slides"], row
     assert "never says the organisation works with UM6P" in um6p_profile.NEEDS_RULE
     assert re.search(r"\bfit, not a connection\b", um6p_profile.NEEDS_RULE)
+
+
+# ------------------------------------------------- the background, every agent
+
+def test_every_backend_call_starts_with_the_background_and_its_tasks_line():
+    from agents.common.llm import build_messages_create_kwargs
+
+    def system_of(tool, **kw):
+        k = build_messages_create_kwargs(model="m", system="own rules", user="u",
+                                         tool_name=tool, tool_description="d",
+                                         input_schema={"type": "object"}, **kw)
+        s = k["system"]
+        return s if isinstance(s, str) else s[0]["text"]
+
+    triage = system_of("triage_open_web_candidates", cached_user="shared")
+    assert triage.startswith(um6p_profile.CONTEXT_HEADER) and triage.endswith("own rules")
+    assert um6p_profile.ROLE_TIPS["judge"] in triage
+    assert um6p_profile.ROLE_TIPS["plan"] in system_of("record_search_topics")
+    assert um6p_profile.ROLE_TIPS["read"] in system_of("record_fields", cache_prefix=True)
+    assert um6p_profile.ROLE_TIPS["write"] in system_of("write_description")
+    assert um6p_profile.ROLE_TIPS["classify"] in system_of("classify_actor_category_type")
+    # The background rides in the cached part of a cached call.
+    k = build_messages_create_kwargs(model="m", system="own rules", user="u", tool_name="t",
+                                     tool_description="d", input_schema={}, cached_user="c")
+    assert k["system"][0]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_the_background_is_the_decks_and_is_never_evidence():
+    text = um6p_profile.context_text()
+    for name in ("Green Energy Park", "Filaha Innovation", "New York", "OCP Africa",
+                 "Africa Business School", "soil health", "Colorado School of Mines"):
+        assert name in text, name
+    assert "never evidence" in text and "never widens what was asked" in text
+    # Added once, whatever the number of layers that add it.
+    once = um6p_profile.with_context("x")
+    assert um6p_profile.with_context(once) == once
+    blocks = um6p_profile.with_context([{"type": "text", "text": "x", "cache_control": {}}])
+    assert blocks[1] == {"type": "text", "text": "x", "cache_control": {}}
+    assert um6p_profile.with_context(blocks) == blocks
+
+
+def test_sheet_enrichment_reads_with_the_background_but_not_its_page_fetcher():
+    from agents.enrichment.sheet_enrich import claude_calls as cc
+
+    screen = cc.with_background({"system": [{"type": "text", "text": cc.SCREEN_RULES}]})
+    assert screen["system"][0]["text"].startswith(um6p_profile.CONTEXT_HEADER)
+    assert um6p_profile.ROLE_TIPS["judge"] in screen["system"][0]["text"]
+    fetch = {"system": [{"type": "text", "text": "You fetch web pages for a research pipeline."}]}
+    assert cc.with_background(fetch) == fetch

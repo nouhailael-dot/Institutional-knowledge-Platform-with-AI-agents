@@ -54,7 +54,7 @@ def condense_question(history: list[dict], question: str) -> str:
     try:
         resp = _get_client().messages.create(**apply_model_rules(dict(
             model=CONDENSE_MODEL, max_tokens=256,
-            system=_CONDENSE_SYSTEM, messages=[{"role": "user", "content": user}])))
+            system=_with_background(_CONDENSE_SYSTEM), messages=[{"role": "user", "content": user}])))
         if declined(resp):
             return question
         out = "".join(b.text for b in resp.content if b.type == "text").strip()
@@ -132,7 +132,7 @@ def ask_handoff(history: list[dict]) -> dict:
            if turn.get("sources") else "")
         for turn in (history or []))
     resp = _get_client().messages.create(**apply_model_rules(dict(
-        model=HANDOFF_MODEL, max_tokens=2048, system=_HANDOFF_SYSTEM,
+        model=HANDOFF_MODEL, max_tokens=2048, system=_with_background(_HANDOFF_SYSTEM),
         tools=[_HANDOFF_TOOL],
         messages=[{"role": "user", "content": convo[:24000]}])))
     for block in resp.content:
@@ -208,6 +208,13 @@ saved map", naming each one and the map it came from.
 """
 
 
+def _with_background(system):
+    """Ask reads questions with the UM6P / OCP background (18 Dec 2026, src/um6p_profile)."""
+    from src import um6p_profile
+
+    return um6p_profile.with_context(system, "answer")
+
+
 def _system() -> str:
     import datetime
     return SYSTEM_PROMPT.replace("{today}", datetime.date.today().isoformat())
@@ -240,7 +247,7 @@ def answer_question(question: str, entities: list[dict]) -> str:
     resp = _get_client().messages.create(**apply_model_rules(dict(
         model=MODEL,
         max_tokens=MAX_TOKENS,
-        system=_system(),
+        system=_with_background(_system()),
         messages=_build_messages(question, entities),
     )))
     return declined(resp) or "".join(b.text for b in resp.content if b.type == "text")
@@ -252,7 +259,7 @@ def stream_answer(question: str, entities: list[dict], on_usage=None):
     with _get_client().messages.stream(**apply_model_rules(dict(
         model=MODEL,
         max_tokens=MAX_TOKENS,
-        system=_system(),
+        system=_with_background(_system()),
         messages=_build_messages(question, entities),
     ), streaming=True)) as stream:
         wrote = False

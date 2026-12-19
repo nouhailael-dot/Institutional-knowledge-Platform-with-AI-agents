@@ -127,6 +127,11 @@ def paid_message(client, run, stage, operation_key=None, **kwargs):
     # another model at another price than the one reserved below.
     from src.claude_models import apply_model_rules
     kwargs = apply_model_rules(kwargs, fallback=False)
+    # 18 Dec 2026: every Explore and Map call starts with the UM6P / OCP background and
+    # the line on how its stage uses it (src/um6p_profile); counted and priced below.
+    if "system" in kwargs:
+        from src import um6p_profile
+        kwargs["system"] = um6p_profile.for_stage(kwargs["system"], stage)
     model = kwargs["model"]
     if model not in PRICES:
         raise BudgetStopped("This model has no configured price; no API call was made.")

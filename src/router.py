@@ -155,12 +155,19 @@ def _extract_sql(text: str) -> str | None:
     return None
 
 
+def _with_background(system):
+    """The SQL path reads questions with the UM6P / OCP background (18 Dec 2026)."""
+    from src import um6p_profile
+
+    return um6p_profile.with_context(system, "answer")
+
+
 def plan(question: str) -> tuple[str, str | None]:
     """Return ("sql", <query>) for structured questions, else ("semantic", None)."""
     resp = _get_client().messages.create(**apply_model_rules(dict(
         model=MODEL,
         max_tokens=600,
-        system=planner_system(),
+        system=_with_background(planner_system()),
         messages=[{"role": "user", "content": question}],
     )))   # the SQL plan decides the answer: Opus at its default effort
     text = "".join(b.text for b in resp.content if b.type == "text").strip()

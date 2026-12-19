@@ -446,7 +446,7 @@ class LiveCaller:
 
     def _one(self, params: dict) -> CallResult:
         result = CallResult()
-        params = dict(params)
+        params = with_background(dict(params))
         messages = list(params.pop("messages"))
         try:
             for _ in range(self.max_resumes + 1):
@@ -482,6 +482,19 @@ class LiveCaller:
         return out
 
 
+def with_background(params: dict) -> dict:
+    """The request with the UM6P / OCP background in front of its system prompt (18 Dec
+    2026, agents/common/um6p_profile); not the page fetcher, which only fetches."""
+    from agents.common import um6p_profile
+
+    system = params.get("system")
+    first = system[0].get("text", "") if isinstance(system, list) and system else str(system or "")
+    if not system or first.startswith("You fetch web pages"):
+        return params
+    role = "judge" if first.startswith(SCREEN_RULES[:40]) else "read"
+    return {**params, "system": um6p_profile.with_context(system, role)}
+
+
 def prefix_key(params: dict) -> str:
     """What a request's cached prefix depends on: model, tools, answer format, system."""
     return json.dumps([params.get("model"), params.get("tools"), params.get("system"),
@@ -509,7 +522,7 @@ class BatchCaller:
         from anthropic.types.messages.batch_create_params import Request
 
         batch = self.client.messages.batches.create(requests=[
-            Request(custom_id=cid, params=MessageCreateParamsNonStreaming(**params))
+            Request(custom_id=cid, params=MessageCreateParamsNonStreaming(**with_background(params)))
             for cid, params in requests.items()])
         self.log(f"  batch {batch.id}: {len(requests)} requests sent")
         deadline = time.time() + self.timeout * 3600

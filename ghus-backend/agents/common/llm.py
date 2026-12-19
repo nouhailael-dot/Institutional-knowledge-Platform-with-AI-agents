@@ -499,6 +499,20 @@ class FixtureToolClient:
         return copy.deepcopy(self.payload)
 
 
+def _background_cached(system: str):
+    """The system prompt as two blocks, the background marked for reuse; as it was when
+    it has no background."""
+    from agents.common import um6p_profile
+
+    head, sep, rest = system.partition("\n\n" + um6p_profile.CONTEXT_END)
+    if not sep or not system.startswith(um6p_profile.CONTEXT_HEADER):
+        return system
+    own = rest.lstrip("\n")
+    blocks = [{"type": "text", "text": head + "\n\n" + um6p_profile.CONTEXT_END,
+               "cache_control": {"type": "ephemeral"}}]
+    return blocks + ([{"type": "text", "text": own}] if own else [])
+
+
 def build_messages_create_kwargs(
     *,
     model: str,
@@ -519,6 +533,12 @@ def build_messages_create_kwargs(
     tenth of the input rate, which is the dominant cost saving on batched triage
     where the shared prefix is most of every request.
     """
+    # 18 Dec 2026: every agent's call starts with the UM6P / OCP background and the line
+    # on how its kind of task uses it (agents/common/um6p_profile). It sits in the system
+    # prompt, the part of the call that is reused (cached) between calls.
+    from agents.common import um6p_profile
+
+    system = um6p_profile.with_context(system, um6p_profile.role_for(tool_name))
     cache_marker = {"type": "ephemeral"}
     tool: dict[str, Any] = {
         "name": tool_name,
@@ -539,10 +559,12 @@ def build_messages_create_kwargs(
             "tool_choice": {"type": "tool", "name": tool_name},
         }
     if cached_user is None:
+        # The background is the same for every call of an agent: marked for reuse, so a
+        # repeated call (one per candidate, one per organisation) pays a tenth for it.
         return {
             "model": model,
             "max_tokens": max_tokens,
-            "system": system,
+            "system": _background_cached(system),
             "messages": [{"role": "user", "content": user}],
             "tools": [tool],
             "tool_choice": {"type": "tool", "name": tool_name},

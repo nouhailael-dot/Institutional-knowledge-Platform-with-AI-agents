@@ -259,7 +259,13 @@ def test_a_cached_prefix_marks_the_system_prompt_and_tool():
     plain = build_messages_create_kwargs(
         model="m", system="rules", user="pages", tool_name="t", tool_description="d",
         input_schema={"type": "object"})
-    assert "cache_control" not in plain["tools"][0] and plain["system"] == "rules"
+    # Every call starts with the UM6P / OCP background (18 Dec 2026, um6p_profile), marked
+    # for reuse on its own; the call's own rules and its tool are not.
+    assert "cache_control" not in plain["tools"][0]
+    background, own = plain["system"]
+    assert background["text"].startswith("Background: the UM6P / OCP ecosystem")
+    assert background["cache_control"] == {"type": "ephemeral"}
+    assert own == {"type": "text", "text": "rules"}
 
 
 def test_the_light_pull_main_read_asks_for_the_cached_prefix():

@@ -123,3 +123,109 @@ NEEDS_RULE = (
 
 def standing_requests() -> list[dict]:
     return list(profile().get("standing_requests") or ())
+
+
+# ---------------------------------------------------------------- every agent
+# 18 Dec 2026 (GHUS): every agent - discovery, Light Pull, Complete and Update, the update
+# agent, Deep Pull, Explore and Map, Ask - reads the same short description of the UM6P /
+# OCP ecosystem, with one line on how its own task uses it. It is added once, where the
+# agents' calls are made (agents/common/llm.py, src/map_agent/costs.py, src/generate.py,
+# src/router.py, the web-search provider), at the start of the system prompt, which is the
+# part of a call reused (cached) between calls. Nothing an agent returns changes shape.
+
+CONTEXT_HEADER = "Background: the UM6P / OCP ecosystem GHUS works for"
+
+CONTEXT_RULE = (
+    "Use this background to understand UM6P and OCP names, to recognise what matters to the "
+    "team, and to aim searches. It is never evidence about anyone: a link with UM6P or OCP "
+    "counts only when the sources in front of you state it. It never widens what was asked: "
+    "the request and your own instructions below decide."
+)
+
+# What each kind of task does with the background.
+ROLE_TIPS = {
+    "plan": ("For searches: use UM6P's own words for the field and its programmes' subjects "
+             "where they fit the request, so the searches reach the specialist pages, labs, "
+             "startups and events the team wants."),
+    "judge": ("For judging: an organisation, person or event doing what one of UM6P's themes or "
+              "programmes needs is closer to what the team wants; a page naming a UM6P or OCP "
+              "unit is about UM6P or OCP. Judge the request first, as instructed."),
+    "read": ("For reading: a page naming one of UM6P's units, programmes or hubs (for example "
+             "Green Energy Park, Africa Business School, Filaha Innovation, UM6P New York) names "
+             "UM6P; one naming OCP Africa, OCP Nutricrops or the OCP Foundation names OCP. Report "
+             "such a link only as the page states it."),
+    "classify": ("For classifying: UM6P's units, schools, programmes and hubs are parts of UM6P, "
+                 "and OCP's units are parts of OCP."),
+    "write": ("For writing: never mention UM6P or OCP unless the sources state a link; the "
+              "background only helps you read their names correctly."),
+    "answer": ("For answering: read questions that name UM6P units, programmes, hubs or themes "
+               "with this background, and answer only from the records and sources given."),
+}
+
+# Tool names (the backend's calls) by the kind of task; any other call is a "read".
+_TOOL_ROLES = {
+    "plan": ("record_search_topics", "generate_open_web_queries", "people_search_terms",
+             "web_search"),
+    "judge": ("triage_open_web_candidates", "record_actor_rubric_and_record",
+              "record_event_rubric_and_record", "record_person_rubric_and_record",
+              "list_named_organisations", "record_named_organisations"),
+    "classify": ("classify_actor_category", "classify_actor_category_type",
+                 "classify_existing_actor_category_type", "classify_record_kind",
+                 "classify_sector"),
+    "write": ("write_description",),
+}
+
+
+def role_for(tool_name: str | None) -> str:
+    name = str(tool_name or "")
+    for role, names in _TOOL_ROLES.items():
+        if name in names:
+            return role
+    return "read"
+
+
+def _themes_line() -> str:
+    return "; ".join(f"{t['name']} ({', '.join(t['vocabulary'][:5])})" for t in themes())
+
+
+@lru_cache(maxsize=1)
+def ecosystem_brief() -> str:
+    """The deck's description of UM6P and OCP, short and the same for every call."""
+    data = profile()
+    eco = data.get("ecosystem") or {}
+    partners = (data.get("us_partners") or {}).get("readable") or []
+    lines = [eco[k]["text"] for k in ("ocp", "um6p", "sites", "hubs", "entrepreneurship",
+                                      "networks", "sustainability")
+             if k in eco]
+    lines.append("UM6P's research themes and their words: " + _themes_line() + ".")
+    lines.append("Distinctive UM6P unit names: " + units_line() + ".")
+    if partners:
+        lines.append("US universities shown as UM6P partners (logos, kind of link not stated): "
+                     + ", ".join(partners) + ".")
+    lines.append("What the team looks for in the US: " + "; ".join(
+        n["name"] for n in data.get("needs") or ()) + ".")
+    return "\n".join(f"- {line}" for line in lines)
+
+
+# Closes the background, so the agent's own instructions after it can be told apart.
+CONTEXT_END = "(End of background. Your own instructions follow.)"
+
+
+def context_text(role: str = "read") -> str:
+    tip = ROLE_TIPS.get(role, ROLE_TIPS["read"])
+    return f"{CONTEXT_HEADER}\n{ecosystem_brief()}\n{CONTEXT_RULE}\n{tip}\n\n{CONTEXT_END}"
+
+
+def with_context(system, role: str = "read"):
+    """The system prompt with the background first. A string stays a string; a list of
+    blocks gets one more block in front (its own cache marks are kept). Added once."""
+    text = context_text(role)
+    if isinstance(system, list):
+        if system and isinstance(system[0], dict) and \
+                str(system[0].get("text", "")).startswith(CONTEXT_HEADER):
+            return system
+        return [{"type": "text", "text": text}, *system]
+    system = str(system or "")
+    if system.startswith(CONTEXT_HEADER):
+        return system
+    return f"{text}\n\n{system}" if system else text
