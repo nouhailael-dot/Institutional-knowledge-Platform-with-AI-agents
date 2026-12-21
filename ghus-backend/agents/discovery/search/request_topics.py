@@ -36,8 +36,10 @@ _SYSTEM = (
     "sentence, never a kind of organization ('startups', 'companies'), never a place, "
     "never funding, policy or news words. Stay inside what the request asks: do not "
     "widen it to neighbouring fields it does not name. When um6p_terms is given, those are "
-    "the words UM6P (the university GHUS serves) uses for this field: prefer them where "
-    "they fit the request, and leave out any that do not."
+    "the words UM6P (the university GHUS serves) uses for this field. Use one only when it "
+    "names the requested subject itself or a narrower part of it (for a request on battery "
+    "storage, 'energy storage' fits and 'green hydrogen' does not), and leave out the rest: "
+    "they never add a subject the request does not ask for."
 )
 
 _SCHEMA = {

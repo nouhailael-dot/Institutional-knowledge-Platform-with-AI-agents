@@ -317,3 +317,29 @@ def test_the_new_needs_are_scored_and_the_new_theme_has_its_own_words():
     assert any(n.startswith("Technology partner for OCP and UM6P soil and plant health") for n in names)
     assert "advanced metallurgy" in um6p_profile.terms_for((), "Advanced metallurgy labs in Ohio")
     assert "carbon farming" in um6p_profile.terms_for(("AGRI",), "", limit=20)
+
+
+# ------------------------------------------- 21 Dec 2026: words follow the request
+
+ALL_SECTORS = ("AGRI", "AI", "CHEM", "ENERGY", "HEALTH", "MINING", "SUSTAIN", "WATER")
+
+
+def test_a_request_in_every_sector_gets_words_for_its_own_subject_only():
+    # Found by the free test on saved requests: these got soil and fertilizer words.
+    solar = um6p_profile.terms_for(ALL_SECTORS, "Solar energy and photovoltaics professors in Arizona")
+    assert "solar energy testing" in solar and "soil health" not in solar
+    lakes = um6p_profile.terms_for(ALL_SECTORS, "Great Lakes water quality and harmful algal blooms researchers")
+    assert "water treatment" in lakes and "phosphate fertilizers" not in lakes
+    assert um6p_profile.terms_for(ALL_SECTORS, "African Diaspora related events in the United States") == ()
+
+
+def test_words_sharing_the_requests_subject_come_first():
+    assert um6p_profile.terms_for(("ENERGY",), "Advanced battery storage companies")[0] == "energy storage"
+    assert um6p_profile.terms_for(("MINING",), "Critical minerals research centers")[0] in (
+        "critical minerals", "mineral processing")
+
+
+def test_the_topic_step_uses_a_um6p_word_only_for_the_requested_subject():
+    from agents.discovery.search import request_topics
+
+    assert "never add a subject the request does not ask for" in request_topics._SYSTEM

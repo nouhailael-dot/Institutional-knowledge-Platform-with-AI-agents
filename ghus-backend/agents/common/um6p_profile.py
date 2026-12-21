@@ -81,18 +81,36 @@ def themes() -> list[dict]:
     return list(profile().get("themes") or ())
 
 
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", (text or "").casefold()))
+
+
 def terms_for(sector_codes=(), text: str = "", limit: int = 8) -> tuple[str, ...]:
-    """UM6P's words for the fields a request names: its sectors, or a theme's own words
-    in its title. Empty when the request is outside every theme."""
+    """UM6P's words for the fields a request names. Empty when the request is outside
+    every theme.
+
+    A theme counts when the request's own words include one of its ``request_words``,
+    or its sectors include the theme's - unless the request names more than two
+    sectors, which says nothing about its subject (21 Dec 2026: "solar energy
+    professors" in every sector was offered soil and fertilizer words). Themes the
+    request's words name come first, and inside a theme the words sharing a word with
+    the request come first."""
     codes = {str(c).upper() for c in sector_codes or ()}
+    broad = len(codes) > 2
+    said = _words(text)
     low = (text or "").casefold()
-    out: list[str] = []
+    named, by_sector = [], []
     for theme in themes():
-        hit = codes & {c.upper() for c in theme.get("sector_codes") or ()}
-        if not hit and low:
-            hit = any(term.casefold() in low for term in theme.get("vocabulary") or ())
-        if hit:
-            out.extend(theme.get("vocabulary") or ())
+        vocab = list(theme.get("vocabulary") or ())
+        if said & {w.casefold() for w in theme.get("request_words") or ()} or \
+                any(term.casefold() in low for term in vocab):
+            named.append(theme)
+        elif not broad and codes & {c.upper() for c in theme.get("sector_codes") or ()}:
+            by_sector.append(theme)
+    out: list[str] = []
+    for theme in named + by_sector:
+        vocab = list(theme.get("vocabulary") or ())
+        out.extend(sorted(vocab, key=lambda term: not (_words(term) & said)))
     return tuple(dict.fromkeys(out))[:limit]
 
 

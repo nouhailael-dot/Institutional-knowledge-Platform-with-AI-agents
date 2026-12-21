@@ -130,6 +130,24 @@
         "smart fertilization",
         "soil fertility mapping",
         "arid-land agriculture"
+      ],
+      "request_words": [
+        "agriculture",
+        "agricultural",
+        "agtech",
+        "agrifood",
+        "farming",
+        "farm",
+        "farms",
+        "soil",
+        "soils",
+        "crop",
+        "crops",
+        "fertilizer",
+        "fertilizers",
+        "fertiliser",
+        "fertilisers",
+        "food"
       ]
     },
     {
@@ -151,6 +169,14 @@
         "irrigation efficiency",
         "water treatment",
         "watershed management"
+      ],
+      "request_words": [
+        "water",
+        "desalination",
+        "irrigation",
+        "wastewater",
+        "watershed",
+        "watersheds"
       ]
     },
     {
@@ -184,6 +210,22 @@
         "phosphate chemistry",
         "water electrolysis",
         "phosphoric acid purification"
+      ],
+      "request_words": [
+        "energy",
+        "solar",
+        "hydrogen",
+        "ammonia",
+        "renewable",
+        "renewables",
+        "electrolysis",
+        "photovoltaic",
+        "photovoltaics",
+        "chemistry",
+        "chemical",
+        "chemicals",
+        "phosphate",
+        "phosphorus"
       ]
     },
     {
@@ -209,6 +251,15 @@
         "phosphate mining",
         "mining waste valorization",
         "waste rock reuse"
+      ],
+      "request_words": [
+        "mining",
+        "mine",
+        "mines",
+        "mineral",
+        "minerals",
+        "geology",
+        "tailings"
       ]
     },
     {
@@ -234,6 +285,15 @@
         "diagnostics",
         "nanobodies",
         "microalgae"
+      ],
+      "request_words": [
+        "health",
+        "healthcare",
+        "biotech",
+        "biotechnology",
+        "biomedical",
+        "medical",
+        "medicine"
       ]
     },
     {
@@ -262,6 +322,14 @@
         "complex systems modeling",
         "cloud computing",
         "supercomputing"
+      ],
+      "request_words": [
+        "ai",
+        "data",
+        "computing",
+        "supercomputing",
+        "machine",
+        "hpc"
       ]
     },
     {
@@ -285,6 +353,13 @@
         "sustainable buildings",
         "land use planning",
         "climate adaptation"
+      ],
+      "request_words": [
+        "city",
+        "cities",
+        "urban",
+        "buildings",
+        "architecture"
       ]
     },
     {
@@ -309,6 +384,14 @@
         "smart manufacturing",
         "construction materials",
         "industrial waste valorization"
+      ],
+      "request_words": [
+        "manufacturing",
+        "aerospace",
+        "metallurgy",
+        "steel",
+        "materials",
+        "industry"
       ]
     }
   ],
@@ -1232,5 +1315,6 @@
         "deep tech venture capital"
       ]
     }
-  ]
+  ],
+  "request_words_rule": "A theme's words are offered to a request whose own words include one of its request_words, or whose sectors include the theme's, unless the request names more than two sectors (then only its own words count)."
 }

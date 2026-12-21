@@ -324,12 +324,16 @@ class QueryGenerator:
             from agents.common import um6p_profile
 
             um6p_terms = um6p_profile.terms_for(
-                [row.get("code") for row in search_sectors if isinstance(row, dict)])
+                [row.get("code") for row in search_sectors if isinstance(row, dict)],
+                " ".join(str(getattr(request, key, "") or "")
+                         for key in ("title", "brief")) if request is not None else "")
             if um6p_terms:
                 prompt_context["um6p_terms"] = list(um6p_terms)
                 prompt_context["um6p_terms_rule"] = (
                     "um6p_terms are the words UM6P (the university GHUS serves) uses for "
-                    "these fields: use them as event title terms where they fit.")
+                    "these fields: use one as an event title term only when it names the "
+                    "requested subject itself or a narrower part of it; never to add a "
+                    "subject the request does not ask for.")
         elif entity_type == "actor" and request is not None:
             from agents.discovery.search.discovery_request import request_actor_queries
 
