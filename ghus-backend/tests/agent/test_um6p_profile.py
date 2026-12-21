@@ -279,3 +279,41 @@ def test_sheet_enrichment_reads_with_the_background_but_not_its_page_fetcher():
     assert um6p_profile.ROLE_TIPS["judge"] in screen["system"][0]["text"]
     fetch = {"system": [{"type": "text", "text": "You fetch web pages for a research pipeline."}]}
     assert cc.with_background(fetch) == fetch
+
+
+# ------------------------------------------------- 21 Dec 2026: the 2026 deck
+
+def test_the_2026_deck_is_the_first_source_and_the_short_deck_is_kept_where_not_repeated():
+    data = um6p_profile.profile()
+    assert [s["key"] for s in data["sources"]] == ["2026", "short"]
+    # The US partner map is only in the short deck; it is kept and marked so.
+    assert all(s.startswith("short ") for s in data["us_partners"]["slides"])
+    assert "Madrid" in data["ecosystem"]["hubs"]["text"]
+    assert "clusters" not in data["ecosystem"] and "divisions" in data["ecosystem"]
+
+
+def test_the_background_carries_the_2026_decks_infrastructure_industry_and_us_companies():
+    text = um6p_profile.context_text()
+    for name in ("Toubkal supercomputer", "AI Movement", "DICE", "Boeing", "Maghreb Steel",
+                 "GroundTruth Analytics", "ARADINOV", "carbon farming", "RUFORUM", "Madrid",
+                 "Advanced manufacturing and materials"):
+        assert name in text, name
+
+
+def test_new_units_count_only_when_distinctive():
+    found = um6p_profile.entity_pattern().search
+    assert found("Trials with ARADINOV in arid land")
+    assert found("Runs on the Toubkal supercomputer")
+    assert found("A GEP-MCI solar pilot")
+    # Names others use too need UM6P or OCP on the same page.
+    for text in ("An Institute of Education Sciences grant", "Part of the AI Movement",
+                 "AgriEdge dashboard", "DICE lab", "our Technology Transfer Office"):
+        assert not found(text), text
+
+
+def test_the_new_needs_are_scored_and_the_new_theme_has_its_own_words():
+    names = um6p_profile.need_names()
+    assert "Industry co-development partner: manufacturing, materials and circular economy" in names
+    assert any(n.startswith("Technology partner for OCP and UM6P soil and plant health") for n in names)
+    assert "advanced metallurgy" in um6p_profile.terms_for((), "Advanced metallurgy labs in Ohio")
+    assert "carbon farming" in um6p_profile.terms_for(("AGRI",), "", limit=20)

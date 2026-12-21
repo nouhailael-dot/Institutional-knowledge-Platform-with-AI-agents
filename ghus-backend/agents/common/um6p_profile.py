@@ -1,4 +1,5 @@
-"""What UM6P needs, as the agents read it (18 Dec 2026, from UM6P's institutional deck).
+"""What UM6P needs, as the agents read it (18 Dec 2026, from UM6P's institutional deck;
+21 Dec 2026: updated from the 2026 institutional deck, see "sources" in the JSON).
 
 ``um6p_profile.json`` holds what the deck gives: UM6P's research themes, the names of
 its units, the kinds of US partner it wants ("needs") and the saved requests that
@@ -193,15 +194,19 @@ def ecosystem_brief() -> str:
     """The deck's description of UM6P and OCP, short and the same for every call."""
     data = profile()
     eco = data.get("ecosystem") or {}
-    partners = (data.get("us_partners") or {}).get("readable") or []
-    lines = [eco[k]["text"] for k in ("ocp", "um6p", "sites", "hubs", "entrepreneurship",
-                                      "networks", "sustainability")
+    us = data.get("us_partners") or {}
+    partners = us.get("readable") or []
+    lines = [eco[k]["text"] for k in ("ocp", "um6p", "infrastructure", "industry", "sites",
+                                      "hubs", "entrepreneurship", "networks", "sustainability")
              if k in eco]
     lines.append("UM6P's research themes and their words: " + _themes_line() + ".")
     lines.append("Distinctive UM6P unit names: " + units_line() + ".")
     if partners:
         lines.append("US universities shown as UM6P partners (logos, kind of link not stated): "
                      + ", ".join(partners) + ".")
+    if us.get("companies"):
+        lines.append("US companies the deck names as partners: " + "; ".join(
+            f"{c['name']} ({c['link']})" for c in us["companies"]) + ".")
     lines.append("What the team looks for in the US: " + "; ".join(
         n["name"] for n in data.get("needs") or ()) + ".")
     return "\n".join(f"- {line}" for line in lines)

@@ -1,59 +1,101 @@
 {
-  "source": "Presentation Institutionnelle Courte ENG.pptx (UM6P Communication, 16 slides, academic year 2026-2027)",
-  "read_on": "2026-12-18",
+  "sources": [
+    {
+      "key": "2026",
+      "file": "EN - Nouvelle Présentation institutionnelle UM6P.pptx",
+      "slides": 24,
+      "data_to": "November 2026",
+      "read_on": "2026-12-21",
+      "note": "Slide references without a prefix are to this deck."
+    },
+    {
+      "key": "short",
+      "file": "Presentation Institutionnelle Courte ENG.pptx",
+      "slides": 16,
+      "read_on": "2026-12-18",
+      "note": "Slide references 'short N'. Kept where the 2026 deck does not repeat it: the OCP slide, the education units, the startup programmes, the US partners map, SIL-CoopLab."
+    }
+  ],
   "status": "Draft from the deck, for GHUS to correct. It guides where the agents look and what they rank first; it is never evidence about a record.",
   "ecosystem": {
     "ocp": {
-      "text": "OCP Group (Office Chérifien des Phosphates, Morocco) is a phosphate and fertilizer group. The deck presents it as phosphorus custodian, soil health partner, farmer-centric player, sustainability champion and science and innovation advocate, with scientific research as its strategic growth lever. Its units include OCP Africa, OCP Nutricrops and the OCP Foundation (the last two from GHUS's approved field definition). OCP launched 1337 (free coding school), YouCode (with Simplon) and The Next Seed; with UM6P it launched a corporate venture capital company.",
+      "text": "OCP Group (Office Chérifien des Phosphates, Morocco) is a phosphate and fertilizer group: phosphorus custodian, soil health partner, farmer-centric, with scientific research as its growth lever. Its units include OCP Africa, OCP Nutricrops and the OCP Foundation (the last two from GHUS's approved field definition). OCP launched 1337, YouCode and The Next Seed, and with UM6P a corporate venture capital company. UM6P-OCP R&D for soil and plant health: a phenotyping platform (1,400 samples at once), AgriEdge digital platforms (smart fertilization, irrigation, yield prediction), an AI and satellite-imagery carbon farming platform, arid-land cropping (ARADINOV, an InnovX subsidiary), an applied research centre for soil health and plant nutrition, phosphoric acid decontamination, haul roads from phosphate waste rock (GSMI), microalgae biostimulants and animal nutrition, and GroundTruth Analytics, a Boston-based AI platform mapping soil fertility and crops for OCP's customized fertilizers.",
       "slides": [
-        2,
-        9,
-        14
+        "7",
+        "short 2",
+        "short 9",
+        "short 14"
       ]
     },
     "um6p": {
-      "text": "UM6P (Université Mohammed VI Polytechnique, University Mohammed VI Polytechnic, Morocco) is OCP's research university, focused on research and innovation for Africa's sustainable development: human capital, rational management of natural resources, sustainable industrialization and agile public policies.",
+      "text": "UM6P (Université Mohammed VI Polytechnique, University Mohammed VI Polytechnic, Morocco) is OCP's research university, with four pillars: research and innovation, socio-economic impact, education, entrepreneurship. Divisions: Science & Technology; Humanities, Economics & Social Sciences; Health; Business & Management. Research also covers phosphorus and derivatives, behavioral sciences, and industrial economy and emerging Africa. 2040 ambition: breakthroughs in AI, health, green energy and sustainable agriculture.",
       "slides": [
-        3,
-        10,
-        11
+        "1",
+        "2",
+        "3",
+        "5",
+        "11",
+        "23",
+        "short 3",
+        "short 10",
+        "short 11"
+      ]
+    },
+    "infrastructure": {
+      "text": "Research infrastructure: CoreLabs (biology, chemistry, physics, materials); AI Movement (a UNESCO Category 2 Centre), the College of Computing and the Toubkal supercomputer; Green Energy Park (Africa's first energy transition platform; 660 kW hydrogen pilot, multi-technology electrolysis); DICE, the Digital & IT Center of Excellence (Oracle Labs, Industry 4.0 testbeds, smart manufacturing); the Technology Transfer Office; the Agricultural Innovation and Technology Transfer Center; the Experimental Farm (Benguerir and Errachidia).",
+      "slides": [
+        "6"
+      ]
+    },
+    "industry": {
+      "text": "Co-development with industry: LAPROPHAN (camelid nanobodies, cosmetic and medical), Maghreb Steel (advanced metallurgy, sustainable steel), Boeing (aerospace, advanced manufacturing to industrial qualification), LafargeHolcim (phosphate co-products for construction), Suez (agricultural and industrial waste valorization), Microsoft (Azure training, sovereign cloud, entrepreneurship programmes); also a joint AI lab for materials science and industrial chemistry, the DAUMTECH agritech joint venture (2024) and an AI lab for cloud computing and machine learning on campus.",
+      "slides": [
+        "8"
       ]
     },
     "sites": {
-      "text": "Benguerir (central campus: applied research, exact sciences; Green Energy Park, experimental farm and mine, PHENO-MA, CoreLabs, Atlas Cloud Services), Rabat (FGSES, AI Research Center, Africa Business School), Laayoune (ASARI, agriculture), Mazagan (chemistry research and start-up incubation), Casablanca/Nouaceur (innovation and startups; aeronautics research).",
+      "text": "Sites: Benguerir (central campus; Green Energy Park, experimental farm and mine, PHENO-MA, CoreLabs, Atlas Cloud Services), Rabat (FGSES, AI Research Center, Africa Business School), Laayoune (ASARI), Mazagan (chemistry research, start-up incubation), Casablanca/Nouaceur (innovation, startups, aeronautics research), Errachidia (experimental farm); 1337 and YouCode campuses in Khouribga, Tétouan, Youssoufia, Safi, Nador and Fez.",
       "slides": [
-        5,
-        6
+        "6",
+        "20",
+        "short 5",
+        "short 6"
       ]
     },
     "hubs": {
-      "text": "International branches: Paris (research, executive education, entrepreneurship), Montreal (September 2024, North America) and New York (September 2025: research excellence, executive education, entrepreneurship). Digital Farming School in Yamoussoukro with INP-HB and OCP Africa.",
+      "text": "Global hubs in Paris, Montreal, New York and Madrid (partnerships, research collaboration, executive education, innovation); New York opened September 2025 (research, executive education, entrepreneurship). Digital Farming School in Yamoussoukro, Côte d'Ivoire.",
       "slides": [
-        7
+        "20",
+        "short 7"
       ]
     },
-    "clusters": {
-      "text": "Four clusters: Science & Technology; Humanities, Economics & Social Sciences; Health; Business & Management.",
+    "divisions": {
+      "text": "Four divisions (formerly clusters): Science & Technology; Humanities, Economics & Social Sciences; Health; Business & Management.",
       "slides": [
-        8
+        "11",
+        "short 8"
       ]
     },
     "networks": {
-      "text": "50+ partners in 20 African countries; first North African member of the Alliance of African Research Universities; member of several African university networks.",
+      "text": "300+ partnerships; 50+ partners in 20 African countries; member of RUFORUM, ARUA (first North African member) and ACE Impact; Mastercard Foundation Scholars Program; Green Energy Park Morocco-Côte d'Ivoire (GEP-MCI); the Excellence in Africa initiative (since 2020); 14 joint projects across water, climate, phosphate, agriculture and renewables.",
       "slides": [
-        13
+        "21",
+        "22",
+        "short 13"
       ]
     },
     "entrepreneurship": {
-      "text": "From pre-incubation to venture building: Filaha Innovation (agtech), U-founders (deep tech, surface tech), Plug & Play by UM6P (smart cities), African Youth Climate Hub (climate), The Next Seed (OCP companies), Explorer (with MIT Sandbox), 1337 Labs (tech), AgriFood Tech (with IAV; foodtech, agtech), InnovX (OCP and beyond businesses), Moroccan Retail Tech Builder; a UM6P-OCP corporate venture capital company and the UM6P investment fund.",
+      "text": "Entrepreneurship: 23 programmes from ideation to acceleration (140 startups funded, 10 spin-offs in five years), including Filaha Innovation (agtech), U-founders (deep tech), Plug & Play by UM6P (smart cities), African Youth Climate Hub (climate), The Next Seed (OCP companies), Explorer (with MIT Sandbox), 1337 Labs (tech), AgriFood Tech (with IAV), InnovX, Moroccan Retail Tech Builder; a UM6P-OCP corporate venture capital company and the UM6P investment fund.",
       "slides": [
-        14
+        "16",
+        "short 14"
       ]
     },
     "sustainability": {
-      "text": "Sustainability and integrated local development are at the core of UM6P; SIL-CoopLab works on entrepreneurship, employability, digital inclusion, the social and solidarity economy, cultural and creative industries, rural development and nutritional security.",
+      "text": "Local development: SIL-CoopLab (entrepreneurship, employability, digital inclusion, social and solidarity economy, creative industries, rural development, nutritional security); support for cooperatives, artisans and women's income-generating activities.",
       "slides": [
-        15
+        "18",
+        "short 15"
       ]
     }
   },
@@ -65,8 +107,10 @@
         "AGRI"
       ],
       "slides": [
-        2,
-        3
+        "5",
+        "7",
+        "short 2",
+        "short 3"
       ],
       "deck_topics": [
         "Water, Agriculture & Environment",
@@ -80,7 +124,12 @@
         "precision agriculture",
         "digital farming",
         "crop phenotyping",
-        "food security"
+        "food security",
+        "biostimulants",
+        "carbon farming",
+        "smart fertilization",
+        "soil fertility mapping",
+        "arid-land agriculture"
       ]
     },
     {
@@ -90,7 +139,8 @@
         "WATER"
       ],
       "slides": [
-        3
+        "5",
+        "short 3"
       ],
       "deck_topics": [
         "Water, Agriculture & Environment"
@@ -112,14 +162,18 @@
         "CHEMISTRY"
       ],
       "slides": [
-        3,
-        5,
-        6
+        "5",
+        "6",
+        "7",
+        "short 3",
+        "short 5",
+        "short 6"
       ],
       "deck_topics": [
         "Renewable Energy",
         "Industrial & Chemical Engineering",
-        "Chemical and Bio-chemical / Green Process Engineering"
+        "Chemical and Bio-chemical / Green Process Engineering",
+        "Phosphorus & Derivatives"
       ],
       "vocabulary": [
         "solar energy testing",
@@ -127,7 +181,9 @@
         "green ammonia",
         "energy storage",
         "green process engineering",
-        "phosphate chemistry"
+        "phosphate chemistry",
+        "water electrolysis",
+        "phosphoric acid purification"
       ]
     },
     {
@@ -137,8 +193,10 @@
         "MINING"
       ],
       "slides": [
-        3,
-        5
+        "5",
+        "7",
+        "short 3",
+        "short 5"
       ],
       "deck_topics": [
         "Geology and Sustainable mining"
@@ -148,7 +206,9 @@
         "mineral processing",
         "critical minerals",
         "mine tailings",
-        "phosphate mining"
+        "phosphate mining",
+        "mining waste valorization",
+        "waste rock reuse"
       ]
     },
     {
@@ -158,8 +218,10 @@
         "HEALTH"
       ],
       "slides": [
-        3,
-        8
+        "5",
+        "8",
+        "short 3",
+        "short 8"
       ],
       "deck_topics": [
         "Biotechnology & Biomedical Engineering",
@@ -169,7 +231,9 @@
         "biotechnology",
         "biomedical engineering",
         "medical devices",
-        "diagnostics"
+        "diagnostics",
+        "nanobodies",
+        "microalgae"
       ]
     },
     {
@@ -179,9 +243,12 @@
         "AI"
       ],
       "slides": [
-        3,
-        5,
-        6
+        "5",
+        "6",
+        "8",
+        "short 3",
+        "short 5",
+        "short 6"
       ],
       "deck_topics": [
         "Modeling, Data Sciences & Artificial Intelligence",
@@ -192,7 +259,9 @@
         "data science",
         "high-performance computing",
         "AI for agriculture",
-        "complex systems modeling"
+        "complex systems modeling",
+        "cloud computing",
+        "supercomputing"
       ]
     },
     {
@@ -202,9 +271,10 @@
         "SUSTAIN"
       ],
       "slides": [
-        3,
-        14,
-        15
+        "5",
+        "short 3",
+        "short 14",
+        "short 15"
       ],
       "deck_topics": [
         "Architecture, Urban Planning & Land Use"
@@ -216,6 +286,30 @@
         "land use planning",
         "climate adaptation"
       ]
+    },
+    {
+      "key": "manufacturing_materials",
+      "name": "Advanced manufacturing and materials",
+      "sector_codes": [],
+      "slides": [
+        "6",
+        "8"
+      ],
+      "deck_topics": [
+        "Co-Developing Scalable Solutions with Strategic Partners",
+        "Industrial & Chemical Engineering"
+      ],
+      "vocabulary": [
+        "advanced manufacturing",
+        "aerospace manufacturing",
+        "advanced metallurgy",
+        "sustainable steel",
+        "materials science",
+        "Industry 4.0",
+        "smart manufacturing",
+        "construction materials",
+        "industrial waste valorization"
+      ]
     }
   ],
   "units": [
@@ -223,7 +317,9 @@
       "name": "Green Energy Park",
       "kind": "platform",
       "slides": [
-        5
+        "6",
+        "21",
+        "short 5"
       ],
       "recognised": true
     },
@@ -234,7 +330,7 @@
       ],
       "kind": "platform",
       "slides": [
-        5
+        "short 5"
       ],
       "recognised": true
     },
@@ -242,7 +338,8 @@
       "name": "CoreLabs",
       "kind": "platform",
       "slides": [
-        5
+        "6",
+        "short 5"
       ],
       "recognised": false
     },
@@ -250,7 +347,8 @@
       "name": "Atlas Cloud Services",
       "kind": "platform",
       "slides": [
-        5
+        "6",
+        "short 5"
       ],
       "recognised": true
     },
@@ -258,15 +356,17 @@
       "name": "Experimental farm",
       "kind": "platform",
       "slides": [
-        5
+        "6",
+        "short 5"
       ],
-      "recognised": false
+      "recognised": false,
+      "note": "Benguerir and Errachidia (2026 deck)."
     },
     {
       "name": "Experimental mine",
       "kind": "platform",
       "slides": [
-        5
+        "short 5"
       ],
       "recognised": false
     },
@@ -277,7 +377,8 @@
       ],
       "kind": "institute",
       "slides": [
-        6
+        "20",
+        "short 6"
       ],
       "recognised": true,
       "recognised_aliases": false
@@ -286,7 +387,7 @@
       "name": "AI Research Center",
       "kind": "centre",
       "slides": [
-        6
+        "short 6"
       ],
       "recognised": false
     },
@@ -294,8 +395,9 @@
       "name": "Africa Business School",
       "kind": "school",
       "slides": [
-        6,
-        8
+        "11",
+        "short 6",
+        "short 8"
       ],
       "recognised": true
     },
@@ -303,7 +405,9 @@
       "name": "College of Computing",
       "kind": "school",
       "slides": [
-        8
+        "6",
+        "11",
+        "short 8"
       ],
       "recognised": false
     },
@@ -314,7 +418,8 @@
       ],
       "kind": "school",
       "slides": [
-        8
+        "11",
+        "short 8"
       ],
       "recognised": false
     },
@@ -325,7 +430,9 @@
       ],
       "kind": "school",
       "slides": [
-        8
+        "6",
+        "11",
+        "short 8"
       ],
       "recognised": false
     },
@@ -337,7 +444,9 @@
       ],
       "kind": "institute",
       "slides": [
-        8
+        "7",
+        "11",
+        "short 8"
       ],
       "recognised": true,
       "recognised_aliases": false
@@ -349,7 +458,8 @@
       ],
       "kind": "school",
       "slides": [
-        8
+        "11",
+        "short 8"
       ],
       "recognised": false
     },
@@ -360,7 +470,8 @@
       ],
       "kind": "school",
       "slides": [
-        8
+        "11",
+        "short 8"
       ],
       "recognised": false
     },
@@ -371,18 +482,21 @@
       ],
       "kind": "school",
       "slides": [
-        8
+        "11",
+        "short 8"
       ],
       "recognised": true
     },
     {
       "name": "School of Architecture, Planning and Design",
       "aliases": [
-        "SAPD"
+        "SAPD",
+        "SAP+D"
       ],
       "kind": "school",
       "slides": [
-        8
+        "11",
+        "short 8"
       ],
       "recognised": false
     },
@@ -393,8 +507,9 @@
       ],
       "kind": "school",
       "slides": [
-        6,
-        8
+        "11",
+        "short 6",
+        "short 8"
       ],
       "recognised": true
     },
@@ -405,7 +520,8 @@
       ],
       "kind": "school",
       "slides": [
-        8
+        "11",
+        "short 8"
       ],
       "recognised": false
     },
@@ -413,7 +529,8 @@
       "name": "Story School",
       "kind": "school",
       "slides": [
-        8
+        "11",
+        "short 8"
       ],
       "recognised": false
     },
@@ -424,7 +541,8 @@
       ],
       "kind": "school",
       "slides": [
-        8
+        "11",
+        "short 8"
       ],
       "recognised": false
     },
@@ -435,7 +553,8 @@
       ],
       "kind": "school",
       "slides": [
-        8
+        "11",
+        "short 8"
       ],
       "recognised": false
     },
@@ -446,7 +565,8 @@
       ],
       "kind": "school",
       "slides": [
-        8
+        "11",
+        "short 8"
       ],
       "recognised": false
     },
@@ -457,7 +577,9 @@
       ],
       "kind": "school",
       "slides": [
-        8
+        "11",
+        "12",
+        "short 8"
       ],
       "recognised": false
     },
@@ -471,8 +593,10 @@
       ],
       "kind": "education",
       "slides": [
-        6,
-        9
+        "12",
+        "20",
+        "short 6",
+        "short 9"
       ],
       "recognised": false,
       "recognised_aliases": true
@@ -481,7 +605,7 @@
       "name": "1337 Labs",
       "kind": "programme",
       "slides": [
-        14
+        "short 14"
       ],
       "recognised": true
     },
@@ -489,8 +613,10 @@
       "name": "YouCode",
       "kind": "education",
       "slides": [
-        6,
-        9
+        "12",
+        "20",
+        "short 6",
+        "short 9"
       ],
       "recognised": true
     },
@@ -502,7 +628,7 @@
       ],
       "kind": "education",
       "slides": [
-        9
+        "short 9"
       ],
       "recognised": true
     },
@@ -510,7 +636,7 @@
       "name": "TechniX",
       "kind": "education",
       "slides": [
-        9
+        "short 9"
       ],
       "recognised": false
     },
@@ -518,7 +644,8 @@
       "name": "Cultur.Ed",
       "kind": "education",
       "slides": [
-        9
+        "12",
+        "short 9"
       ],
       "recognised": false
     },
@@ -526,7 +653,7 @@
       "name": "Digital Learning Lab",
       "kind": "education",
       "slides": [
-        9
+        "short 9"
       ],
       "recognised": false
     },
@@ -534,7 +661,8 @@
       "name": "Digital Farming School",
       "kind": "education",
       "slides": [
-        7
+        "20",
+        "short 7"
       ],
       "recognised": true
     },
@@ -542,7 +670,7 @@
       "name": "Filaha Innovation",
       "kind": "programme",
       "slides": [
-        14
+        "short 14"
       ],
       "recognised": true
     },
@@ -550,7 +678,7 @@
       "name": "U-founders",
       "kind": "programme",
       "slides": [
-        14
+        "short 14"
       ],
       "recognised": false
     },
@@ -558,7 +686,7 @@
       "name": "Plug & Play (by UM6P)",
       "kind": "programme",
       "slides": [
-        14
+        "short 14"
       ],
       "recognised": false
     },
@@ -566,7 +694,7 @@
       "name": "African Youth Climate Hub",
       "kind": "programme",
       "slides": [
-        14
+        "short 14"
       ],
       "recognised": true
     },
@@ -574,7 +702,7 @@
       "name": "The Next Seed",
       "kind": "programme",
       "slides": [
-        14
+        "short 14"
       ],
       "recognised": false
     },
@@ -582,7 +710,7 @@
       "name": "Explorer (with MIT Sandbox)",
       "kind": "programme",
       "slides": [
-        14
+        "short 14"
       ],
       "recognised": false
     },
@@ -590,7 +718,7 @@
       "name": "AgriFood Tech (with IAV)",
       "kind": "programme",
       "slides": [
-        14
+        "short 14"
       ],
       "recognised": false
     },
@@ -598,7 +726,8 @@
       "name": "InnovX",
       "kind": "programme",
       "slides": [
-        14
+        "7",
+        "short 14"
       ],
       "recognised": true
     },
@@ -609,7 +738,7 @@
       ],
       "kind": "programme",
       "slides": [
-        14
+        "short 14"
       ],
       "recognised": true,
       "recognised_aliases": false
@@ -621,12 +750,111 @@
       ],
       "kind": "programme",
       "slides": [
-        15
+        "short 15"
       ],
       "recognised": true
+    },
+    {
+      "name": "AI Movement",
+      "kind": "centre",
+      "note": "UNESCO Category 2 Centre",
+      "slides": [
+        "6"
+      ],
+      "recognised": false
+    },
+    {
+      "name": "Toubkal supercomputer",
+      "kind": "platform",
+      "slides": [
+        "6"
+      ],
+      "recognised": true
+    },
+    {
+      "name": "Digital & IT Center of Excellence",
+      "aliases": [
+        "Digital Innovation Center of Excellence",
+        "DICE"
+      ],
+      "kind": "centre",
+      "slides": [
+        "6"
+      ],
+      "recognised": false
+    },
+    {
+      "name": "Technology Transfer Office",
+      "kind": "centre",
+      "slides": [
+        "6"
+      ],
+      "recognised": false
+    },
+    {
+      "name": "Agricultural Innovation and Technology Transfer Center",
+      "kind": "centre",
+      "slides": [
+        "6"
+      ],
+      "recognised": false
+    },
+    {
+      "name": "Applied Research Center for Soil Health & Plant Nutrition",
+      "kind": "centre",
+      "slides": [
+        "7"
+      ],
+      "recognised": false
+    },
+    {
+      "name": "AgriEdge",
+      "kind": "platform",
+      "note": "digital precision-agriculture platforms with OCP",
+      "slides": [
+        "7"
+      ],
+      "recognised": false
+    },
+    {
+      "name": "ARADINOV",
+      "kind": "company",
+      "note": "InnovX subsidiary: arid-land cropping systems",
+      "slides": [
+        "7"
+      ],
+      "recognised": true
+    },
+    {
+      "name": "Green Energy Park Morocco-Côte d'Ivoire",
+      "aliases": [
+        "GEP-MCI"
+      ],
+      "kind": "platform",
+      "slides": [
+        "21"
+      ],
+      "recognised": true
+    },
+    {
+      "name": "Institute of Education Sciences",
+      "kind": "institute",
+      "note": "Not to be confused with the US Department of Education's IES.",
+      "slides": [
+        "11"
+      ],
+      "recognised": false
+    },
+    {
+      "name": "Executive Education in Science, Technology & Health",
+      "kind": "school",
+      "slides": [
+        "11"
+      ],
+      "recognised": false
     }
   ],
-  "unit_rule": "Names marked recognised are distinctive enough that a page naming one alone shows a UM6P unit. The others (CoreLabs, Story School, U-founders, Plug & Play, The Next Seed, TechniX, the colleges' short forms) are names other organisations use too: they count only on a page that also names UM6P or OCP.",
+  "unit_rule": "Names marked recognised are distinctive enough that a page naming one alone shows a UM6P unit. The others (CoreLabs, AI Movement, DICE, AgriEdge, the Technology Transfer Office, the Institute of Education Sciences, Story School, U-founders, Plug & Play, The Next Seed, TechniX, the colleges' short forms) are names other organisations use too: they count only on a page that also names UM6P or OCP.",
   "us_partners": {
     "readable": [
       "UC Davis",
@@ -639,9 +867,32 @@
       "Arizona State University",
       "Texas A&M"
     ],
-    "note": "Slide 12 shows logos only, not the kind of link; about five more US logos are too small to read. A lead list, never evidence.",
+    "note": "The short deck's slide 12 shows logos only, not the kind of link; about five more US logos are too small to read. The 2026 deck has no US map. A lead list, never evidence.",
     "slides": [
-      12
+      "short 12"
+    ],
+    "companies": [
+      {
+        "name": "Boeing",
+        "link": "aerospace co-development, advanced manufacturing to industrial qualification",
+        "slides": [
+          "8"
+        ]
+      },
+      {
+        "name": "Microsoft",
+        "link": "Azure-based training, sovereign cloud services, entrepreneurship programmes",
+        "slides": [
+          "8"
+        ]
+      },
+      {
+        "name": "GroundTruth Analytics",
+        "link": "Boston-based AI platform built for OCP's soil fertility and crop mapping",
+        "slides": [
+          "7"
+        ]
+      }
     ]
   },
   "needs": [
@@ -651,12 +902,15 @@
       "themes": [
         "agri_food"
       ],
-      "for": "CAES, ASARI, the experimental farm and PHENO-MA; OCP as soil health partner",
+      "for": "CAES, ASARI, the Experimental Farm, the phenotyping platform, the applied research centre for soil health and plant nutrition and the carbon farming platform; OCP as soil health partner",
       "slides": [
-        2,
-        3,
-        5,
-        6
+        "5",
+        "6",
+        "7",
+        "short 2",
+        "short 3",
+        "short 5",
+        "short 6"
       ]
     },
     {
@@ -667,7 +921,9 @@
       ],
       "for": "UM6P's water, agriculture and environment research",
       "slides": [
-        3
+        "5",
+        "22",
+        "short 3"
       ]
     },
     {
@@ -676,11 +932,14 @@
       "themes": [
         "energy_industry"
       ],
-      "for": "Green Energy Park, CCSE and the Mazagan chemistry research centre",
+      "for": "Green Energy Park (hydrogen and electrolysis), CCSE, the Mazagan chemistry research centre and the phosphoric acid work",
       "slides": [
-        3,
-        5,
-        6
+        "5",
+        "6",
+        "7",
+        "short 3",
+        "short 5",
+        "short 6"
       ]
     },
     {
@@ -689,11 +948,14 @@
       "themes": [
         "mining"
       ],
-      "for": "GSMI and the experimental mine",
+      "for": "GSMI (including mining waste valorization) and the experimental mine",
       "slides": [
-        3,
-        5,
-        8
+        "5",
+        "7",
+        "11",
+        "short 3",
+        "short 5",
+        "short 8"
       ]
     },
     {
@@ -702,10 +964,13 @@
       "themes": [
         "health_biotech"
       ],
-      "for": "the Faculty of Medical Sciences and the Health cluster",
+      "for": "the Faculty of Medical Sciences and the Health division",
       "slides": [
-        3,
-        8
+        "5",
+        "8",
+        "11",
+        "short 3",
+        "short 8"
       ]
     },
     {
@@ -714,11 +979,14 @@
       "themes": [
         "data_ai"
       ],
-      "for": "the College of Computing, the AI Research Center and Atlas Cloud Services",
+      "for": "AI Movement, the College of Computing, the Toubkal supercomputer, DICE and Atlas Cloud Services",
       "slides": [
-        3,
-        5,
-        6
+        "5",
+        "6",
+        "8",
+        "short 3",
+        "short 5",
+        "short 6"
       ]
     },
     {
@@ -729,7 +997,8 @@
       ],
       "for": "Filaha Innovation and AgriFood Tech",
       "slides": [
-        14
+        "16",
+        "short 14"
       ]
     },
     {
@@ -743,7 +1012,8 @@
       ],
       "for": "U-founders",
       "slides": [
-        14
+        "16",
+        "short 14"
       ]
     },
     {
@@ -756,7 +1026,8 @@
       ],
       "for": "the African Youth Climate Hub",
       "slides": [
-        14
+        "16",
+        "short 14"
       ]
     },
     {
@@ -767,7 +1038,8 @@
       ],
       "for": "Plug & Play by UM6P",
       "slides": [
-        14
+        "16",
+        "short 14"
       ]
     },
     {
@@ -780,20 +1052,23 @@
         "data_ai",
         "health_biotech",
         "water",
-        "cities_land"
+        "cities_land",
+        "manufacturing_materials"
       ],
       "for": "the UM6P and OCP corporate venture capital company and the UM6P investment fund",
       "slides": [
-        14
+        "16",
+        "short 14"
       ]
     },
     {
       "name": "Executive education or entrepreneurship partner for UM6P New York",
       "kind": "education",
       "themes": [],
-      "for": "UM6P's New York branch (research, executive education, entrepreneurship)",
+      "for": "UM6P's New York hub (research, executive education, entrepreneurship) and Executive Education in Science, Technology & Health",
       "slides": [
-        7
+        "20",
+        "short 7"
       ]
     },
     {
@@ -802,9 +1077,36 @@
       "themes": [
         "agri_food"
       ],
-      "for": "SIL-CoopLab's six axes, including rural development and nutritional security",
+      "for": "SIL-CoopLab and UM6P's cooperative, artisan and women's income programmes, including rural development and nutritional security",
       "slides": [
-        15
+        "18",
+        "short 15"
+      ]
+    },
+    {
+      "name": "Industry co-development partner: manufacturing, materials and circular economy",
+      "kind": "industry_partner",
+      "themes": [
+        "manufacturing_materials",
+        "energy_industry",
+        "mining"
+      ],
+      "for": "UM6P's joint R&D with industry (as with Boeing, Maghreb Steel, LafargeHolcim, Suez and Microsoft) and DICE's Industry 4.0 testbeds",
+      "slides": [
+        "6",
+        "8"
+      ]
+    },
+    {
+      "name": "Technology partner for OCP and UM6P soil and plant health (digital farming, carbon farming, biostimulants)",
+      "kind": "technology_partner",
+      "themes": [
+        "agri_food",
+        "data_ai"
+      ],
+      "for": "the UM6P-OCP R&D on soil and plant health: AgriEdge platforms, the carbon farming platform, biostimulants (as with GroundTruth Analytics, Boston)",
+      "slides": [
+        "7"
       ]
     }
   ],
@@ -836,6 +1138,20 @@
         "plant nutrition research",
         "sustainable agriculture research",
         "crop phenotyping"
+      ]
+    },
+    {
+      "title": "UM6P need: digital agriculture and carbon farming technology",
+      "need": "Technology partner for OCP and UM6P soil and plant health (digital farming, carbon farming, biostimulants)",
+      "sector_codes": [
+        "AGRI"
+      ],
+      "focus_terms": [
+        "soil fertility mapping",
+        "carbon farming platform",
+        "precision fertilization software",
+        "satellite imagery for agriculture",
+        "biostimulants"
       ]
     },
     {
