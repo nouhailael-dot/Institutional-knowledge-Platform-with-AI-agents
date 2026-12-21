@@ -86,12 +86,15 @@ def call_claude(model: str, system: str, user: str, max_tokens: int = 500,
     """Call Claude with typed-exception retries. Returns text, or None on failure."""
     for attempt in range(max_retries):
         try:
+            from agents.common import um6p_profile
             from agents.common.claude_models import apply_model_rules, declined
 
+            # 21 Dec 2026: the enrichment scripts read with the UM6P / OCP background
+            # too, as every other agent does (agents/common/um6p_profile).
             response = get_client().messages.create(**apply_model_rules(dict(
                 model=model,
                 max_tokens=max_tokens,
-                system=system,
+                system=um6p_profile.with_context(system, "read"),
                 messages=[{"role": "user", "content": user}],
             )))
             if tracker:

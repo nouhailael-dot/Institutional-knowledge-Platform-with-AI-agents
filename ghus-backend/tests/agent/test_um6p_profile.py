@@ -343,3 +343,27 @@ def test_the_topic_step_uses_a_um6p_word_only_for_the_requested_subject():
     from agents.discovery.search import request_topics
 
     assert "never add a subject the request does not ask for" in request_topics._SYSTEM
+
+
+def test_the_older_enrichment_scripts_read_with_the_background_too(monkeypatch):
+    from src.ai import client as ai_client
+
+    sent = {}
+
+    class _Resp:
+        content, stop_reason = [], "end_turn"
+
+        class usage:
+            input_tokens = output_tokens = 0
+
+    class _Client:
+        class messages:
+            @staticmethod
+            def create(**kwargs):
+                sent.update(kwargs)
+                return _Resp()
+
+    monkeypatch.setattr(ai_client, "get_client", lambda: _Client())
+    ai_client.call_claude("claude-haiku-5-5", "own rules", "u")
+    assert sent["system"].startswith(um6p_profile.CONTEXT_HEADER)
+    assert sent["system"].endswith("own rules")
