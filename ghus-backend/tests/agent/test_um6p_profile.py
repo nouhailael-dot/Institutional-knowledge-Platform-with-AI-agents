@@ -154,10 +154,13 @@ def test_the_topic_step_gets_um6ps_words_for_the_field_only_when_it_is_one_of_it
     assert "um6p_terms" not in json.loads(client.calls[0]["user"])
 
 
-def test_terms_follow_the_sector_or_the_words_of_the_request():
-    assert "green hydrogen" in um6p_profile.terms_for(["ENERGY"])
+def test_terms_follow_the_words_of_the_request_never_its_sector_alone():
+    assert "green hydrogen" in um6p_profile.terms_for(["ENERGY"], "Green hydrogen researchers")
     assert "desalination" in um6p_profile.terms_for([], "companies doing desalination")
     assert um6p_profile.terms_for(["FINANCE"], "community banks") == ()
+    # 22 Dec 2026 test: words given by field widened the subject.
+    assert um6p_profile.terms_for(["ENERGY"]) == ()
+    assert um6p_profile.terms_for(["SUSTAIN"], "Edtech conferences in the northeast") == ()
 
 
 # ------------------------------------------------------------ 4. fit to UM6P
@@ -316,7 +319,8 @@ def test_the_new_needs_are_scored_and_the_new_theme_has_its_own_words():
     assert "Industry co-development partner: manufacturing, materials and circular economy" in names
     assert any(n.startswith("Technology partner for OCP and UM6P soil and plant health") for n in names)
     assert "advanced metallurgy" in um6p_profile.terms_for((), "Advanced metallurgy labs in Ohio")
-    assert "carbon farming" in um6p_profile.terms_for(("AGRI",), "", limit=20)
+    assert "carbon farming" in um6p_profile.terms_for(("AGRI",), "Agriculture organizations",
+                                                     limit=20)
 
 
 # ------------------------------------------- 21 Dec 2026: words follow the request
@@ -367,3 +371,24 @@ def test_the_older_enrichment_scripts_read_with_the_background_too(monkeypatch):
     ai_client.call_claude("claude-haiku-5-5", "own rules", "u")
     assert sent["system"].startswith(um6p_profile.CONTEXT_HEADER)
     assert sent["system"].endswith("own rules")
+
+
+# ------------------------------------- 22 Dec 2026: an AI request keeps to AI
+
+def test_an_ai_request_gets_no_field_words_that_widen_it():
+    # Found by the paid with/without test: these planned medical devices and
+    # data-science training courses.
+    assert um6p_profile.terms_for(("HEALTH",), "AI in healthcare research centers in Massachusetts") == ()
+    assert um6p_profile.terms_for(("AI",), "AI in Education organizations") == ()
+    assert um6p_profile.terms_for(("AI",), "Machine learning companies in Boston") == ()
+
+
+def test_an_ai_request_in_a_field_gets_um6ps_ai_term_for_that_field():
+    assert um6p_profile.terms_for(("AGRI", "AI"), "AI in agriculture startups in California") == (
+        "AI for agriculture",)
+    assert um6p_profile.terms_for((), "Artificial intelligence for agriculture labs") == (
+        "AI for agriculture",)
+
+
+def test_battery_requests_keep_their_energy_words_without_the_sector():
+    assert um6p_profile.terms_for((), "Advanced battery storage companies")[0] == "energy storage"

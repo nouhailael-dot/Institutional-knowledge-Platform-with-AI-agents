@@ -213,6 +213,8 @@
       ],
       "request_words": [
         "energy",
+        "battery",
+        "batteries",
         "solar",
         "hydrogen",
         "ammonia",
@@ -1316,5 +1318,5 @@
       ]
     }
   ],
-  "request_words_rule": "A theme's words are offered to a request whose own words include one of its request_words, or whose sectors include the theme's, unless the request names more than two sectors (then only its own words count)."
+  "request_words_rule": "A theme's words are offered only to a request whose own words name it: one of its request_words or one of its terms; its sectors alone never count. A request about AI gets only terms that are AI in a field it names (AI for agriculture), else none (22 Dec 2026 test)."
 }

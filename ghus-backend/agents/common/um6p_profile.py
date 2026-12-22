@@ -85,32 +85,45 @@ def _words(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", (text or "").casefold()))
 
 
-def terms_for(sector_codes=(), text: str = "", limit: int = 8) -> tuple[str, ...]:
-    """UM6P's words for the fields a request names. Empty when the request is outside
-    every theme.
+# Words that make a request one about AI, and words a term may share with the request
+# without naming its field.
+_AI_WORDS = {"ai", "artificial", "intelligence", "machine", "learning", "ml"}
+_LINK_WORDS = {"for", "in", "of", "and", "the", "a"}
 
-    A theme counts when the request's own words include one of its ``request_words``,
-    or its sectors include the theme's - unless the request names more than two
-    sectors, which says nothing about its subject (21 Dec 2026: "solar energy
-    professors" in every sector was offered soil and fertilizer words). Themes the
-    request's words name come first, and inside a theme the words sharing a word with
-    the request come first."""
-    codes = {str(c).upper() for c in sector_codes or ()}
-    broad = len(codes) > 2
+
+def _is_ai(words: set[str]) -> bool:
+    return "ai" in words or "ml" in words or {"artificial", "intelligence"} <= words or \
+        {"machine", "learning"} <= words
+
+
+def terms_for(sector_codes=(), text: str = "", limit: int = 8) -> tuple[str, ...]:
+    """UM6P's words for the subject a request names. Empty when it names none.
+
+    A theme counts only when the request's own words name it: one of its
+    ``request_words``, or one of its terms. Its sectors alone never count (22 Dec 2026
+    test: words given by field widened the subject), so ``sector_codes`` is no longer
+    read; callers still pass it.
+
+    A request about AI is about AI itself or AI in a field, so a field's words widen it
+    (22 Dec 2026 test: "AI in healthcare" planned medical devices, "AI in Education"
+    data-science training courses). It gets only the terms that are AI in a field it
+    names ("AI for agriculture" for AI in agriculture), else none.
+
+    Themes in UM6P's order; inside a theme the words sharing a word with the request
+    come first."""
+    del sector_codes  # kept in the signature for callers; see above
     said = _words(text)
     low = (text or "").casefold()
-    named, by_sector = [], []
+    if _is_ai(said):
+        out = [term for theme in themes() for term in theme.get("vocabulary") or ()
+               if _is_ai(_words(term)) and (_words(term) - _AI_WORDS - _LINK_WORDS) & said]
+        return tuple(dict.fromkeys(out))[:limit]
+    out = []
     for theme in themes():
         vocab = list(theme.get("vocabulary") or ())
         if said & {w.casefold() for w in theme.get("request_words") or ()} or \
                 any(term.casefold() in low for term in vocab):
-            named.append(theme)
-        elif not broad and codes & {c.upper() for c in theme.get("sector_codes") or ()}:
-            by_sector.append(theme)
-    out: list[str] = []
-    for theme in named + by_sector:
-        vocab = list(theme.get("vocabulary") or ())
-        out.extend(sorted(vocab, key=lambda term: not (_words(term) & said)))
+            out.extend(sorted(vocab, key=lambda term: not (_words(term) & said)))
     return tuple(dict.fromkeys(out))[:limit]
 
 
