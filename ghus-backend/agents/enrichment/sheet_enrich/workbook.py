@@ -8,12 +8,14 @@ from typing import Any
 import openpyxl
 from openpyxl.styles import Font, PatternFill
 
-from .catalog import Catalog
-from .pipeline import Decision, OrgState, blank, org_key
+from .catalog import DERIVED, NEVER_FILLED, Catalog
+from .pipeline import Decision, OrgState, blank, final_values, org_key
+from .reconcile import Issue, admission
 
 FILLED = PatternFill("solid", fgColor="E2EFDA")  # light green: written by the agent
-REPORT_SHEETS = ("AI screening", "AI evidence", "AI proposed changes", "AI review",
-                 "AI not written", "AI completeness", "AI run cost")
+REPORT_SHEETS = ("AI screening", "AI admission", "AI evidence", "AI provenance",
+                 "AI proposed changes", "AI review", "AI reconciliation", "AI not written",
+                 "AI completeness", "AI run cost")
 
 
 def read_orgs(path: Path, sheet: str = "Organizations",
@@ -57,8 +59,36 @@ def expected_keys(catalog: Catalog, state: OrgState, category_label: str) -> lis
     return [k for k in keys if k not in NOT_EXPECTED]
 
 
+def provenance(state: OrgState, decisions: list[Decision]) -> list[list[Any]]:
+    """Where each value of the final row comes from: one line per filled field.
+
+    A value the agent did not touch is the sheet's own, and is said to be unverified unless
+    this run found the same value on a page: nothing is called verified that was not."""
+    by_key = {d.key: d for d in decisions if d.status in ("written", "added", "same")}
+    out = []
+    for key, value in final_values(state, decisions).items():
+        if blank(value) or key in NEVER_FILLED:
+            continue
+        d = by_key.get(key)
+        if d is None:
+            basis = "sheet value, not verified by this run"
+        elif key in DERIVED:
+            basis = "derived by code"
+        elif d.status == "same":
+            basis = "sheet value, found again on a page"
+        elif d.status == "added":
+            basis = "sheet value with items the agent added"
+        else:
+            basis = "found by the agent"
+        out.append([key, str(value), basis, d.quote if d else "", d.url if d else "",
+                    state.read_on if d and d.url else "", d.check if d else ""])
+    return out
+
+
 def write_output(src: Path, out: Path, sheet: str, catalog: Catalog,
-                 results: list[tuple[OrgState, list[Decision]]]) -> dict[str, int]:
+                 results: list[tuple[OrgState, list[Decision]]],
+                 issues: list[Issue] = ()) -> dict[str, int]:
+    """``issues``: what the whole-inventory checks found (reconcile.py)."""
     if Path(out).resolve() == Path(src).resolve():
         raise ValueError("the output must be a new file; the input is never overwritten")
     wb = openpyxl.load_workbook(src)
@@ -84,7 +114,15 @@ def write_output(src: Path, out: Path, sheet: str, catalog: Catalog,
     costs = _sheet(wb, "AI run cost", ["Organization", *COST_STAGES, "Total (USD)"])
     screening = _sheet(wb, "AI screening", ["Rows", "Organization", "Kind", "Status",
                                             "Official name", "Enriched", "Note",
-                                            "Checked from", "Source URL", "Quote"])
+                                            "Checked from", "Source URL", "Quote",
+                                            "Successor"])
+    admitted = _sheet(wb, "AI admission", ["Rows", "Organization", "Directory", "Why"])
+    origin = _sheet(wb, "AI provenance", ["Rows", "Organization", "Field", "Value", "Basis",
+                                          "Quote", "Source URL", "Page read on", "Check"])
+    checks = _sheet(wb, "AI reconciliation", ["Rows", "Organization", "Check", "Finding",
+                                              "Level"])
+    for i in issues:
+        checks.append([i.ref, i.name, i.check, i.detail, i.level])
     counts = {"written": 0, "added": 0, "proposed": 0, "review": 0, "not_written": 0,
               "same": 0}
     for state, decisions in results:
@@ -132,7 +170,14 @@ def write_output(src: Path, out: Path, sheet: str, catalog: Catalog,
                           sc.get("status", ""), sc.get("official_name", ""),
                           "no - " + state.excluded.removeprefix("not enriched: ")
                           if state.excluded else "yes", sc.get("note", ""),
-                          sc.get("source", ""), quote.get("url", ""), quote.get("quote", "")])
+                          sc.get("source", ""), quote.get("url", ""), quote.get("quote", ""),
+                          sc.get("successor", "")])
+        may = admission(sc.get("kind", ""), sc.get("status", ""),
+                        [i for i in issues if i.ref == rows], after, sc.get("successor", ""))
+        admitted.append([rows, state.name, may.decision, "; ".join(may.reasons)])
+        counts[may.decision] = counts.get(may.decision, 0) + 1
+        for line in provenance(state, decisions):
+            origin.append([rows, state.name, *line])
         costs.append([state.name] + [round(state.costs.get(k, 0.0), 4) for k in COST_STAGES]
                      + [round(state.spent, 4)])
     total = sum(s.spent for s, _ in results)

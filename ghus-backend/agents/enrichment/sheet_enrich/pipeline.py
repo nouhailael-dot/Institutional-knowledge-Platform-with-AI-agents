@@ -7,6 +7,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -15,12 +16,15 @@ from . import claude_calls as cc
 from .catalog import (
     ESSENTIAL,
     FOLLOW_UP,
+    FUNDING_ROLES,
+    FUNDING_STATUS,
     LIST_FIELDS,
     NEVER_FILLED,
     NO_PAGES_EXTRA,
     NUMERIC,
     OPUS_CHECKED,
     REPEATS_ALLOWED,
+    STRATEGIC,
     Catalog,
     category_issue,
     derive_region,
@@ -42,6 +46,15 @@ from .pages import (
     pick_links,
     prompt_pages,
     quote_on_page,
+)
+from .reconcile import (
+    AVOIDED_SECTOR,
+    NOT_A_SITE,
+    Inventory,
+    Record,
+    funding_wording,
+    name_key,
+    page_key,
 )
 
 STAGES = ("identity", "pages", "rescue", "screen", "classify", "read", "follow_up", "verify",
@@ -81,6 +94,7 @@ class OrgState:
     answers: dict[str, str] = field(default_factory=dict)  # each stage's raw answer
     usage: dict[str, dict] = field(default_factory=dict)  # tokens per stage (cache check)
     screen: dict = field(default_factory=dict)  # kind, status, official_name, note, source
+    read_on: str = ""  # the day its pages were read (ISO), for the provenance sheet
 
     @property
     def excluded(self) -> str:
@@ -90,7 +104,7 @@ class OrgState:
             return f"not enriched: {kind.replace('_', ' ')}"
         if status in ("closed", "merged"):
             return f"not enriched: {status}"
-        return ""
+        return ""  # an acquired organization is still read; a person decides on its record
 
     @property
     def spent(self) -> float:
@@ -257,7 +271,8 @@ class Pipeline:
         if page.status != "ok":
             return "the website on the sheet could not be opened"
         if not names_org(s.name, known_names(s), page):
-            return "the website on the sheet does not name the organization"
+            return "the website on the sheet does not name the organization" + moved(s.website,
+                                                                                     page)
         return ""
 
     def identity(self, states: list[OrgState]) -> None:
@@ -268,7 +283,7 @@ class Pipeline:
             if not problem:
                 return None
             s.notes.append(f"identity: {problem}; searched")
-            return cc.identity_request(s.name, s.values, self.settings.reader_model)
+            return cc.identity_request(s.name, s.values, self.settings.reader_model, problem)
 
         def recheck(s, data):
             """The search for an organization whose sheet website was in doubt: a found
@@ -277,6 +292,15 @@ class Pipeline:
             other = [u for u in data.get("other_pages", [])
                      if isinstance(u, str) and u.startswith("http")][:3]
             s.other_pages = other
+            status = str(data.get("status") or "")
+            if status in ("acquired", "merged", "closed", "renamed") and self.settings.screen:
+                # What became of it is kept even when no website of its own is left.
+                s.screen = {"kind": "organization", "status": status,
+                            "official_name": str(data.get("official_name") or ""),
+                            "successor": str(data.get("successor") or ""),
+                            "note": str(data.get("note") or ""), "source": "web search",
+                            "evidence": []}
+                s.notes.append(f"identity: {status} - {data.get('note', '')}")
             url = str(data.get("website", "")).strip()
             if not url.startswith("http") or normalize(url.rstrip("/")) == normalize(
                     s.website.rstrip("/")):
@@ -314,6 +338,7 @@ class Pipeline:
                 s.screen = {"kind": kind or "organization",
                             "status": status if status in cc.SCREEN_STATUS else "unknown",
                             "official_name": str(data.get("official_name") or ""),
+                            "successor": str(data.get("successor") or ""),
                             "note": str(data.get("note") or ""), "source": "web search",
                             "evidence": []}
             if not url.startswith("http"):
@@ -332,7 +357,8 @@ class Pipeline:
                 return
             if not names_org(s.name, known_names(s, data.get("official_name")), page):
                 s.rejected.append({"key": "website", "value": url,
-                                   "why": "the page does not name the organization",
+                                   "why": "the page does not name the organization"
+                                          + moved(url, page),
                                    "url": url, "quote": page.title})
                 return
             s.website, s.website_found = page.url, True
@@ -363,6 +389,7 @@ class Pipeline:
                        for p in pages]
             if not any(p.status == "ok" for p in pages):
                 s.notes.append("pages: none could be read")
+            s.read_on = datetime.now(UTC).date().isoformat()
             s.done.append("pages")
             self.store.save(s)
             if n % 10 == 0:
@@ -485,9 +512,13 @@ class Pipeline:
                 # found it.
                 s.notes.append("screen: its pages do not show it; the web search did")
                 return
-            s.screen = {"kind": data["kind"],
-                        "status": data.get("status") if data.get("status") in cc.SCREEN_STATUS
-                        else "unknown",
+            status = data.get("status") if data.get("status") in cc.SCREEN_STATUS else "unknown"
+            successor = str(data.get("successor") or "")
+            if status in ("active", "unknown") and s.screen.get("status") in ("acquired",
+                                                                              "merged"):
+                # Its own old pages do not know that it was taken over; the search did.
+                status, successor = s.screen["status"], s.screen.get("successor", "")
+            s.screen = {"kind": data["kind"], "status": status, "successor": successor,
                         "official_name": str(data.get("official_name") or ""),
                         "note": str(data.get("note") or ""), "source": "own pages",
                         "evidence": [e for e in data.get("evidence", [])
@@ -547,13 +578,13 @@ class Pipeline:
         return keys
 
     def missing_first(self, s: OrgState, category_code: str | None = None) -> list[str]:
-        """The fields to look for, essential first, then the category's own, then the rest."""
+        """The fields to look for: essential, what it works on, the category's own, the rest."""
         if category_code is None:
             cat = self.catalog.category_by_label(s.category)
             category_code = cat.code if cat else None
         own = self.catalog.category_keys(category_code)
         rest = [k for k in FOLLOW_UP if k not in ESSENTIAL]
-        return list(dict.fromkeys([*ESSENTIAL, *own, *rest]))
+        return list(dict.fromkeys([*ESSENTIAL, *STRATEGIC, *own, *rest]))
 
     def proposed_category(self, s: OrgState):
         """The category the read found instead of the sheet's own, if any."""
@@ -715,6 +746,11 @@ class Pipeline:
                         "verdict": v["verdict"],
                         "corrected_value": v.get("corrected_value", ""),
                         "reason": v.get("reason", "")}
+                    if v["key"] == "funding_signal":
+                        s.findings[v["key"]]["check"]["funding"] = [
+                            e for e in data.get("funding", []) if isinstance(e, dict)
+                            and e.get("role") in FUNDING_ROLES
+                            and e.get("status") in FUNDING_STATUS]
 
         self._send(self.bulk, states, "check", build, handle)
 
@@ -755,6 +791,14 @@ def names_org(name: str, other_names: Any, page: Page) -> bool:
         if len(words) >= 3 and re.search(r"\b" + head + r"\b", probe):
             return True
     return False
+
+
+def moved(url: str, page: Page) -> str:
+    """" (it now opens ...)" when an address leads to another site: a sign of an acquisition,
+    a merger or a new name."""
+    if not host(page.url) or host(page.url) == host(url):
+        return ""
+    return f" (it now opens {host(page.url)}: acquired, merged, renamed or closed?)"
 
 
 def known_names(s: OrgState, *extra: Any) -> str:
@@ -816,9 +860,32 @@ def site_key(url: str | None) -> str:
     return (host(url) + parts.path.rstrip("/")).casefold() if parts.netloc else ""
 
 
-def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
+def funding_problem(value: str, check: dict) -> tuple[str, str]:
+    """(status, why) when the checker's own answers do not support a funding value it kept.
+
+    Opus says keep or correct, and also who received each amount; code holds the two
+    together, so an award to somebody else is never written as this organization's."""
+    facts = check.get("funding") or []
+    others = [f for f in facts if f["role"] in ("administrator", "funder")]
+    if facts and len(others) == len(facts):
+        return "not_written", "the organization gives or manages this money, it did not receive it"
+    waiting = [f for f in facts if f["status"] == "authorized"]
+    if facts and len(waiting) == len(facts):
+        return "not_written", "authorized only: no source shows the organization received it"
+    doubts = [f"{f['entry']}: received by {f['recipient'] or 'an unnamed recipient'}"
+              for f in facts if f["role"] == "unclear" or f in others or f in waiting]
+    if any(f["role"] in ("shares_award", "beneficiary") and f["own_amount"] == "not_stated"
+           for f in facts) and "share not stated" not in value.casefold():
+        doubts.append("the award is shared or another body's, and the value does not say that "
+                      "its own share is not stated")
+    doubts += funding_wording(value)
+    return ("review", "; ".join(dict.fromkeys(doubts))) if doubts else ("", "")
+
+
+def decide(s: OrgState, catalog: Catalog, inventory: Inventory | None = None) -> list[Decision]:
     """What is written for one organization. Filled cells are never overwritten: a
-    different finding is proposed, and a list only gains the items it lacks."""
+    different finding is proposed, and a list only gains the items it lacks.
+    ``inventory``: the whole sheet, so that a parent is the record that already exists."""
     if s.excluded:  # a reviewer decides what happens to the entry first
         return []
     out: list[Decision] = []
@@ -831,7 +898,9 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
         verified = [e for e in f["evidence"] if e.get("verified")]
         first = (verified or f["evidence"] or [{"url": "", "quote": ""}])[0]
         check = f.get("check") or {}
-        check_text = (f"{check.get('verdict')}: {check.get('reason')}" if check else "")
+        check_text = (f"{check.get('verdict')}: {check.get('reason')}" if check else
+                      "quote found by code; this field is not sent to Opus"
+                      if verified and key not in OPUS_CHECKED else "")
         value, why = f["value"], ""
         if not verified:
             why = ((f["evidence"][0]["how"] or "quote not checked") if f["evidence"]
@@ -866,6 +935,12 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
                 why = "the number is not in the quote"
         if not why and key == "website" and not valid_website(value):
             why = "not a valid web address"
+        if not why and key == "funding_signal":
+            status, why = funding_problem(value, check)
+            if status == "review":
+                out.append(Decision(key, value, "review", why, first["url"], first["quote"],
+                                    check_text))
+                continue
         if why:
             out.append(Decision(key, f["value"], "not_written", why, first["url"],
                                 first["quote"], check_text))
@@ -886,6 +961,37 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
     for key, (value, ev) in list(kept.items()):
         if ";" in value:
             kept[key] = ("; ".join(_items(value)), ev)
+    # Its own physical sites only: a planned, online or partner site is left out.
+    if "other_locations" in kept:
+        value, ev = kept["other_locations"]
+        sites = [i for i in _items(value) if not NOT_A_SITE.search(i)]
+        if not sites:
+            drop("other_locations", "a planned, online or partner site is not one of its own")
+        else:
+            kept["other_locations"] = ("; ".join(sites), ev)
+    # Sustainability is not assigned as a sector (27 Dec 2026, platform owner).
+    for key in ("primary_sector", "other_sectors"):
+        if key in kept:
+            value, ev = kept[key]
+            left = [i for i in _items(value) if normalize(i) != AVOIDED_SECTOR]
+            if not left:
+                drop(key, "Sustainability is not assigned as a sector: name the field of work")
+            else:
+                kept[key] = ("; ".join(left), ev)
+    # The parent is the record that already exists, under that record's own name.
+    parent_note = ""
+    if "parent_organization" in kept:
+        value, ev = kept["parent_organization"]
+        if name_key(value) == name_key(s.name):
+            drop("parent_organization", "it is the organization itself")
+        elif inventory is not None:
+            record = inventory.find(value)
+            if record is not None:
+                kept["parent_organization"] = (record.name, ev)
+                current = inventory.find(s.values.get("parent_organization"))
+                if current is not None and current in inventory.chain(record):
+                    parent_note = (f"its nearest parent, which has its own record (row "
+                                   f"{record.ref}) under {current.name}")
     # Other sectors never repeat the primary sector: the one found, nor the sheet's own
     # while a different one is only proposed.
     if "other_sectors" in kept:
@@ -955,8 +1061,10 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
                 out.append(Decision(key, value, "same", "", ev["url"], ev["quote"],
                                     ev["check"]))
         else:
-            out.append(Decision(key, value, "proposed", "the cell already has a value",
-                                ev["url"], ev["quote"], ev["check"]))
+            why = parent_note if key == "parent_organization" and parent_note \
+                else "the cell already has a value"
+            out.append(Decision(key, value, "proposed", why, ev["url"], ev["quote"],
+                                ev["check"]))
 
     final = {k: s.values.get(k) for k in s.values}
     for d in out:
@@ -998,11 +1106,30 @@ def decide(s: OrgState, catalog: Catalog) -> list[Decision]:
                             "found from other sources: review"))
     urls = [d.url for d in out if d.status in ("written", "added") and d.url]
     have = [u.strip() for u in str(s.values.get("source_urls") or "").split(";") if u.strip()]
-    new = [u for u in dict.fromkeys(urls) if u not in have]
+    known, new = {page_key(u) for u in have}, []
+    for u in urls:  # the same page with or without www. or a trailing slash is one source
+        if page_key(u) not in known:
+            known.add(page_key(u))
+            new.append(u)
     if new:
         out.append(Decision("source_urls", "; ".join(have + new), "written",
                             f"{len(new)} source(s) added"))
     return out
+
+
+def final_values(s: OrgState, decisions: list[Decision]) -> dict[str, Any]:
+    """The row as it will be: the sheet's values with what was written."""
+    out = dict(s.values)
+    out.update({d.key: d.value for d in decisions if d.status in ("written", "added")})
+    return out
+
+
+def sheet_inventory(states: list[OrgState],
+                    results: list[tuple[OrgState, list[Decision]]] = ()) -> Inventory:
+    """Every organization of the sheet, with the values this run wrote where it wrote any."""
+    after = {s.key: final_values(s, decisions) for s, decisions in results}
+    return Inventory(Record(", ".join(str(r) for r in s.rows), s.name,
+                            after.get(s.key, s.values)) for s in states)
 
 
 def cross_checks(results: list[tuple[OrgState, list[Decision]]]) -> None:

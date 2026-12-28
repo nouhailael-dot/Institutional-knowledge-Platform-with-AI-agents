@@ -63,6 +63,9 @@ OPUS_CHECKED = {
     # Sectors and places are where attribution goes wrong most (8 Dec 2026: sectors
     # taken from a hub, project sites taken for offices). Checked in the same call.
     "primary_sector", "other_sectors", "other_locations",
+    # 28 Dec 2026 (quality audit): a funder is part of the funding fact, and a link abroad is
+    # often a partner's or the parent's.
+    "main_funders", "international_connections",
 }
 # Fields a record is not useful without: searched first when missing.
 ESSENTIAL = ("description", "city", "state", "country", "parent_organization",
@@ -74,11 +77,14 @@ FOLLOW_UP = (
     "funding_stage", "company_public_private", "institution_control",
     "sponsoring_agency", "national_designation", "fund_size", "assets_under_management",
     "company_size",
+    # 28 Dec 2026 (quality audit): what an organization works on is what GHUS compares.
+    "technical_focus", "technical_approach", "international_connections", "main_funders",
 )
+# Searched right after the essential fields, in the same search (no extra call).
+STRATEGIC = ("technical_focus", "technical_approach", "international_connections")
 # Also searched when none of the organization's own pages could be read.
 NO_PAGES_EXTRA = (
-    "other_names", "primary_sector", "topics", "technical_focus", "other_locations",
-    "international_connections",
+    "other_names", "primary_sector", "topics", "other_locations",
 )
 # Values that must contain a number taken from their quote.
 NUMERIC = {"founding_year", "fund_size", "assets_under_management", "trl", "financial_scale"}
@@ -118,6 +124,7 @@ class Category:
     label: str
     definition: str
     types: list[tuple[str, str]] = field(default_factory=list)  # (label, meaning)
+    also: tuple[str, ...] = ()  # other labels read as this category
 
     @property
     def type_labels(self) -> list[str]:
@@ -135,9 +142,10 @@ class Catalog:
     def load(cls, definitions: Path = DEFAULT_DEFINITIONS,
              categories: Path = DEFAULT_CATEGORIES) -> Catalog:
         data = json.loads(Path(definitions).read_text(encoding="utf-8"))
-        fields = {}
+        fields, sections = {}, {}
         for item in data["fields"]:
             if item.get("record_type") == "actor" and item.get("layer") == "light":
+                sections.setdefault(item["category"], str(item.get("section") or ""))
                 fields[item["doc_key"]] = FieldDef(
                     item["doc_key"], item["label"].strip(), item["category"],
                     " ".join((DEFINITION_OVERRIDES.get(item["doc_key"], item["definition"])
@@ -145,17 +153,23 @@ class Catalog:
         raw = yaml.safe_load(Path(categories).read_text(encoding="utf-8"))
         cats = {}
         for c in raw["categories"]:
+            # The approved definitions, the platform and the sheets write "Company /
+            # Corporate Organization"; the category list still says "Corporate Actor".
+            # The approved name is written, both are read (28 Dec 2026).
+            label, approved = c["label"], sections.get(c["code"], "")
+            if approved.split("/")[0].strip() != label.split("/")[0].strip():
+                approved = label
             cats[c["code"]] = Category(
-                c["code"], c["label"], " ".join(str(c.get("definition", "")).split()),
+                c["code"], approved, " ".join(str(c.get("definition", "")).split()),
                 [(t["label"], " ".join(str(t.get("meaning", "")).split()))
-                 for t in c.get("types", [])])
+                 for t in c.get("types", [])], (label,))
         return cls(fields, cats, str(raw.get("version", "")))
 
     # --- lookups -------------------------------------------------------------
     def category_by_label(self, label: str | None) -> Category | None:
         text = (label or "").strip().casefold()
         for c in self.categories.values():
-            if text in (c.label.casefold(), c.code.casefold()):
+            if text in {n.casefold() for n in (c.label, c.code, *c.also)}:
                 return c
         return None
 
@@ -188,9 +202,11 @@ class Catalog:
 # Sentences added after an approved definition (8 Dec 2026, platform owner).
 DEFINITION_ADDITIONS = {
     "primary_sector": (
-        " For a university or one of its units, it is the field its research and "
-        "programmes focus on most (for example Agriculture for UC Davis, AI for Stanford), "
-        "never Education: every university teaches."),
+        " Never Sustainability (GHUS may remove it): name the field the work is in, for "
+        "example Energy, Water or Environment. For a university or one of its units, it is "
+        "the field its research and programmes focus on most (for example Agriculture for UC "
+        "Davis, AI for Stanford), never Education: every university teaches."),
+    "other_sectors": " Never Sustainability (GHUS may remove it).",
 }
 
 
@@ -246,9 +262,32 @@ def classify_schema(catalog: Catalog) -> dict:
     }
 
 
+# What the checker must establish about each funding entry, besides its verdict: a quote
+# with the right name and the right amount passed as funding received although the money
+# was a consortium's, a department's or only authorized (28 Dec 2026, quality audit).
+FUNDING_ROLES = ("recipient", "shares_award", "beneficiary", "administrator", "funder",
+                 "unclear")
+FUNDING_STATUS = ("received", "awarded", "announced", "pledged", "authorized", "unclear")
+FUNDING_FACTS = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "entry": {"type": "string"},
+            "recipient": {"type": "string"},
+            "role": {"type": "string", "enum": list(FUNDING_ROLES)},
+            "own_amount": {"type": "string", "enum": ["stated", "not_stated"]},
+            "status": {"type": "string", "enum": list(FUNDING_STATUS)},
+        },
+        "required": ["entry", "recipient", "role", "own_amount", "status"],
+        "additionalProperties": False,
+    },
+}
+
 CHECK_SCHEMA = {
     "type": "object",
     "properties": {
+        "funding": FUNDING_FACTS,
         "verdicts": {
             "type": "array",
             "items": {
@@ -265,7 +304,7 @@ CHECK_SCHEMA = {
             },
         }
     },
-    "required": ["verdicts"],
+    "required": ["funding", "verdicts"],
     "additionalProperties": False,
 }
 

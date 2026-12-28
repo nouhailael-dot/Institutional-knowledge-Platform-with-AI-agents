@@ -33,7 +33,9 @@ from .pipeline import (
     decide,
     known_names,
     names_org,
+    sheet_inventory,
 )
+from .reconcile import DECIDE, HOLD, READY, reconcile
 from .workbook import read_orgs, write_output
 
 REPO = Path(__file__).resolve().parents[4]
@@ -50,7 +52,9 @@ ASSUME = {
     # Measured 4 Dec 2026 with the basic search: 22,500 input tokens for two searches.
     "follow_up_share": 0.7, "follow_up_input": 22500, "follow_up_output": 1700,
     "follow_up_searches": 2,
-    "check_input": 5000, "check_output": 1500,
+    # 28 Dec 2026: about 900 tokens more to read (the questions on who received the money,
+    # two more fields) and 200 more to write.
+    "check_input": 5900, "check_output": 1700,
 }
 
 
@@ -212,15 +216,25 @@ def main(argv: list[str] | None = None) -> int:
     except BudgetStop as stop:
         print(f"STOPPED: {stop}. Rerun with a higher --budget to continue.")
     # The existence check alone writes no field: only its report sheet.
-    results = [(s, [] if args.screen_only else decide(s, catalog)) for s in states]
+    # Parents and the final checks look at every organization of the sheet, not only the
+    # rows of this run: a parent may have its record in another batch.
+    everyone = read_orgs(args.input, args.sheet)
+    inventory = sheet_inventory(everyone)
+    results = [(s, [] if args.screen_only else decide(s, catalog, inventory)) for s in states]
+    issues = []
     if not args.screen_only:
         cross_checks(results)
+        kinds = {", ".join(str(r) for r in s.rows): s.screen.get("kind", "") for s in states}
+        issues = reconcile(sheet_inventory(everyone, results), catalog, kinds)
     out = args.out or args.input.with_name(args.input.stem + "_AI_Enriched.xlsx")
-    counts = write_output(args.input, out, args.sheet, catalog, results)
+    counts = write_output(args.input, out, args.sheet, catalog, results, issues)
     spent = sum(s.spent for s in states)
     print(f"written {counts.get('written', 0)} cells, added to {counts.get('added', 0)} lists, "
           f"proposed {counts.get('proposed', 0)}, for review {counts.get('review', 0)}, "
           f"not written {counts.get('not_written', 0)}; cost ${spent:.2f}")
+    print(f"Directory: {counts.get(READY, 0)} ready, {counts.get(DECIDE, 0)} need a decision, "
+          f"{counts.get(HOLD, 0)} on hold (sheet AI admission); {len(issues)} findings over the "
+          "whole sheet (AI reconciliation)")
     print(f"enriched copy: {out}")
     return 0
 
