@@ -33,6 +33,7 @@ from agents.enrichment.sheet_enrich.reconcile import (
     DECIDE,
     FIX,
     HOLD,
+    INCOMPLETE,
     INFO,
     READY,
     Inventory,
@@ -190,6 +191,15 @@ def test_an_existing_parent_is_found_however_it_is_written():
     assert inv.find("College of Agricultural and Environmental Sciences, Purdue") is None
 
 
+def test_an_organization_mapped_twice_still_answers_for_its_name():
+    twice = Inventory([*PENN, Record(448, "Penn State University", {})])
+    assert twice.find("Penn State University").ref == 231
+    # Two different departments of one name are not guessed between.
+    two = Inventory([Record(1, "Department of Chemistry", {"parent_organization": "UC Davis"}),
+                     Record(2, "Department of Chemistry", {"parent_organization": "UCLA"})])
+    assert two.find("Department of Chemistry") is None
+
+
 def test_part_of_a_name_in_brackets_is_not_a_short_name():
     assert name_key("Massachusetts Institute of Technology (MIT)") == name_key(
         "Massachusetts Institute of Technology")
@@ -228,7 +238,7 @@ def test_an_organization_is_never_its_own_parent(catalog):
 ])
 def test_the_screening_decides_whether_a_record_may_be_added(kind, decision):
     assert kind in cc.SCREEN_KINDS
-    found = admission(kind, "active", [], {"description": "d"})
+    found = admission(kind, "active", [], {"category": "c", "description": "d"})
     assert found.decision == decision
     assert bool(found.reasons) == (decision != READY)
 
@@ -239,7 +249,8 @@ def test_an_acquired_company_keeps_its_record_and_waits_for_a_decision():
     state = _state("Genomatica", 281)
     state.screen = {"kind": "organization", "status": "acquired", "successor": "Again"}
     assert state.excluded == ""                                # still read, never dropped
-    found = admission("organization", "acquired", [], {"description": "d"}, "Again")
+    found = admission("organization", "acquired", [], {"category": "c", "description": "d"},
+                      "Again")
     assert found.decision == DECIDE and "acquired by Again" in found.reasons
 
 
@@ -274,6 +285,26 @@ def test_an_address_that_opens_another_site_starts_the_search_with_that_question
     assert request["tools"][0]["max_uses"] == 2                # the same two searches
     assert state.screen["status"] == "acquired" and state.screen["successor"] == "Again"
     assert state.name == "Genomatica"                          # never replaced by the buyer
+
+
+def test_too_little_is_known_is_not_the_same_as_a_decision_to_take(catalog):
+    values = {"name": "3M Research Laboratories"}
+    issues = reconcile(Inventory([Record(270, values["name"], values)]), catalog)
+    found = admission("organization", "active", issues, values)
+    assert found.decision == INCOMPLETE and found.reasons == ["no category", "no description"]
+
+
+def test_a_plant_on_its_companys_page_is_the_plants_question(catalog):
+    site = "https://corporate.exxonmobil.com"
+    inv = Inventory([
+        Record(167, "ExxonMobil", {"website": site}),
+        Record(241, "ExxonMobil Baytown Complex", {"website": site,
+                                                   "parent_organization": "ExxonMobil"})])
+    assert [i.ref for i in reconcile(inv, catalog) if i.check == "website"] == [241]
+    # Listed twice, once per mapping: said once, by the name check.
+    twice = Inventory([Record(168, "Chevron", {"website": "https://www.chevron.com"}),
+                       Record(491, "Chevron", {"website": "https://www.chevron.com/"})])
+    assert {i.check for i in reconcile(twice, catalog)} == {"name", "category"}
 
 
 # --- category, type and place ----------------------------------------------------------------

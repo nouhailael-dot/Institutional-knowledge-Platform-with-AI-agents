@@ -79,16 +79,20 @@ class Inventory:
                 self.by_alias.setdefault(name_key(other), []).append(r)
 
     def find(self, name: Any) -> Record | None:
-        """The one record of that name; None when there is none, or more than one."""
+        """The record of that name; None when there is none, or when it could be several.
+
+        One organization can be listed twice, once per mapping (Penn State University is
+        rows 231 and 448). The two are not merged, and either one answers for the name."""
         key = name_key(name)
         if not key:
             return None
         for index in (self.by_name, self.by_alias):
-            found = {id(r): r for r in index.get(key, [])}
-            if len(found) == 1:
-                return next(iter(found.values()))
+            found = list({id(r): r for r in index.get(key, [])}.values())
             if found:
-                return None
+                parents = {name_key(r.get("parent_organization")) for r in found} - {frozenset()}
+                if len({name_key(r.name) for r in found}) > 1 or len(parents) > 1:
+                    return None  # two departments of the same name, or a shared short name
+                return next((r for r in found if r.name == str(name).strip()), found[0])
         # "College of Agricultural and Environmental Sciences, UC Davis": the unit's own
         # name, then its university, which that record's parent or website must name.
         head, comma, tail = str(name).rpartition(",")
@@ -235,7 +239,7 @@ def _category(r: Record, catalog: Catalog, kind: str) -> list[tuple[str, str]]:
         other = sorted(k for k, f in catalog.fields.items()
                        if f.category not in ("*", cat.code) and r.get(k))
         if other:
-            out.append((REVIEW, f"fields of another category are filled: {', '.join(other)}"))
+            out.append((INFO, f"fields of another category are filled: {', '.join(other)}"))
     return out
 
 
@@ -271,9 +275,14 @@ def reconcile(inv: Inventory, catalog: Catalog,
         if key:
             sites.setdefault(key, []).append(r)
     for group in sites.values():
-        for r in group if len(group) > 1 else []:
-            others = "; ".join(f"{o.name} (row {o.ref})" for o in group if o is not r)
-            add(r, "website", [(REVIEW, f"the same website as {others}")])
+        for r in group:
+            # A plant on its company's page is the plant's question, not the company's; and
+            # the same organization listed twice is already said by the name check.
+            others = "; ".join(f"{o.name} (row {o.ref})" for o in group
+                               if o is not r and r not in inv.chain(o)
+                               and name_key(o.name) != name_key(r.name))
+            if others:
+                add(r, "website", [(REVIEW, f"the same website as {others}")])
     return issues
 
 
@@ -289,7 +298,8 @@ def page_key(url: Any) -> str:
 
 
 # --- may it be added to the Directory? --------------------------------------------------
-READY, DECIDE, HOLD = "Ready", "Needs a decision", "Hold"
+READY, INCOMPLETE = "Ready", "Incomplete"  # incomplete: nothing wrong, too little is known
+DECIDE, HOLD = "Needs a decision", "Hold"
 _KIND_TEXT = {
     "commercial_site": "a production site of a company, not an organization itself",
     "regional_presence": "an organization's presence in a place, with no unit named",
@@ -320,7 +330,9 @@ def admission(kind: str, status: str, issues: Iterable[Issue], values: dict[str,
         reasons.append(_KIND_TEXT[kind])
     if status == "acquired":
         reasons.append("acquired" + (f" by {successor}" if successor else ""))
-    reasons += [f"{i.check}: {i.detail}" for i in issues if i.level != INFO]
-    if not str(values.get("description") or "").strip():
-        reasons.append("no description")
-    return Admission(DECIDE if reasons else READY, list(dict.fromkeys(reasons)))
+    missing = [f"no {key}" for key in ("category", "description")
+               if not str(values.get(key) or "").strip()]
+    reasons += [f"{i.check}: {i.detail}" for i in issues
+                if i.level != INFO and i.detail not in missing]
+    decision = DECIDE if reasons else INCOMPLETE if missing else READY
+    return Admission(decision, list(dict.fromkeys(reasons + missing)))

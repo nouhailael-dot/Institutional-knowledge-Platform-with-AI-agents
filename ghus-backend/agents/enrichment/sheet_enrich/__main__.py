@@ -35,7 +35,7 @@ from .pipeline import (
     names_org,
     sheet_inventory,
 )
-from .reconcile import DECIDE, HOLD, READY, reconcile
+from .reconcile import DECIDE, HOLD, INCOMPLETE, READY, reconcile
 from .workbook import read_orgs, write_output
 
 REPO = Path(__file__).resolve().parents[4]
@@ -232,9 +232,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"written {counts.get('written', 0)} cells, added to {counts.get('added', 0)} lists, "
           f"proposed {counts.get('proposed', 0)}, for review {counts.get('review', 0)}, "
           f"not written {counts.get('not_written', 0)}; cost ${spent:.2f}")
-    print(f"Directory: {counts.get(READY, 0)} ready, {counts.get(DECIDE, 0)} need a decision, "
-          f"{counts.get(HOLD, 0)} on hold (sheet AI admission); {len(issues)} findings over the "
-          "whole sheet (AI reconciliation)")
+    print(f"Directory: {counts.get(READY, 0)} ready, {counts.get(INCOMPLETE, 0)} incomplete, "
+          f"{counts.get(DECIDE, 0)} need a decision, {counts.get(HOLD, 0)} on hold (sheet AI "
+          f"admission); {len(issues)} findings over the whole sheet (AI reconciliation)")
     print(f"enriched copy: {out}")
     return 0
 
