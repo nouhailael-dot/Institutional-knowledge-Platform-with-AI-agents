@@ -265,8 +265,8 @@ def classify_schema(catalog: Catalog) -> dict:
 # What the checker must establish about each funding entry, besides its verdict: a quote
 # with the right name and the right amount passed as funding received although the money
 # was a consortium's, a department's or only authorized (28 Dec 2026, quality audit).
-FUNDING_ROLES = ("recipient", "shares_award", "beneficiary", "administrator", "funder",
-                 "unclear")
+FUNDING_ROLES = ("recipient", "shares_award", "participant", "beneficiary", "administrator",
+                 "funder", "unclear")
 FUNDING_STATUS = ("received", "awarded", "announced", "pledged", "authorized", "unclear")
 FUNDING_FACTS = {
     "type": "array",

@@ -15,6 +15,7 @@ from agents.enrichment.sheet_enrich.catalog import (
     CHECK_SCHEMA,
     ESSENTIAL,
     FOLLOW_UP,
+    FUNDING_ROLES,
     OPUS_CHECKED,
     STRATEGIC,
     Catalog,
@@ -31,11 +32,10 @@ from agents.enrichment.sheet_enrich.pipeline import (
 )
 from agents.enrichment.sheet_enrich.reconcile import (
     DECIDE,
+    ELIGIBLE,
     FIX,
-    HOLD,
-    INCOMPLETE,
     INFO,
-    READY,
+    NOT_ELIGIBLE,
     Inventory,
     Record,
     admission,
@@ -43,6 +43,7 @@ from agents.enrichment.sheet_enrich.reconcile import (
     name_key,
     page_key,
     reconcile,
+    verification,
 )
 from agents.enrichment.sheet_enrich.workbook import read_orgs, write_output
 
@@ -124,6 +125,14 @@ def test_money_of_others_is_not_written_even_when_the_checker_keeps_it(catalog, 
     # Harris County Flood Control (153): bonds the voters approved
     ("Debt: $2.5 billion in bonds approved by Harris County voters on August 25, 2018",
      "authorized"),
+    # Saying "authorization" or "pledged" does not make it money received.
+    ("Debt (authorization): $2.5 billion in bonds voters approved in 2018", "authorized"),
+    ("Gift (pledged 2019): Stewart and Lynda Resnick, $750 million to Caltech", "pledge"),
+    # UCLA (86): two professors help lead the funded national efforts
+    ("Grant: NSF, $37.5 million, for national efforts UCLA scientists help lead", "activity"),
+    # Software Engineering Institute (110), MIT CSAIL (93): sponsors, and no money stated
+    (("Sponsorship: sponsored by the Department of War as a federally funded research and "
+     "development center"), "sponsorship"),
     # Anthropic (75): the offering's total is not what the company received
     ("Equity round (initial public offering): 1,127,000,000 shares at $83.00", "offering"),
     # University of Arizona WRRC (146)
@@ -142,9 +151,9 @@ def test_the_wording_alone_sends_a_funding_value_to_review(catalog, value, why):
 
 @pytest.mark.parametrize("value", [
     "Grant: U.S. Department of Energy, $1.5 million to study critical minerals (2021)",
-    "Grant (shared, national efforts): NSF, $37.5 million; UCLA's own share not stated",
-    "Debt (authorization): $2.5 billion in bonds voters approved in 2018",
-    "Gift (pledged September 30, 2026): Ken Griffin, $3 billion",
+    "Funding: $3 million to a USC-led team for geothermal research; USC's own share not stated",
+    "Gift (announced September 30, 2026; payment not stated): Ken Griffin, $3 billion",
+    "Research funding: sponsors gave $70 million in 2025",
     "Budget: approximately $3.5 billion a year (year not stated)",
 ])
 def test_funding_that_says_whose_and_in_what_state_is_written(catalog, value):
@@ -154,10 +163,45 @@ def test_funding_that_says_whose_and_in_what_state_is_written(catalog, value):
     assert _one(state, catalog, "funding_signal").status == "written"
 
 
+@pytest.mark.parametrize(("fact", "why"), [
+    (_fact("participant"), "only takes part"),                      # NLR (185), ISEN partners
+    (_fact("beneficiary", recipient="the Jacobs Institute"), "received by the Jacobs Institute"),
+    (_fact("recipient", status="pledged", own="stated"), "a pledge"),
+    (_fact("recipient", status="authorized", own="stated"), "authorized only"),
+])
+def test_money_that_was_not_received_is_never_funding(catalog, fact, why):
+    state = _state()
+    state.findings = {"funding_signal": _found("Grant: DOE, $5 million", "$5 million",
+                                               funding=[fact])}
+    d = _one(state, catalog, "funding_signal")
+    assert d.status == "not_written" and why in d.why
+
+
+def test_money_an_operator_received_for_the_facility_counts(catalog):
+    fact = _fact("beneficiary", own="stated", recipient="the operator")
+    state = _state()
+    state.findings = {"funding_signal": _found("Grant: DOE, $5 million for the test bed",
+                                               "$5 million", funding=[fact])}
+    assert _one(state, catalog, "funding_signal").status == "written"
+
+
+def test_unverified_historical_funding_is_kept_and_says_so(catalog):
+    # Texas Cattle Feeders (44), Danforth (58), Boston Dynamics (102): no source was found.
+    def found(signal, summary):
+        record = Record(44, "TCFA", {"funding_signal": signal, "funding_summary": summary})
+        return [(i.level, i.detail) for i in reconcile(Inventory([record]), catalog)
+                if i.check == "funding"]
+
+    debt = "Unverified (from the original sheet): Debt: SBA loan, $150,000-350,000"
+    assert [lv for lv, _ in found(debt, "Unverified: an SBA loan of $150,000-350,000")] == [INFO]
+    assert FIX in [lv for lv, _ in found(debt, "It received a loan of $150,000-350,000")]
+
+
 def test_the_checker_must_say_who_received_the_money(catalog):
     assert "funding" in CHECK_SCHEMA["required"]
     fields = CHECK_SCHEMA["properties"]["funding"]["items"]["required"]
     assert set(fields) == {"entry", "recipient", "role", "own_amount", "status"}
+    assert "participant" in FUNDING_ROLES and "participant when it only takes" in cc.CHECK_RULES
     for rule in ("who gave the money, who received it", "approved by voters is not received",
                  "the nearest unit it belongs to", "Not a planned, online or partner site"):
         assert rule in cc.CHECK_RULES
@@ -228,19 +272,44 @@ def test_an_organization_is_never_its_own_parent(catalog):
 
 
 # --- what an entry is, and whether it may go in the Directory ---------------------------------
-@pytest.mark.parametrize(("kind", "decision"), [
-    ("organization", READY),
-    ("commercial_site", DECIDE),            # Morenci Mine (217), BASF Freeport (248)
-    ("regional_presence", HOLD),            # Google AI (Pittsburgh Presence) (115)
-    ("group_of_units", HOLD),               # UC ANR Research & Extension Centers (5)
-    ("program_or_initiative", HOLD),        # NYCEDC - AI in NYC (122)
-    ("not_found", HOLD),                    # Missouri Plant Science Consortium (62)
+@pytest.mark.parametrize(("kind", "eligibility"), [
+    ("organization", ELIGIBLE),
+    ("commercial_site", ELIGIBLE),              # Morenci Mine (217), BASF Freeport (248)
+    ("company_location", NOT_ELIGIBLE),         # an address of a company, nothing of its own
+    ("regional_presence", NOT_ELIGIBLE),        # Google AI (Pittsburgh Presence) (115)
+    ("group_of_units", NOT_ELIGIBLE),           # UC ANR Research & Extension Centers (5)
+    ("program_or_initiative", NOT_ELIGIBLE),    # NYCEDC - AI in NYC (122)
+    ("not_found", DECIDE),                      # Missouri Plant Science Consortium (62)
 ])
-def test_the_screening_decides_whether_a_record_may_be_added(kind, decision):
+def test_the_screening_decides_whether_an_entry_may_have_a_record(kind, eligibility):
     assert kind in cc.SCREEN_KINDS
     found = admission(kind, "active", [], {"category": "c", "description": "d"})
-    assert found.decision == decision
-    assert bool(found.reasons) == (decision != READY)
+    assert found.eligibility == eligibility
+    assert bool(found.reasons) == (kind != "organization")
+
+
+def test_a_site_needs_no_legal_entity_to_be_eligible_and_is_enriched():
+    # Platform owner, 28 Dec 2026. Its type still needs the entity to be named (217, 249).
+    assert "needs no legal entity" in cc.SCREEN_RULES
+    assert "without a separate legal entity" in cc.SITES_ARE_NOT_SUBSIDIARIES
+    state = _state("Morenci Mine", 217)
+    for kind, excluded in (("commercial_site", False), ("company_location", True)):
+        state.screen = {"kind": kind, "status": "active"}
+        assert bool(state.excluded) == excluded
+    assert "no separate legal entity" in admission("commercial_site", "active", [], {}).reasons[0]
+
+
+def test_eligible_does_not_mean_complete_or_verified(catalog):
+    values = {"name": "Shell Chemical Deer Park", "country": "United States",
+              "primary_sector": "Specialty Chemicals", "other_locations": "Norco, LA"}
+    issues = reconcile(Inventory([Record(247, values["name"], values)]), catalog)
+    found = admission("commercial_site", "active", issues, values)
+    assert found.eligibility == ELIGIBLE
+    assert found.missing == ["category", "description", "website"]
+    assert any("Multi-Location" in x for x in found.to_correct)     # a value, not who it is
+    assert verification(0, 4) == "none of 4 values verified on a source"
+    assert verification(3, 1) == "3 of 4 values verified on a source"
+    assert verification(4, 0).startswith("all 4")
 
 
 def test_an_acquired_company_keeps_its_record_and_waits_for_a_decision():
@@ -251,7 +320,7 @@ def test_an_acquired_company_keeps_its_record_and_waits_for_a_decision():
     assert state.excluded == ""                                # still read, never dropped
     found = admission("organization", "acquired", [], {"category": "c", "description": "d"},
                       "Again")
-    assert found.decision == DECIDE and "acquired by Again" in found.reasons
+    assert found.eligibility == DECIDE and found.reasons[0].startswith("acquired by Again")
 
 
 def test_an_address_that_opens_another_site_starts_the_search_with_that_question(catalog,
@@ -291,7 +360,8 @@ def test_too_little_is_known_is_not_the_same_as_a_decision_to_take(catalog):
     values = {"name": "3M Research Laboratories"}
     issues = reconcile(Inventory([Record(270, values["name"], values)]), catalog)
     found = admission("organization", "active", issues, values)
-    assert found.decision == INCOMPLETE and found.reasons == ["no category", "no description"]
+    assert found.eligibility == ELIGIBLE and not found.reasons
+    assert {"category", "description"} <= set(found.missing)
 
 
 def test_a_plant_on_its_companys_page_is_the_plants_question(catalog):
@@ -312,8 +382,9 @@ def test_a_production_site_is_not_typed_as_a_subsidiary(catalog):
     state = _state("Morenci Mine", 217, category="Company / Corporate Organization",
                    operated_by="Freeport-McMoRan")
     state.screen = {"kind": "commercial_site", "status": "active"}
-    state.findings = {"category_type": _found("Subsidiary / Business Unit", "Morenci mine")}
-    assert state.excluded and decide(state, catalog) == []     # nothing is written for a mine
+    state.findings = {"category_type": _found("Subsidiary / Business Unit", "Morenci mine",
+                                              verdict="reject")}
+    assert _one(state, catalog, "category_type").status == "not_written"
     issues = reconcile(Inventory([Record(217, "Morenci Mine", {
         **state.values, "category_type": "Subsidiary / Business Unit"})]), catalog,
         {217: "commercial_site"})
@@ -427,7 +498,11 @@ def test_the_output_says_where_each_value_comes_from_and_what_may_be_added(catal
     assert rows["description"][4] == "found by the agent" and "keep" in rows["description"][8]
     assert rows["description"][7] == "2026-12-28"
     assert "not sent to Opus" in rows["topics"][8]             # said, no longer left blank
-    may = {r[1]: r[2] for r in book["AI admission"].iter_rows(min_row=2, values_only=True)}
-    assert may == {"Acme Lab": READY, "Google AI (Pittsburgh Presence)": HOLD}
+    may = {r[1]: r[2:6] for r in book["AI admission"].iter_rows(min_row=2, values_only=True)}
+    assert may["Google AI (Pittsburgh Presence)"][0] == NOT_ELIGIBLE
+    # Eligible, while the values the sheet already had are not called verified.
+    assert may["Acme Lab"][0] == ELIGIBLE
+    assert may["Acme Lab"][2] == "2 of 6 values verified on a source"
+    assert may["Acme Lab"][3] == "country; primary_sector"
     assert any("Acme University has no record" in r[3]
                for r in book["AI reconciliation"].iter_rows(min_row=2, values_only=True))

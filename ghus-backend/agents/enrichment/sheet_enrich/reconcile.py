@@ -3,8 +3,9 @@
 No model, no network, no cost. One organization at a time, a value can look right and still
 be wrong for the inventory: a parent written differently from its own record, "Yes" for
 several sites with none listed, money a law only authorized. These checks read every row of
-the sheet, name what does not hold together, and say which records are ready to be added to
-the Directory. Nothing is merged, removed or rewritten here: a person decides.
+the sheet, name what does not hold together, and answer three separate questions: may the
+entry have a record in the Directory, how complete is it, and how much of it is verified.
+Nothing is merged, removed or rewritten here: a person decides.
 """
 
 from __future__ import annotations
@@ -121,27 +122,38 @@ NOT_A_SITE = re.compile(r"\b(planned|proposed|future|upcoming|under construction
                         re.IGNORECASE)
 _AUTHORIZED = re.compile(r"\b(authori[sz]\w*|approved by [\w ]*voters|voters approved|"
                          r"bond measure|proposed|would (?:provide|authori[sz]e))\b", re.IGNORECASE)
-_AUTHORIZED_SAID = re.compile(r"\((?:authori[sz]ation|authori[sz]ed|proposed)\b|not received|"
-                              r"amount (?:issued|received) (?:is )?not stated", re.IGNORECASE)
 _PLEDGED = re.compile(r"\bpledg\w*", re.IGNORECASE)
-_PLEDGE_SAID = re.compile(r"\bpledged?\b", re.IGNORECASE)
+_TAKES_PART = re.compile(r"\b(contributes to|participat\w+ in|tak(?:es|ing) part in|"
+                         r"help(?:s|ed)? lead|co-leads?|(?:is|are) part of)\b", re.IGNORECASE)
+_SPONSORED = re.compile(r"\bsponsor\w*", re.IGNORECASE)
+_MONEY = re.compile(r"\$|\b(grants?|contracts?|gifts?|awards?|awarded|donat\w+|funding|funds|"
+                    r"contributions?|budget|loans?|invest\w+)\b", re.IGNORECASE)
 _SHARED = re.compile(r"\b(consorti\w+|multi-institution\w*|shared among|jointly awarded|"
-                     r"joint award|[\w-]+-led team|multi-\w+ team|contributes to|"
-                     r"co-leads?|participat\w+ in)\b", re.IGNORECASE)
+                     r"joint award|[\w-]+-led team|multi-\w+ team)\b", re.IGNORECASE)
 _SHARE_SAID = re.compile(r"share (?:is )?not stated|\bown share\b|subscription", re.IGNORECASE)
 _IPO = re.compile(r"\binitial public offering\b|\bIPO\b")
 _IPO_SAID = re.compile(r"proceeds|how much|selling shareholders|from the company", re.IGNORECASE)
 AVOIDED_SECTOR = "sustainability"  # 27 Dec 2026, platform owner: it may be removed
+# A funding value of the original sheet that no source supports yet starts with this word,
+# in the cell itself, so that it is never read as a verified fact wherever it is copied.
+UNVERIFIED = "Unverified"
 
 
 def funding_wording(signal: Any) -> list[str]:
-    """What a funding value must still say: whose money, and in what state."""
+    """What keeps a value out of Funding Signal, which holds only money this organization
+    received (approved definition): saying "authorized" or "pledged" does not make it so."""
     text = str(signal or "")
     out = []
-    if _AUTHORIZED.search(text) and not _AUTHORIZED_SAID.search(text):
-        out.append("money authorized by a law or by voters is written as funding received")
-    if _PLEDGED.search(text) and not _PLEDGE_SAID.search(text):
-        out.append("a pledge is written as money received")
+    if _AUTHORIZED.search(text):
+        out.append("money authorized by a law or by voters is not funding received")
+    if _PLEDGED.search(text):
+        out.append("a pledge is not funding received")
+    if _TAKES_PART.search(text):
+        out.append("taking part in a funded project, or being part of a funded program, is an "
+                   "activity, not funding received")
+    if _SPONSORED.search(text) and not _MONEY.search(
+            re.sub(r"federally funded", " ", text, flags=re.IGNORECASE)):
+        out.append("sponsorship is not funding unless a source states money under it")
     if _SHARED.search(text) and not _SHARE_SAID.search(text):
         out.append("a shared award does not say what this organization's own share is")
     if _IPO.search(text) and not _IPO_SAID.search(text):
@@ -207,7 +219,12 @@ def _places(r: Record) -> list[tuple[str, str]]:
 
 def _funding(r: Record) -> list[tuple[str, str]]:
     signal, summary = r.get("funding_signal"), r.get("funding_summary")
-    out = [(REVIEW, issue) for issue in funding_wording(signal)]
+    if signal.startswith(UNVERIFIED):
+        out = [(INFO, "funding from the original sheet, unverified until a source supports it")]
+        if summary and not summary.startswith(UNVERIFIED):
+            out.append((FIX, "its funding summary does not say that the funding is unverified"))
+    else:
+        out = [(REVIEW, issue) for issue in funding_wording(signal)]
     if summary and not signal:
         out.append((REVIEW, "a funding summary without any funding signal"))
     extra = _amounts(summary) - _amounts(signal)
@@ -297,42 +314,65 @@ def page_key(url: Any) -> str:
     return re.sub(r":\d+$", "", host(text)) + path.rstrip("/").casefold() + mark + query
 
 
-# --- may it be added to the Directory? --------------------------------------------------
-READY, INCOMPLETE = "Ready", "Incomplete"  # incomplete: nothing wrong, too little is known
-DECIDE, HOLD = "Needs a decision", "Hold"
-_KIND_TEXT = {
-    "commercial_site": "a production site of a company, not an organization itself",
+# --- eligibility, completeness and verification: three questions, three answers -----------
+ELIGIBLE, DECIDE, NOT_ELIGIBLE = "Eligible", "Needs a decision", "Not eligible"
+# What a useful record has. Missing ones make it incomplete, never ineligible.
+CORE = ("category", "description", "website", "country", "primary_sector")
+_NOT_A_RECORD = {
+    "company_location": "a location of its company with no staff or work of its own shown: "
+                        "it belongs in the company's Other Locations",
     "regional_presence": "an organization's presence in a place, with no unit named",
     "program_or_initiative": "a program or initiative, not an organization of its own",
     "group_of_units": "several units under one name",
     "place_or_district": "a place, not an organization",
-    "not_found": "no organization by this name was found",
 }
+_SITE = "a named site of its company with work of its own; it needs no separate legal entity"
+# These findings are about which organization the record is; the others are about one value.
+_IDENTITY_CHECKS = ("name", "website", "category")
 
 
 @dataclass
 class Admission:
-    decision: str
+    eligibility: str
     reasons: list[str] = field(default_factory=list)
+    missing: list[str] = field(default_factory=list)     # of CORE
+    to_correct: list[str] = field(default_factory=list)  # values that do not hold together
 
 
 def admission(kind: str, status: str, issues: Iterable[Issue], values: dict[str, Any],
               successor: str = "") -> Admission:
-    """Whether a record may be added to the Directory. What an entry is (its kind) and
-    whether it may go in are two questions: nothing is removed, a person decides."""
-    if kind in ("not_found", "place_or_district", "group_of_units", "program_or_initiative",
-                "regional_presence"):
-        return Admission(HOLD, [_KIND_TEXT[kind]])
-    if status in ("closed", "merged"):
-        return Admission(HOLD, [f"{status}" + (f" into {successor}" if successor else "")])
-    reasons = []
-    if kind == "commercial_site":
-        reasons.append(_KIND_TEXT[kind])
-    if status == "acquired":
-        reasons.append("acquired" + (f" by {successor}" if successor else ""))
-    missing = [f"no {key}" for key in ("category", "description")
-               if not str(values.get(key) or "").strip()]
-    reasons += [f"{i.check}: {i.detail}" for i in issues
-                if i.level != INFO and i.detail not in missing]
-    decision = DECIDE if reasons else INCOMPLETE if missing else READY
-    return Admission(decision, list(dict.fromkeys(reasons + missing)))
+    """Whether the entry may have its own record, and apart from that what it still lacks.
+
+    "Eligible" is about what the entry is. It never says that its values are verified (see
+    ``verification``) or that it is complete. Nothing is removed: a person decides."""
+    issues = [i for i in issues if i.level != INFO]
+    missing = [k for k in CORE if not str(values.get(k) or "").strip()]
+    to_correct = [f"{i.check}: {i.detail}" for i in issues if i.check not in _IDENTITY_CHECKS]
+    identity = [f"{i.check}: {i.detail}" for i in issues
+                if i.check in _IDENTITY_CHECKS and i.detail != "no category"]
+    if kind in _NOT_A_RECORD:
+        found, reasons = NOT_ELIGIBLE, [_NOT_A_RECORD[kind]]
+    elif status in ("closed", "merged"):
+        found, reasons = NOT_ELIGIBLE, [status + (f" into {successor}" if successor else "")]
+    elif kind == "not_found":
+        found, reasons = DECIDE, ["not identified: no organization by this name was found"]
+    elif status == "acquired":
+        found, reasons = DECIDE, [
+            "acquired" + (f" by {successor}" if successor else "") + ": it keeps a record of "
+            "its own only if its brand, team, product or facility goes on"]
+    elif identity:
+        found, reasons = DECIDE, identity
+    else:
+        found, reasons = ELIGIBLE, [_SITE] if kind == "commercial_site" else []
+    return Admission(found, list(dict.fromkeys(reasons)), missing,
+                     list(dict.fromkeys(to_correct)))
+
+
+def verification(verified: int, unverified: int) -> str:
+    """How many of a record's values a source supports, in words for the report."""
+    total = verified + unverified
+    if not total:
+        return "no values"
+    if not unverified:
+        return f"all {total} values verified on a source"
+    return f"{verified or 'none'} of {total} values verified on a source"

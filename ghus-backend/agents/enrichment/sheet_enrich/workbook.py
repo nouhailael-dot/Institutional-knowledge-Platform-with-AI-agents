@@ -10,9 +10,14 @@ from openpyxl.styles import Font, PatternFill
 
 from .catalog import DERIVED, NEVER_FILLED, Catalog
 from .pipeline import Decision, OrgState, blank, final_values, org_key
-from .reconcile import Issue, admission
+from .reconcile import Issue, admission, verification
 
 FILLED = PatternFill("solid", fgColor="E2EFDA")  # light green: written by the agent
+# Where a value comes from (AI provenance).
+SHEET_VALUE = "sheet value, not verified by this run"
+FOUND_AGAIN = "sheet value, found again on a page"
+ADDED_TO = "sheet value with items the agent added"
+FOUND = "found by the agent"
 REPORT_SHEETS = ("AI screening", "AI admission", "AI evidence", "AI provenance",
                  "AI proposed changes", "AI review", "AI reconciliation", "AI not written",
                  "AI completeness", "AI run cost")
@@ -71,15 +76,15 @@ def provenance(state: OrgState, decisions: list[Decision]) -> list[list[Any]]:
             continue
         d = by_key.get(key)
         if d is None:
-            basis = "sheet value, not verified by this run"
+            basis = SHEET_VALUE
         elif key in DERIVED:
             basis = "derived by code"
         elif d.status == "same":
-            basis = "sheet value, found again on a page"
+            basis = FOUND_AGAIN
         elif d.status == "added":
-            basis = "sheet value with items the agent added"
+            basis = ADDED_TO
         else:
-            basis = "found by the agent"
+            basis = FOUND
         out.append([key, str(value), basis, d.quote if d else "", d.url if d else "",
                     state.read_on if d and d.url else "", d.check if d else ""])
     return out
@@ -116,7 +121,10 @@ def write_output(src: Path, out: Path, sheet: str, catalog: Catalog,
                                             "Official name", "Enriched", "Note",
                                             "Checked from", "Source URL", "Quote",
                                             "Successor"])
-    admitted = _sheet(wb, "AI admission", ["Rows", "Organization", "Directory", "Why"])
+    # Three separate answers: an eligible entry is not thereby complete, nor verified.
+    admitted = _sheet(wb, "AI admission", ["Rows", "Organization", "Directory eligibility",
+                                           "Why", "Verification", "Missing",
+                                           "Values to correct"])
     origin = _sheet(wb, "AI provenance", ["Rows", "Organization", "Field", "Value", "Basis",
                                           "Quote", "Source URL", "Page read on", "Check"])
     checks = _sheet(wb, "AI reconciliation", ["Rows", "Organization", "Check", "Finding",
@@ -174,10 +182,16 @@ def write_output(src: Path, out: Path, sheet: str, catalog: Catalog,
                           sc.get("successor", "")])
         may = admission(sc.get("kind", ""), sc.get("status", ""),
                         [i for i in issues if i.ref == rows], after, sc.get("successor", ""))
-        admitted.append([rows, state.name, may.decision, "; ".join(may.reasons)])
-        counts[may.decision] = counts.get(may.decision, 0) + 1
-        for line in provenance(state, decisions):
+        lines = provenance(state, decisions)
+        for line in lines:
             origin.append([rows, state.name, *line])
+        # A list the agent only added to still holds the sheet's own, unverified items.
+        sourced = sum(line[2] in (FOUND, FOUND_AGAIN) for line in lines)
+        own = sum(line[2] in (SHEET_VALUE, ADDED_TO) for line in lines)
+        admitted.append([rows, state.name, may.eligibility, "; ".join(may.reasons),
+                         verification(sourced, own), "; ".join(may.missing),
+                         "; ".join(may.to_correct)])
+        counts[may.eligibility] = counts.get(may.eligibility, 0) + 1
         costs.append([state.name] + [round(state.costs.get(k, 0.0), 4) for k in COST_STAGES]
                      + [round(state.spent, 4)])
     total = sum(s.spent for s, _ in results)

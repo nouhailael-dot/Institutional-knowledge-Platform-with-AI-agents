@@ -727,14 +727,14 @@ def test_the_reader_gets_the_category_types(catalog):
 
 
 def test_an_entry_that_is_not_an_organization_is_screened_out(catalog, tmp_path):
-    screen = {"kind": "commercial_site", "status": "active", "official_name": "",
-              "note": "A copper mine operated by Acme.",
-              "evidence": [{"url": "https://acme.example", "quote": "our mine"}]}
+    screen = {"kind": "company_location", "status": "active", "official_name": "",
+              "note": "An address of Acme.",
+              "evidence": [{"url": "https://acme.example", "quote": "our office"}]}
     pipe, caller = _pipeline(catalog, tmp_path)
     caller.answers["screen"] = screen
     state = _state()
     pipe.run([state])
-    assert state.excluded == "not enriched: commercial site"
+    assert state.excluded == "not enriched: company location"
     assert not [p for p in caller.sent if p["model"] == cc.CHECKER_MODEL]
     assert "read" not in state.costs and decide(state, catalog) == []
     out = tmp_path / "out.xlsx"
@@ -746,7 +746,7 @@ def test_an_entry_that_is_not_an_organization_is_screened_out(catalog, tmp_path)
     wb.save(src)
     write_output(src, out, "Organizations", catalog, [(state, [])])
     rows = list(openpyxl.load_workbook(out)["AI screening"].iter_rows(values_only=True))
-    assert rows[1][2:6] == ("commercial_site", "active", None, "no - commercial site")
+    assert rows[1][2:6] == ("company_location", "active", None, "no - company location")
 
 
 def test_a_real_organization_is_enriched_and_the_screen_only_run_stops(catalog, tmp_path):

@@ -32,7 +32,7 @@ Rules:
 - Every fact must belong to this exact organization: not its parent, a subsidiary, a partner, or another organization with a similar name. Pages about another organization are not evidence for this one.
 - Put each fact in the field it belongs to, and never repeat the same information in several fields.
 - Funding the organization received is not funding it distributes, administers or offers.
-- Funding needs its recipient. Give an entry only when the quote shows who received the money, and write its state as the page does: pledged, announced, authorized, awarded or received. Money a law authorizes or voters approve is not received yet. An award to a consortium, a team, a project, the parent or one department is written as theirs, with this organization's own share only when a page states it ("own share not stated"); taking part in a funded project is a current activity, not funding. Of a share offering, say what the company itself received only when stated.
+- Funding needs its recipient. Give an entry only for money the quote shows this organization received or was awarded, and say when it was only announced. These are not funding, and are written as a current activity when they matter: money a law authorizes or voters approve; a pledge; sponsorship when no money is stated under it; a funded project or consortium the organization only takes part in; money another body received that benefits it (for a facility, money its operator received explicitly for that facility does count). An award it received together with others is written as the consortium's, with this organization's own share only when a page states it ("own share not stated"). Of a share offering, give only what the company itself received.
 - The organization's own locations are not the locations of its projects, its regional presence or the markets it serves, nor planned, online or partner sites.
 - Its parent organization, operator, owner, founder, sponsor and partners are different relationships: name each only where a page states that relationship. Its parent is the nearest unit it belongs to (the college, not the university). Having been founded or funded by an organization, or sharing its web address, does not make that organization its parent.
 - Say whether an activity is current, historical or planned, as the page shows it.
@@ -46,9 +46,12 @@ Rules:
 # units are not the university. As the approved definitions say, they stay in the
 # university category with the type of their own job (a test on 10 organizations found
 # the first wording could be read as moving them out of it).
+# 28 Dec 2026 (platform owner): a site needs no legal entity to have its own record.
 SITES_ARE_NOT_SUBSIDIARIES = (
-    "A mine, plant, refinery or other production site is a Subsidiary / Business Unit only "
-    "when a page names the legal entity or formal business unit it is; otherwise leave "
+    "A mine, plant, refinery or other production site can have its own record without a "
+    "separate legal entity: a company record linked to the company that runs it, holding "
+    "facts about the site only, never the company's. Its type is Subsidiary / Business Unit "
+    "only when a page names the legal entity or formal business unit it is; otherwise leave "
     "category_type out. It is never an Applied Research Facility because it is a facility")
 UNITS_ARE_NOT_THE_UNIVERSITY = (
     "A university's research center, laboratory, accelerator, facility or extension "
@@ -123,14 +126,16 @@ def reader_request(catalog: Catalog, category: Category | None, name: str,
 
 
 # --- screening: is it a real, current organization? -------------------------
-SCREEN_KINDS = ("organization", "commercial_site", "regional_presence",
+SCREEN_KINDS = ("organization", "commercial_site", "company_location", "regional_presence",
                 "program_or_initiative", "group_of_units", "place_or_district", "not_found")
+ENRICHED_KINDS = ("organization", "commercial_site")
 SCREEN_STATUS = ("active", "renamed", "acquired", "merged", "closed", "unknown")
 SCREEN_RULES = """You check whether a spreadsheet entry is a real organization, for GHUS COMPASS, a map of organizations kept by Global Hubs U.S. Answer from the pages given only; never from general knowledge. Check that the pages are about this exact organization, not its parent, a subsidiary, a partner or an organization with a similar name.
 
 kind:
 - organization: an organization, or a unit of one with its own identity and staff (a university department, research center, laboratory, research or test facility, field station, government office, company, nonprofit, fund).
-- commercial_site: a mine, plant, refinery, factory or other operating site of a company, not an organization itself.
+- commercial_site: a mine, plant, refinery, factory or other operating site of a company that the pages present by its own name with its own staff or work (what it makes or does, its size or capacity). It needs no legal entity of its own.
+- company_location: a site the pages only list as an address or location of its company, with no staff or work of its own.
 - regional_presence: an organization's activity in a city or region ("X Midwest R&D", "X (Pittsburgh presence)"), when the pages name no unit there with its own name.
 - program_or_initiative: a program, initiative, project or grant scheme run by an organization, with no identity of its own.
 - group_of_units: several units or organizations listed under one name ("X research centers", "Y initiatives").
@@ -257,7 +262,8 @@ def identity_request(name: str, values: dict[str, Any], model: str = READER_MODE
         "organization was renamed, acquired, merged or closed, say so and name the "
         "organization that took it over in successor; the successor's website is not this "
         "organization's website. Say too if the entry is not an "
-        "organization at all: a company's mine or plant (commercial_site), a company's or "
+        "organization itself: a company's named mine or plant with its own work "
+        "(commercial_site), a mere address of a company (company_location), a company's or "
         "agency's activity in a region with no named unit (regional_presence), a program or "
         "initiative of an organization (program_or_initiative), several units under one "
         "name (group_of_units), or a park or district as a place (place_or_district). Also "
@@ -268,7 +274,8 @@ def identity_request(name: str, values: dict[str, Any], model: str = READER_MODE
         'End your answer with one JSON object on its own: {"website": "<url or not_found>", '
         '"other_pages": ["<url>", ...], '
         '"status": "active|renamed|acquired|merged|closed|not_found", '
-        '"kind": "organization|commercial_site|regional_presence|program_or_initiative|'
+        '"kind": "organization|commercial_site|company_location|regional_presence|'
+        'program_or_initiative|'
         'group_of_units|place_or_district|not_found", "official_name": "<name or empty>", '
         '"successor": "<name or empty>", '
         '"note": "<one sentence>"}')
@@ -322,7 +329,7 @@ For each item check:
 A field with several values is checked fact by fact: keep the supported ones and leave out the rest.
 
 A quote that has the organization's name and the right amount is not enough. Read what it means:
-- Funding (funding_signal, funding_summary, main_funders): who gave the money, who received it, what this organization's role was, which amount is its own, and its state. Money of a consortium, a multi-institution project, a team, the parent, a department or individual researchers is not this organization's: correct the value to say whose award it is and that its own share is not stated, or reject it when the organization only takes part. Money authorized by a law or approved by voters is not received; a pledge is not a payment; the total of a share offering is not what the company received; sponsorship is a contract or a grant only when the quote says so. Answer funding with one object per entry of funding_signal: entry (a few words), recipient (as the quote names it), role of this organization (recipient; shares_award when others share it; beneficiary when another body received it for this one; administrator; funder; unclear), own_amount and status. Leave funding empty when there is no funding_signal.
+- Funding (funding_signal, funding_summary, main_funders): who gave the money, who received it, what this organization's role was, which amount is its own, and its state. Money of a consortium, a multi-institution project, a team, the parent, a department or individual researchers is not this organization's: when this organization is one of the recipients, correct the value to say whose award it is and that its own share is not stated; when it only takes part or benefits, reject it. Money authorized by a law or approved by voters is not received; a pledge is not a payment; sponsorship is not funding unless the quote states money under it: reject these. The total of a share offering is not what the company received. Answer funding with one object per entry of funding_signal: entry (a few words), recipient (as the quote names it), role of this organization (recipient; shares_award when it is one of several recipients; participant when it only takes part in the funded project; beneficiary when another body received it, with own_amount stated only for money received explicitly for this one; administrator; funder; unclear), own_amount and status. Leave funding empty when there is no funding_signal.
 - Relationships (parent_organization, operated_by, sponsoring_agency): the direction and the kind. A founder, funder, sponsor or partner is not the parent; the nearest unit it belongs to is.
 - Places (city, other_locations): its own, existing, physical site. Not a planned, online or partner site, a project's place, or the headquarters of the whole organization when the record is one of its units or regional offices.
 - Time: current, past and planned are not the same; correct a value that turns one into another.
@@ -334,7 +341,7 @@ For each item answer:
 - review: the sources conflict, or the fact is uncertain; it goes to Review and is not written.
 Leave corrected_value empty unless the verdict is correct. One short reason per item. Never add facts that are not in the quotes.
 
-category and category_type: check them against the approved definitions, each on its own evidence. A university's research center, laboratory, accelerator or facility is not the university. A mine, plant or other production site is a Subsidiary / Business Unit only when the quotes name its legal entity or formal business unit: reject the type otherwise.
+category and category_type: check them against the approved definitions, each on its own evidence. A university's research center, laboratory, accelerator or facility is not the university. A mine, plant or other production site may have its own record without a legal entity, but it is a Subsidiary / Business Unit only when the quotes name its legal entity or formal business unit: reject the type otherwise, not the category.
 
 website: keep the organization's own site, or for a unit, fund or program its own page on a parent's site. When the value is a parent's or another organization's home page and one of pages_read_on_this_site is this organization's own page, answer correct with that page's url exactly. Reject only when none is."""
 

@@ -59,7 +59,7 @@ from .reconcile import (
 
 STAGES = ("identity", "pages", "rescue", "screen", "classify", "read", "follow_up", "verify",
           "check")
-# Not run for an entry the screening found is not a real, current organization.
+# Not run for an entry the screening found is not a real, current organization or site.
 GATED = ("classify", "read", "follow_up", "verify", "check")
 RESCUE_MAX_URLS = 5          # pages per organization read by Claude's web fetch
 FAILED = ("blocked", "error")  # worth another reader; missing (404) and robots are not
@@ -100,7 +100,7 @@ class OrgState:
     def excluded(self) -> str:
         """Why this entry is not enriched ("" when it is): the screening's verdict."""
         kind, status = self.screen.get("kind"), self.screen.get("status")
-        if kind and kind != "organization":
+        if kind and kind not in cc.ENRICHED_KINDS:
             return f"not enriched: {kind.replace('_', ' ')}"
         if status in ("closed", "merged"):
             return f"not enriched: {status}"
@@ -860,24 +860,39 @@ def site_key(url: str | None) -> str:
     return (host(url) + parts.path.rstrip("/")).casefold() if parts.netloc else ""
 
 
+def _not_received(fact: dict) -> str:
+    """Why one funding entry is not money this organization received ("" when it is)."""
+    role, status = fact["role"], fact["status"]
+    if role in ("administrator", "funder"):
+        return "the organization gives or manages this money, it did not receive it"
+    if role == "participant":
+        return "the organization only takes part in the funded project"
+    # For a facility, what its operator received explicitly for that facility does count.
+    if role == "beneficiary" and fact["own_amount"] == "not_stated":
+        return f"received by {fact['recipient'] or 'another body'}, not by this organization"
+    if status == "authorized":
+        return "authorized only: no source shows the organization received it"
+    if status == "pledged":
+        return "a pledge: no source shows that it was paid"
+    return ""
+
+
 def funding_problem(value: str, check: dict) -> tuple[str, str]:
     """(status, why) when the checker's own answers do not support a funding value it kept.
 
     Opus says keep or correct, and also who received each amount; code holds the two
     together, so an award to somebody else is never written as this organization's."""
     facts = check.get("funding") or []
-    others = [f for f in facts if f["role"] in ("administrator", "funder")]
-    if facts and len(others) == len(facts):
-        return "not_written", "the organization gives or manages this money, it did not receive it"
-    waiting = [f for f in facts if f["status"] == "authorized"]
-    if facts and len(waiting) == len(facts):
-        return "not_written", "authorized only: no source shows the organization received it"
-    doubts = [f"{f['entry']}: received by {f['recipient'] or 'an unnamed recipient'}"
-              for f in facts if f["role"] == "unclear" or f in others or f in waiting]
-    if any(f["role"] in ("shares_award", "beneficiary") and f["own_amount"] == "not_stated"
+    outside = [_not_received(f) for f in facts]
+    if facts and all(outside):
+        return "not_written", "; ".join(dict.fromkeys(outside))
+    doubts = [f"{f['entry']}: {why}" for f, why in zip(facts, outside, strict=True) if why]
+    doubts += [f"{f['entry']}: who received it is not clear" for f in facts
+               if f["role"] == "unclear"]
+    if any(f["role"] == "shares_award" and f["own_amount"] == "not_stated"
            for f in facts) and "share not stated" not in value.casefold():
-        doubts.append("the award is shared or another body's, and the value does not say that "
-                      "its own share is not stated")
+        doubts.append("the award is shared, and the value does not say that its own share is "
+                      "not stated")
     doubts += funding_wording(value)
     return ("review", "; ".join(dict.fromkeys(doubts))) if doubts else ("", "")
 
