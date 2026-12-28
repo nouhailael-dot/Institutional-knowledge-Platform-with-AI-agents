@@ -56,7 +56,7 @@ class _Cursor:
         self.tables, self.description, self._rows = tables, None, []
 
     def execute(self, sql, params):
-        table = "actor" if "FROM actor_read" in sql else "event"
+        table = "actor" if "FROM organization" in sql else "event"
         cols, rows = self.tables[table]
         self.description = [type("C", (), {"name": c})() for c in cols]
         self._rows = rows

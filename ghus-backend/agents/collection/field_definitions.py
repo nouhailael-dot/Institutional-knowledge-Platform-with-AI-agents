@@ -67,6 +67,8 @@ STORAGE: dict[str, dict[str, str]] = {
         "network_scope": "network_scope_locations", "member_types": "member_types",
         "initiatives_working_groups": "current_initiative_working_group",
         "named_members": "linked_members",
+        # 16 Dec 2026: agreed nonprofit fields that had no box, read from IRS filings.
+        "financial_scale": "financial_scale", "tax_exempt_status": "tax_exempt_status",
     },
     "event": {
         "name": "name", "event_type": "event_type", "description": "description",

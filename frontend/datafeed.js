@@ -6,7 +6,7 @@
 // and confirming hands the records to the GHUS backend, which stages them for
 // Review. Nothing is added to the map, or verified, without a GHUS decision.
 
-import {lightPullBoxes, formatFactValue} from "./review.js?v=20261130c";
+import {lightPullBoxes, formatFactValue} from "./review.js?v=20261216a";
 import {createDateInput, usDate, usDateTime} from "./dates.js?v=20261110b";
 
 export const RECORD_TYPES = [
@@ -23,6 +23,8 @@ export const STATUS = {
   waiting: {label: "Already waiting in Review Results", tone: "muted"},
   // Matches a record waiting in Pending Deletion: the reviewer is told, nothing is stored (24 Nov 2026).
   deleted: {label: "Matches a deleted record", tone: "warn"},
+  // The same record as an earlier row of the file: merged into it, sent once (8 Dec 2026).
+  merged: {label: "Merged into another row", tone: "muted"},
 };
 
 export const FILTERS = [
@@ -33,6 +35,7 @@ export const FILTERS = [
   {id: "possible", label: "Possible duplicates"},
   {id: "waiting", label: "Already in Review Results"},
   {id: "deleted", label: "Matches a deleted record"},
+  {id: "merged", label: "Merged into another row"},
 ];
 
 export function typeInfo(recordType) {
@@ -55,6 +58,7 @@ export function summaryTiles(counts = {}) {
       tone: ""},
     {key: "deleted_matches", label: "Match a deleted record", value: counts.deleted_matches ?? 0,
       tone: counts.deleted_matches ? "warn" : ""},
+    {key: "merged", label: "Merged into another row", value: counts.merged ?? 0, tone: ""},
     {key: "missing_optional", label: "Missing optional info",
       value: counts.missing_optional ?? 0, tone: ""},
   ];
@@ -248,6 +252,8 @@ export function importResult(item = {}) {
   const c = item.counts || {};
   // A directory import is stored after COMPASS completes it: waiting means completing.
   if (item.admission === "directory" && c.pending) return {label: "Completing Information", tone: "partly"};
+  // New database: what could not be stored at once waits in Review as a possible duplicate.
+  if (c.in_review) return {label: "Partly in Review", tone: "partly"};
   const decided = (c.approved_new || 0) + (c.matched_existing || 0) + (c.rejected || 0) + (c.deferred || 0);
   if (c.pending) return decided ? {label: "Partly Reviewed", tone: "partly"} : {label: "Awaiting Review", tone: "waiting"};
   if ((c.approved_new || 0) + (c.matched_existing || 0)) return {label: "Stored in the Directory", tone: "added"};
@@ -345,7 +351,8 @@ export function missingOrganizationsLine(names = []) {
 
 /** The question asked before an import is withdrawn (13 Nov 2026). */
 export function withdrawLine(item = {}) {
-  const n = item.counts?.pending || 0;
+  // New database: what waits in Review is counted as in_review (pending is the completion).
+  const n = (item.counts?.pending || 0) + (item.counts?.in_review || 0);
   return `Withdraw “${item.import_name}”? Its ${n === 1 ? "record" : `${n} records`} waiting in Review `
     + `Results ${n === 1 ? "is" : "are"} taken off Review Results and this import leaves Import History. `
     + "Nothing was stored in the Directory from it, and the same file can then be uploaded again. "

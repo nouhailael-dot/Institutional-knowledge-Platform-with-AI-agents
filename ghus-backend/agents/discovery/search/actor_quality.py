@@ -406,6 +406,14 @@ def assess_actor(
         holds.append("no_substantive_work")
         reasons.append("The page names no concrete programmes, research or use cases.")
 
+    if record.get("category_needs_review"):
+        # 14 Dec 2026 (agent optimization 4.1 and 5): the classifier's doubt - an
+        # uncertain kind, a programme GHUS does not keep, an unknown type or a doubtful
+        # category - is never accepted without a person.
+        holds.append("classification_doubt")
+        note = " ".join(str(record.get("category_note") or "").split())[:200]
+        reasons.append("Its classification needs a person" + (f": {note}" if note else "."))
+
     description = str(record.get("description") or "").strip()
     if _DESCRIBES_A_PAGE.search(description):
         holds.append("describes_a_page")

@@ -31,15 +31,25 @@ FACT_PARTS: dict[str, dict[str, str]] = {
     # ---- common
     "funding_signal": {"amount": TEXT, "funder": TEXT, "funding_type": TEXT, "program": TEXT,
                        "date": TEXT},
-    "international_connection": {"partner": TEXT, "country": TEXT, "connection_type": TEXT},
+    # 14 Dec 2026: the parts the approved definitions name (no definition changed): the
+    # programme or project, what it does and its dates.
+    "international_connection": {"partner": TEXT, "country": TEXT, "connection_type": TEXT,
+                                 "program": TEXT, "description": TEXT, "dates": TEXT},
     # ---- company
+    # Company Size: "each figure with its own year" (approved definition).
     "ownership_and_size": {"ownership": TEXT, "parent_organization": TEXT, "employees": NUMBER,
-                           "customers": NUMBER, "sites": NUMBER, "revenue": TEXT},
+                           "employees_year": TEXT, "customers": NUMBER,
+                           "customers_year": TEXT, "sites": NUMBER, "sites_year": TEXT,
+                           "revenue": TEXT, "revenue_year": TEXT},
     "mapped_geography_operations": {"places": LIST, "scope": TEXT},
     # ---- startup
     "founding_year_location": {"founded_year": NUMBER, "founded_in": TEXT},
     "funding_stage": {"stage": TEXT, "amount": TEXT, "date": TEXT, "investors": LIST},
     "pilot_customer_evidence": {"customer": TEXT, "project": TEXT, "date": TEXT},
+    # Current Activities (16 Dec 2026): the one list of projects for every category, in
+    # the approved definition's parts. "end" is a date or "ongoing".
+    "current_activities": {"name": TEXT, "kind": TEXT, "description": TEXT,
+                           "partners": LIST, "funder": TEXT, "start": TEXT, "end": TEXT},
     # ---- research centre, laboratory, facility, hospital
     "parent_and_center_type": {"parent_organization": TEXT, "center_type": TEXT},
     "active_recent_projects": {"projects": LIST},
@@ -67,8 +77,12 @@ FACT_PARTS: dict[str, dict[str, str]] = {
     "relevant_program": {"name": TEXT, "description": TEXT},
     "programs_grant_themes": {"themes": LIST},
     "sector_geographic_scope": {"sectors": LIST, "places": LIST},
-    "member_types": {"member_types": LIST},
-    "current_initiative_working_group": {"name": TEXT, "description": TEXT},
+    # Member Types: "the number of members when stated, the count carrying its own date".
+    "member_types": {"member_types": LIST, "member_count": NUMBER, "count_date": TEXT},
+    # Initiatives and Working Groups: typed entries, and under each the standards it
+    # produced, each "Name (Authored|Adopted|Endorsed|Referenced)".
+    "current_initiative_working_group": {"name": TEXT, "kind": TEXT, "description": TEXT,
+                                         "standards": LIST},
     "linked_members": {"members": LIST},
     "network_scope_locations": {"places": LIST},
 }
@@ -84,6 +98,13 @@ NEEDS_ONE_OF: dict[str, tuple[str, ...]] = {
     "pilot_customer_evidence": ("customer", "project"),
     "published_fund_size": ("amount",),
     "scale_indicator": ("figure",),
+    # A project, program or initiative is known by its name (15 Dec 2026: two nameless
+    # readings were proposed as new initiatives beside the named ones recorded).
+    "current_project": ("name",),
+    "current_initiative": ("name",),
+    "relevant_program": ("name",),
+    "current_initiative_working_group": ("name",),
+    "current_activities": ("name",),
 }
 
 
@@ -114,6 +135,7 @@ DESCRIPTIVE = frozenset({
     "testing_demonstration_scope", "clinical_research_focus", "topic_business_segment_product",
     "technology_and_problem", "topic_investment_thesis", "topic_mandate_program",
     "mission_sector_focus", "association_type", "description",
+    "primary_technical_focus", "technical_approach",
 })
 
 # Kept inside a stored value to say which parts an earlier reading supplied.
@@ -126,13 +148,15 @@ CARRIED_OVER = "carried_over"
 ENTRY_BOXES = frozenset({
     "funding_signal", "recent_activity", "current_project", "current_initiative",
     "relevant_program", "pilot_customer_evidence", "current_initiative_working_group",
-    "international_connection",
+    "international_connection", "current_activities",
 })
 ENTRIES = "entries"
 STATUS = "status"
 MAX_ENTRIES = 10
 MAX_ENTRIES_PER_READ = 5
 ENTRY_YEARS = 2
+# Current Activities keeps projects completed in the last three years (approved definition).
+YEARS_KEPT = {"current_activities": 3}
 
 _STOP = frozenset({"the", "and", "for", "with", "its", "from", "this", "that", "are", "has",
                    "was", "our", "inc", "llc", "ltd", "corp"})
@@ -278,6 +302,27 @@ def _same_part(before, after) -> bool:
     return same_text(before, after)
 
 
+# One line of text holding several entries, as a spreadsheet writes them (15 Dec 2026):
+# "Market Development committee (committee): sets priorities; On-Farm Trial Network
+# (initiative): field-scale crop trials". Split at "; " before a capital or a figure, and
+# "Name (kind): description" read as those parts. Twin: writer/boxes.py split_entries.
+_ENTRY_SPLIT = re.compile(r";\s+(?=[A-Z0-9])")
+_NAMED_ENTRY = re.compile(r"^(?P<name>[^():;]{2,120}?)\s*\((?P<kind>[^()]{1,40})\)\s*:\s*(?P<description>.+)$",
+                          re.S)
+
+
+def split_entries(text: str) -> list:
+    out: list = []
+    for part in _ENTRY_SPLIT.split(str(text or "").strip()):
+        part = part.strip().rstrip(";").strip()
+        if not part:
+            continue
+        named = _NAMED_ENTRY.match(part)
+        out.append({key: named.group(key).strip() for key in ("name", "kind", "description")}
+                   if named else part)
+    return out
+
+
 def entries_of(value) -> list:
     """An entry box's entries, whatever shape was stored: a list, one item, or none."""
     value = _decode(value)
@@ -287,11 +332,13 @@ def entries_of(value) -> list:
         return [e for e in value[ENTRIES] if e not in (None, "", [], {})]
     if isinstance(value, list):
         return [e for e in value if e not in (None, "", [], {})]
+    if isinstance(value, str):
+        return split_entries(value)
     return [value]
 
 
 def _entry_year(entry) -> int | None:
-    text = " ".join(str(entry.get(part) or "") for part in ("date", "end_year", "year")) \
+    text = " ".join(str(entry.get(part) or "") for part in ("date", "end_year", "year", "end")) \
         if isinstance(entry, Mapping) else ""
     years = [int(y) for y in re.findall(r"(?<!\d)((?:19|20)\d{2})(?!\d)", text)]
     return max(years) if years else None
@@ -377,7 +424,8 @@ def entry_value(entries, *, today_year: int | None = None, key: str | None = Non
     if key == "funding_signal":
         return _funding_value(entries, year)
     ordered = sorted(entries, key=lambda e: _entry_year(e) or year, reverse=True)
-    kept = [e for e in ordered if (_entry_year(e) or year) >= year - ENTRY_YEARS]
+    kept = [e for e in ordered
+            if (_entry_year(e) or year) >= year - YEARS_KEPT.get(key or "", ENTRY_YEARS)]
     # Never an empty box from a found value: when every entry is old, the newest stays.
     return {ENTRIES: (kept or ordered[:1])[:MAX_ENTRIES]}
 
@@ -394,6 +442,7 @@ def compare_entries(before, after, key: str | None = None) -> dict:
     beside the others. The merged value keeps every recorded entry.
     """
     old, new = entries_of(before), entries_of(after)
+    new = [e for e in new if not (key and missing_core(key, e))]
     added = [e for e in new if not any(same_entry(o, e) for o in old)]
     added = [e for i, e in enumerate(added) if not any(same_entry(p, e) for p in added[:i])]
     if not added:

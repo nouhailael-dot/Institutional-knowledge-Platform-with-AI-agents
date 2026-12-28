@@ -434,6 +434,10 @@ def test_rejected_records_are_shown_nowhere():
     root = Path(__file__).resolve().parents[1]
     source = (root / "src" / "review" / "postgres_source.py").read_text(encoding="utf-8")
     assert 'retired[card["source_key"]] = "rejected_record"' in source
-    assert "<> 'rejected'" in (root / "src" / "browse.py").read_text(encoding="utf-8").split(
-        "def load_hubs")[1].split("def ")[0]
+    browse = (root / "src" / "browse.py").read_text(encoding="utf-8")
+    assert "status <> 'Rejected'" in browse.split("def _live")[1].split("def ")[0]
+    for loader in ("load_actors", "load_hubs", "load_events", "load_people"):
+        assert "_live('r')" in browse.split(f"def {loader}")[1].split("\ndef ")[0]
     assert "<> 'rejected'" in (root / "src" / "dashboard.py").read_text(encoding="utf-8")
+
+

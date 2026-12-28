@@ -12,8 +12,26 @@ from pathlib import Path
 
 import yaml
 
+from agents.common.entity_kinds import (
+    ENTITY_KIND_MEANINGS,
+    ENTITY_KINDS,
+    compass_eligibility,
+)
+
 CATALOG_PATH = Path(__file__).resolve().parents[2] / "config" / "actor_categories.yaml"
 RECORD_KINDS = ("actor", "person", "event")
+# 14 Dec 2026: the record-kind step answers with the shared entity kinds
+# (agents.common.entity_kinds), or ``uncertain`` when the description does not
+# settle it. An uncertain kind, or a programme GHUS does not keep, still gets a
+# category - and goes to GHUS review instead of being dropped or forced.
+UNCERTAIN_KIND = "uncertain"
+RECORD_KIND_ANSWERS = (*ENTITY_KINDS, UNCERTAIN_KIND)
+# Kinds that are never an actor record: routed out of actor extraction.
+NON_ACTOR_KINDS = frozenset({"person", "event", "group", "place", "other"})
+# The type step may answer ``unknown`` when the pages do not show enough to choose a
+# type - kept apart from Not Applicable, which means no listed type fits. An unknown
+# type is stored empty and sent to review; it is never written as Not Applicable.
+UNKNOWN_TYPE = "unknown"
 CATEGORY_DOUBT_BRIDGE_KIND = "classification"
 CATEGORY_DOUBT_ISSUE = "category_doubt"
 
@@ -59,9 +77,10 @@ GUIDE_DECISION_RULES = (
     "E&I Platform versus Association: does the actor OPERATE the programs or "
     "space itself? E&I Platform. Does it CONVENE a membership of organizations "
     "that each run their own thing? Association / Consortium / Network. "
-    "If you are unsure, do not guess and do not leave it blank: choose Not "
-    "Applicable, give a one-line note explaining the doubt, and send it to GHUS "
-    "review."
+    "If you are unsure of the category, do not guess and do not leave it blank: "
+    "choose the closest category, set doubt to true and give a one-line note naming "
+    "the categories that could apply; GHUS review decides. Not Applicable is a "
+    "category TYPE, never a category."
 )
 
 
@@ -144,7 +163,7 @@ class ActorClassification:
     def as_payload(self) -> dict[str, object]:
         return {
             "actor_category": self.actor_category,
-            "category_type": self.category_type,
+            "category_type": self.category_type or None,
             "category_note": self.category_note,
             "category_needs_review": self.category_needs_review,
             "classification_evidence": {
@@ -232,18 +251,17 @@ def classify_actor_category_type(
     observe("record_kind")
     kind = llm_client.extract_with_tool(
         system=(
-            "Decide whether the subject is an organization actor, a person, or a time-bound "
-            "event. Use only the supplied name and official self-description.\n"
-            "An ACTOR is a standing organization or an operating unit of one - a university, "
-            "a department or institute within it, a company or a named site of one, an agency, "
-            "an association, a fund, a laboratory. It persists; it is not scheduled.\n"
-            "An EVENT is bounded in time: a conference, summit, workshop, call or programme "
-            "intake with dates. A recurring series is still an event.\n"
-            "A PERSON is a named human being, even one described by their role.\n"
+            "Decide what kind of entity the subject is. Use only the supplied name and "
+            "official self-description.\n"
+            f"The kinds: {ENTITY_KIND_MEANINGS}.\n"
+            "An organisation, a unit or a facility persists; it is not scheduled. An event "
+            "is bounded in time; a recurring series is still an event. A person is a named "
+            "human being, even one described by their role.\n"
             "Judge what the subject IS, not what the page is about: a page announcing a "
             "conference hosted by an institute describes an event, while the institute's own "
-            "page describes an actor. This decision gates everything after it, so when the "
-            "description genuinely does not settle it, say so rather than guessing."
+            "page describes an organisation. This decision gates everything after it, so "
+            f"when the description genuinely does not settle it, answer {UNCERTAIN_KIND} "
+            "and say why in the evidence, rather than guessing."
         ),
         user=str(subject),
         tool_name="classify_record_kind",
@@ -252,10 +270,13 @@ def classify_actor_category_type(
         max_tokens=max_tokens,
     )
     record_kind = str((kind or {}).get("record_kind") or "").strip()
-    if record_kind not in RECORD_KINDS:
+    if record_kind == "actor":  # the answer before 14 Dec 2026
+        record_kind = "organization"
+    if record_kind not in RECORD_KIND_ANSWERS:
         raise ActorClassificationError(f"invalid record kind {record_kind!r}")
-    if record_kind != "actor":
-        raise NonActorRecord(record_kind, str((kind or {}).get("evidence") or ""))
+    kind_evidence = str((kind or {}).get("evidence") or "")
+    if record_kind in NON_ACTOR_KINDS:
+        raise NonActorRecord(record_kind, kind_evidence)
 
     observe("category")
     category_raw = llm_client.extract_with_tool(
@@ -307,7 +328,8 @@ def classify_actor_category_type(
             "self-description and the supplied evidence. If nothing listed genuinely fits, "
             f"choose {NOT_APPLICABLE} and give a one-line note saying what the doubt is. "
             f"{NOT_APPLICABLE} is a deliberate choice, never a stand-in for data you did "
-            "not find."
+            f"not find: when the description does not show enough to choose, answer "
+            f"{UNKNOWN_TYPE} with a one-line note."
         ),
         user=str({
             **subject,
@@ -323,10 +345,34 @@ def classify_actor_category_type(
     type_code = forced_type or str(type_raw.get("category_type") or "").strip()
     type_note = _optional_line(type_raw.get("category_note"))
     note = _join_notes(note, type_note)
-    doubt = doubt or bool(type_raw.get("doubt", False)) or type_code in CATCH_ALL_TYPE_CODES
+    type_code, unknown_note = _unknown_type(type_code)
+    note = _join_notes(note, unknown_note)
+    doubt = (doubt or bool(type_raw.get("doubt", False)) or type_code in CATCH_ALL_TYPE_CODES
+             or not type_code)
+    note, doubt = _kind_review(record_kind, kind_evidence, category_code, type_code,
+                               note, doubt)
     return validate_actor_classification(
         ActorClassification(category_code, type_code, note, doubt, evidence), catalog=catalog
     )
+
+
+def _unknown_type(type_code: str) -> tuple[str, str | None]:
+    """``unknown`` (the pages do not show enough) is stored empty, with a note."""
+    if type_code == UNKNOWN_TYPE:
+        return "", "Category type not evidenced on the pages read."
+    return type_code, None
+
+
+def _kind_review(kind: str, evidence: str, category: str, category_type: str,
+                 note: str | None, doubt: bool) -> tuple[str | None, bool]:
+    """An uncertain kind, or a programme GHUS does not keep, goes to review with a note."""
+    if kind == UNCERTAIN_KIND:
+        why = " ".join(evidence.split())[:200]
+        return _join_notes(note, "Record kind uncertain" + (f": {why}" if why else ".")), True
+    eligible, reason = compass_eligibility(kind, [(category, category_type)])
+    if not eligible:
+        return _join_notes(note, f"Eligibility: {reason}."), True
+    return note, doubt
 
 
 def classify_type_for_existing_category(
@@ -362,17 +408,25 @@ def classify_type_for_existing_category(
             "matching it on the stated meaning, using only authoritative or official "
             "self-description evidence. Do not reclassify the actor category. Do not use "
             "sector, funder, fame, organization age, or unsupported inference. If no defined "
-            f"type fits, choose {NOT_APPLICABLE} and give a one-line note."
+            f"type fits, choose {NOT_APPLICABLE} and give a one-line note. If the pages do not "
+            f"show enough to choose, answer {UNKNOWN_TYPE} with a one-line note: "
+            f"{NOT_APPLICABLE} is never a stand-in for missing evidence. If the evidence "
+            "clearly shows the recorded category itself is wrong, keep a type answer, set "
+            "category_conflict to true and say in the note which category the evidence "
+            "shows; GHUS review decides, and the category is not changed here."
         ),
         user=str(subject),
         tool_name="classify_existing_actor_category_type",
         tool_description="Enrich one type without changing the migrated actor category.",
-        input_schema=_type_schema(allowed_types),
+        input_schema=_type_schema(allowed_types, category_conflict=True),
         max_tokens=max_tokens,
     ) or {}
-    category_type = str(raw.get("category_type") or "").strip()
-    note = _optional_line(raw.get("category_note"))
-    doubt = bool(raw.get("doubt", False)) or category_type in CATCH_ALL_TYPE_CODES
+    category_type, unknown_note = _unknown_type(str(raw.get("category_type") or "").strip())
+    note = _join_notes(_optional_line(raw.get("category_note")), unknown_note)
+    if raw.get("category_conflict"):
+        note = _join_notes("Category conflict:", note or "the evidence shows another category.")
+    doubt = (bool(raw.get("doubt", False)) or category_type in CATCH_ALL_TYPE_CODES
+             or not category_type or bool(raw.get("category_conflict")))
     return validate_actor_classification(
         ActorClassification(
             actor_category=category,
@@ -429,13 +483,20 @@ def validate_actor_classification(
 ) -> ActorClassification:
     catalog = catalog or load_category_catalog()
     category = _single_line(result.actor_category, "actor category")
-    category_type = _single_line(result.category_type, "category type")
-    if not catalog.validates(category, category_type):
+    # 14 Dec 2026: a type the pages do not show is left empty, never guessed - only
+    # with a review flag and a note, so GHUS chooses it.
+    category_type = str(result.category_type or "").strip()
+    if not category_type and not result.category_needs_review:
+        raise ActorClassificationError("category type is required")
+    if category_type:
+        category_type = _single_line(category_type, "category type")
+    if category_type and not catalog.validates(category, category_type):
         raise ActorClassificationError(
             f"category type {category_type!r} does not belong to {category!r}"
         )
     note = _optional_line(result.category_note)
-    if (category_type in CATCH_ALL_TYPE_CODES or result.category_needs_review) and not note:
+    if (category_type in CATCH_ALL_TYPE_CODES or result.category_needs_review
+            or not category_type) and not note:
         raise ActorClassificationError(
             "Not Applicable or doubtful classification requires category_note"
         )
@@ -472,7 +533,7 @@ def _validate_hard_rule_result(result: ActorClassification) -> ActorClassificati
             "published organization development-stage evidence requires startup"
         )
     if result.actor_category == "startup":
-        if (evidence.startup_origin not in STARTUP_ORIGIN_TYPES
+        if (evidence.startup_origin not in STARTUP_ORIGIN_TYPES and result.category_type
                 and result.category_type != NOT_APPLICABLE):
             raise ActorClassificationError(
                 "startup origin evidence is required for a specific startup type"
@@ -552,7 +613,7 @@ def _record_kind_schema() -> dict[str, object]:
         "type": "object",
         "additionalProperties": False,
         "properties": {
-            "record_kind": {"type": "string", "enum": list(RECORD_KINDS)},
+            "record_kind": {"type": "string", "enum": list(RECORD_KIND_ANSWERS)},
             "evidence": {"type": "string", "minLength": 1, "maxLength": 500},
         },
         "required": ["record_kind", "evidence"],
@@ -617,12 +678,25 @@ def _category_schema(category_codes: tuple[str, ...]) -> dict[str, object]:
     }
 
 
-def _type_schema(type_codes: tuple[str, ...]) -> dict[str, object]:
+def _type_schema(type_codes: tuple[str, ...], *,
+                 category_conflict: bool = False) -> dict[str, object]:
+    extra: dict[str, object] = {}
+    if category_conflict:
+        extra["category_conflict"] = {
+            "type": "boolean",
+            "description": "True only when the evidence clearly shows the recorded "
+                           "category itself is wrong.",
+        }
     return {
         "type": "object",
         "additionalProperties": False,
         "properties": {
-            "category_type": {"type": "string", "enum": list(type_codes)},
+            **extra,
+            "category_type": {
+                "type": "string", "enum": [*type_codes, UNKNOWN_TYPE],
+                "description": f"{UNKNOWN_TYPE}: the evidence does not show enough to "
+                               f"choose. {NOT_APPLICABLE}: no listed type fits.",
+            },
             "main_job_evidence": {
                 "type": "string", "maxLength": 300,
                 "description": "One sentence from the self-description that shows the "

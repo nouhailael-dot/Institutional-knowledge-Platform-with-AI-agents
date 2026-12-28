@@ -33,6 +33,8 @@ services:
         sync: false
       - key: GHUS_AGENT_CONTACT_EMAIL
         sync: false
+      - key: GHUS_REQUEST_SCHEDULE_MODE   # off | dry-run | live: Monitor requests' later runs (backend/request_scheduler.py)
+        sync: false
       # Plain settings, as on the local shared server.
       - key: MAP_RESEARCH_ENABLED
         value: "1"

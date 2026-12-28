@@ -9,6 +9,16 @@ name: Discovery Requests
 #     what they would search; nothing is searched, nothing is written;
 #   * live runs happen only when asked: a manual dispatch with "live" ticked,
 #     "Run now" on the Discovery page, or the runner started on request.
+#
+# The new database (11 Dec 2026): with the repository variable DATABASE_SCHEMA set
+# to "directory", the job runs the new database's runner instead
+# (agents.collection.directory_request_runner --due) and then hub detection
+# (agents.hubs.directory_detect). The same rule holds: a scheduled run only lists
+# what is due and which hubs would be proposed; a manual dispatch with "live"
+# ticked runs them. Without the variable, the old runner runs, as before.
+#
+# Not active yet: GitHub runs only the workflows in the repository's root
+# .github/workflows, and this file is in ghus-backend/.github/workflows.
 
 on:
   schedule:
@@ -28,12 +38,16 @@ concurrency:
 jobs:
   discovery-requests:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ghus-backend   # as run from the repository root (see above)
     timeout-minutes: 90
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       GHUS_AGENT_CONTACT_EMAIL: ${{ secrets.GHUS_AGENT_CONTACT_EMAIL }}
       LIVE_INPUT: ${{ github.event.inputs.live || 'false' }}
+      DATABASE_SCHEMA: ${{ vars.DATABASE_SCHEMA }}
     steps:
       - uses: actions/checkout@v4
 
@@ -48,10 +62,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$LIVE_INPUT" = "true" ]; then
+          live=false
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$LIVE_INPUT" = "true" ]; then live=true; fi
+          if [ "${DATABASE_SCHEMA:-}" = "directory" ]; then
+            if [ "$live" = "true" ]; then
+              python -m agents.collection.directory_request_runner --due --live --allow-shared-database
+            else
+              python -m agents.collection.directory_request_runner --due
+            fi
+          elif [ "$live" = "true" ]; then
             python -m agents.collection.subscription_runner --live
           else
             python -m agents.collection.subscription_runner
+          fi
+
+      - name: Detect hubs (new database)
+        if: ${{ vars.DATABASE_SCHEMA == 'directory' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$LIVE_INPUT" = "true" ]; then
+            python -m agents.hubs.directory_detect --live --allow-shared-database
+          else
+            python -m agents.hubs.directory_detect
           fi
 
       - name: Upload discovery request reports
@@ -60,7 +93,7 @@ jobs:
         with:
           name: discovery-request-reports
           path: |
-            agents/runs/discovery-requests-report.md
-            agents/runs/discovery-request-*-report.md
-            agents/runs/discovery-request-*-audit.csv
+            ghus-backend/agents/runs/discovery-requests-report.md
+            ghus-backend/agents/runs/discovery-request-*-report.md
+            ghus-backend/agents/runs/discovery-request-*-audit.csv
           if-no-files-found: warn

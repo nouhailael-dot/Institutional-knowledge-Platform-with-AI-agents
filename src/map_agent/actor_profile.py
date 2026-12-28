@@ -44,6 +44,19 @@ for _types in CATEGORY_TYPES.values():
     _types.append(NOT_APPLICABLE)
 CATEGORIES = list(CATEGORY_TYPES)
 ALL_CATEGORY_TYPES = list(dict.fromkeys(t for types in CATEGORY_TYPES.values() for t in types))
+# The map chooses the category and its type as one pair (16 Dec 2026), "Startup /
+# Emerging Technology Company — Independent", so it cannot take another category's type.
+PAIR_SEPARATOR = ' — '
+CATEGORY_AND_TYPE = [f'{c}{PAIR_SEPARATOR}{t}' for c, types in CATEGORY_TYPES.items() for t in types]
+
+
+def _split_category_and_type(entity):
+    """Set actor_type and category_type from the chosen pair, when there is one."""
+    pair = entity.pop('category_and_type', None)
+    if not isinstance(pair, str) or PAIR_SEPARATOR not in pair:
+        return
+    category, _, kind = pair.partition(PAIR_SEPARATOR)
+    entity['actor_type'], entity['category_type'] = category.strip(), kind.strip()
 # The category facts, named as the Organizations template and the update agent name
 # them (24 Nov 2026), so a map fills the same columns: {category label: {key: label}}.
 CATEGORY_FACTS: dict[str, dict[str, str]] = {}
@@ -53,6 +66,52 @@ for _field in contract.FIELDS['actor']:
             _field.header.split(': ', 1)[-1]
 FACT_KEYS = sorted({k for facts in CATEGORY_FACTS.values() for k in facts})
 OTHER_FACT = 'other'
+
+# 16 Dec 2026 (Nouhaila): what a map card asks comes from GHUS's agreed fields file, the
+# same list Monitor and Update reads (writer.boxes.agreed_boxes), in the file's words.
+# The card's own fields (description, location, technical focus...) keep their place;
+# every other agreed field, Recent Activity and Funding Signal included, is a detail
+# under its key. CATEGORY_FACTS above stays for the old database's Data Feed save.
+from writer.boxes import agreed_boxes  # noqa: E402
+
+MAP_OWN = frozenset({
+    'location', 'alternate_names', 'description', 'additional_sectors', 'parent_name',
+    'operated_by', 'why_matched', 'current_activities', 'primary_technical_focus',
+    'technical_approach', 'international_connection', 'um6p_ocp_connection', 'rankings'})
+
+
+def _short(label):
+    # "Startup: Development Stage" -> "Development Stage": the category is said already.
+    return ' / '.join(part.split(': ', 1)[-1] for part in label.split(' / '))
+
+
+DETAIL_FIELDS: dict[str, dict[str, str]] = {}      # {category label: {key: label}}
+DETAIL_WORDS: dict[str, list[tuple[str, str, str]]] = {}   # {category label: [(key, label, definition)]}
+COMMON_DETAILS: list[tuple[str, str, str]] = []
+for _code, _category in taxonomy.CATEGORY_LABELS.items():
+    if _category not in CATEGORY_TYPES:
+        continue
+    for _box in agreed_boxes(_code):
+        if _box['box'] in MAP_OWN:
+            continue
+        _row = (_box['box'], _short(_box['label']), _box['definition'])
+        DETAIL_FIELDS.setdefault(_category, {})[_row[0]] = _row[1]
+        if _box['common']:
+            if _row[0] not in {r[0] for r in COMMON_DETAILS}:
+                COMMON_DETAILS.append(_row)
+        else:
+            DETAIL_WORDS.setdefault(_category, []).append(_row)
+DETAIL_KEYS = sorted({k for facts in DETAIL_FIELDS.values() for k in facts})
+
+
+def agreed_details_guidance():
+    """The agreed fields a card keeps as details, each in the file's own words."""
+    common = '; '.join(f'{k} ({label}): {words}' for k, label, words in COMMON_DETAILS)
+    own = '\n'.join(f'- {category}: ' + '; '.join(f'{k} ({label}): {words}' for k, label, words in rows)
+                    for category, rows in DETAIL_WORDS.items())
+    return ('Agreed fields kept in category_details, each under its key, filled only as its '
+            'agreed definition says and only from the supplied sources. For every organization: '
+            + common + '\nThen only the chosen category\'s own:\n' + own)
 # Names used before the intern guide renamed three categories. Saved operation
 # replays and older maps still carry them.
 LEGACY_CATEGORIES = {
@@ -83,9 +142,9 @@ def region_for(country, state):
         code = 'DC'
     return next((r for r, codes in REGIONS.items() if code in codes.split()), '')
 
-LIGHT_GUIDANCE = '''For actors use the Architecture V2 light pull only. Assign exactly one supplied category by the organization's main job as it describes itself, never by its funder, sector or fame. Any formal unit run by a university (department, college or school, research lab or center, tech transfer office, executive education, accelerator or incubator, medical school, testbed or field site, extension program) is University / Academic Institution, related "unit of" the university. Research Center, Applied Research Facility and E&I Platform are for independent organizations only. Two exceptions never become University: a hospital or medical center is always Hospital / Clinical System / Medical Center, even when a university runs it; a formally designated national laboratory (on the NSF FFRDC list or chartered as one) is always National Laboratory, even when a university holds the operating contract, related "operated by" the operator. Government funding or agency housing alone is not designation; such a lab is a Research Center. An E&I Platform runs programs or space itself; an Association / Consortium / Network convenes member organizations that run their own. Judge a startup by development stage, not age. Keep distinct units separate, one record each. When the category is genuinely uncertain, still choose the closest one and write a one-line category_note explaining the doubt. Then choose the category_type from that category's own list only; when none fits, choose Not Applicable and explain why in category_note. Record factual topic-relevant information, never imagined GHUS use or engagement recommendations. Use 1–3 factual description sentences. Record aliases, sector, mapped topic, strong/moderate match with explanation, country/state/city and a multi-location flag. Record a real parent only with evidence, otherwise do not invent one. Relationships distinguish unit of, operated by, member of, portfolio of, spinout of, funded by and collaborates with. Hub assignment is not inferred here.
-Collect category-specific light facts only: academic—public/private, land-grant if relevant, relevant centers/program names and topic focus; research center—operator/type, focus, 1–2 recent projects and main funders; national lab—sponsor, formal designation and program area; applied facility—operator, facility type, what it tests and current project; hospital—clinical/research focus, academic link, type/scale and initiative; company—public/private, size, relevant product/segment, mapped operating location and current activity; startup—technology/problem, founding year, published stage/TRL, funding stage and visible pilot/customer evidence; E&I platform—operator/type, sector, offerings and scale; investor—type, headquarters, sector/stage/geography, published fund size and thesis; government—jurisdiction, parent, mandate/program and visible funding programs; nonprofit—mission, geography, program and grant themes; association/consortium/network—type, sector/geography, member types, visible initiative and documented members. Category details are concise labeled facts, not full catalogs. Put each category fact in category_details under the key from the chosen category's own list. Give a startup's development stage only as the startup publishes it, and a national laboratory's formal designation only from an official source. A fact that fits no key uses key 'other'.
-One dated recent topic activity, one visible funding signal and documented Africa/Morocco connections may be captured from supplied sources. No exhaustive grants, programs, publications or people directories. Never estimate TRL. Cite collected sources for factual claims. Unsupported information is omitted, never guessed. Use only supplied evidence.'''
+LIGHT_GUIDANCE = '''For actors use the Architecture V2 light pull only. Assign exactly one supplied category by the organization's main job as it describes itself, never by its funder, sector or fame. Any formal unit run by a university (department, college or school, research lab or center, tech transfer office, executive education, accelerator or incubator, medical school, testbed or field site, extension program) is University / Academic Institution, related "unit of" the university. Research Center, Applied Research Facility and E&I Platform are for independent organizations only. Two exceptions never become University: a hospital or medical center is always Hospital / Clinical System / Medical Center, even when a university runs it; a formally designated national laboratory (on the NSF FFRDC list or chartered as one) is always National Laboratory, even when a university holds the operating contract, related "operated by" the operator. Government funding or agency housing alone is not designation; such a lab is a Research Center. An E&I Platform runs programs or space itself; an Association / Consortium / Network convenes member organizations that run their own. Judge a startup by development stage, not age. Keep distinct units separate, one record each. When the category is genuinely uncertain, still choose the closest one and write a one-line category_note explaining the doubt. Then choose category_and_type: that category with one of its own types, as one pair; when none of its types fits, choose that category's Not Applicable pair and explain why in category_note. Record factual topic-relevant information, never imagined GHUS use or engagement recommendations. Use 1–3 factual description sentences. Record aliases, sector, mapped topic, strong/moderate match with explanation, country/state/city and a multi-location flag. Record a real parent only with evidence, otherwise do not invent one. Relationships distinguish unit of, operated by, member of, portfolio of, spinout of, funded by and collaborates with. Hub assignment is not inferred here.
+Put each agreed fact in category_details under its key (listed below with its agreed definition). Category details are concise facts, not full catalogs. Give a startup's development stage only as the startup publishes it, and a national laboratory's formal designation only from an official source. A fact that fits no key uses key 'other'.
+Documented Africa/Morocco connections may be captured from supplied sources. No exhaustive grants, programs, publications or people directories. Never estimate TRL. Cite collected sources for factual claims. Unsupported information is omitted, never guessed. Use only supplied evidence.''' + '\n' + agreed_details_guidance()
 
 # An organization's website must be its own (29 Nov 2026): maps saved a blog post
 # (FarmWise -> picsellia.com), a database page (Blue River -> cbinsights.com) or
@@ -169,11 +228,22 @@ def _spells_the_name(part, name):
         return False
     return len(part) >= 6 and walk(part, 0, 0, False)
 
+# A blog, news or press page is never an organization's own website, even on its own
+# site (8 Dec 2026: blogs.ifas.ufl.edu was a UF/IFAS unit's website). The same words
+# as Data Feed's matching (src/datafeed/matching.py).
+_NOT_A_HOMEPAGE = {'blog', 'blogs', 'news', 'newsroom', 'press', 'media', 'stories', 'magazine'}
+
+
 def website_matches(url, entity):
-    """True when the web address carries the organization's own name."""
+    """True when the web address carries the organization's own name, and is not a
+    blog, news or press page."""
     try:
-        host = urlsplit(canonical_url(url)).hostname or ''
+        parts_of = urlsplit(canonical_url(url))
+        host = parts_of.hostname or ''
     except (ValueError, TypeError, AttributeError):
+        return False
+    first_path = parts_of.path.strip('/').split('/')[0].lower()
+    if set(host.lower().split('.')) & _NOT_A_HOMEPAGE or first_path in _NOT_A_HOMEPAGE:
         return False
     ending = host.rsplit('.', 1)[-1].lower()
     if len(ending) == 2 and ending not in _OPEN_ENDINGS and _is_us(entity):
@@ -218,7 +288,7 @@ def unique_details(details, category=None):
     Mosaic showed "Ownership", "Ownership & Size" and "Ownership and scale", the
     same column found by three searches. The most detailed value is kept. A fact
     in 'other' is one per label."""
-    names = CATEGORY_FACTS.get(category, {})
+    names = DETAIL_FIELDS.get(category, {})
     out, seen = [], {}
     for d in details or []:
         if not isinstance(d, dict) or not str(d.get('value') or '').strip():
@@ -279,8 +349,9 @@ def normalize_actor_profile(entity, available):
     """Normalize retained actor fields and source-supported relationships."""
     entity['profile_version'] = 2
     for field in ('record_status', 'ghus_notes', 'verification_history', 'field_evidence',
-                  'unsupported_fields', 'hub_status', 'um6p_ocp_status'):
+                  'unsupported_fields', 'hub_status'):
         entity.pop(field, None)
+    _split_category_and_type(entity)
     _move_bracketed_names(entity)
     entity['region'] = region_for(entity.get('country'), entity.get('state'))
     if entity.get('website') and not website_matches(entity['website'], entity):
@@ -292,7 +363,7 @@ def normalize_actor_profile(entity, available):
     if entity.get('actor_type') in LEGACY_CATEGORIES:
         entity['actor_type'] = LEGACY_CATEGORIES[entity['actor_type']]
     # A fact keyed for another category is kept, as 'other': never moved to a wrong column.
-    own = CATEGORY_FACTS.get(entity.get('actor_type'), {})
+    own = DETAIL_FIELDS.get(entity.get('actor_type'), {})
     entity['category_details'] = unique_details([
         {**d, 'key': d.get('key') if d.get('key') in own else OTHER_FACT}
         for d in entity.get('category_details', [])

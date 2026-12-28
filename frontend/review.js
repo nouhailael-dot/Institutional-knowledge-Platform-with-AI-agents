@@ -23,7 +23,7 @@ import {
 import {
   BADGES, BUTTONS, CADENCES, FACTS, FIELDS, QUEUE, SECTIONS, SENTENCES,
   TRIGGERS,
-} from "./labels.js?v=20261130a";
+} from "./labels.js?v=20261214a";
 import {isoFromUs, usDate, usDateTime} from "./dates.js?v=20261110b";
 import {askConfirm} from "./dialog.js?v=20261123a";
 
@@ -366,6 +366,99 @@ export function deepPullTarget(candidate) {
     topic: meta.topic_code, name: candidate.display_name || candidate.payload?.name || "This organization"};
 }
 
+/**
+ * "Run a Deep Pull" at the end of an organization's profile (GHUS, 7 Dec 2026):
+ * offered for any organization already in the Directory - its profile, an update
+ * or a check on it, or a new one once verified. Returns {key, actor_id, topic,
+ * name}, {blocked, name} for an organization not in the Directory yet, or null
+ * for a record that is not an organization. Whether GHUS verified it for the
+ * sector is the backend's to check, before it reads and again before it writes;
+ * a refusal says why.
+ */
+export function deepPullOffer(candidate) {
+  if (candidate?.entity_type !== "actor") return null;
+  const meta = candidate.agent_metadata || {};
+  const name = candidate.display_name || candidate.payload?.name || "This organization";
+  const known = ["review_item", "actor_update"].includes(meta.source_table) && meta.entity_id;
+  const actorId = known ? meta.entity_id : candidate.canonical_entity_id;
+  if (!actorId) {
+    return {name, blocked: "A Deep Pull runs on organizations in the Directory that GHUS "
+      + "verified for a sector. Verify this one first; the Deep Pull is offered here afterwards."};
+  }
+  const topic = meta.topic_code || (meta.sector_codes || [])[0] || null;
+  return {key: `${actorId}:${topic || ""}`, actor_id: String(actorId), topic, name};
+}
+
+/** The question asked before a Deep Pull runs: what it reads, searches and costs. */
+export function deepConfirmText(name, plan = {}) {
+  const fields = plan.fields || [];
+  const items = fields.map(fieldLabel).join(", ");
+  const left = Math.max(0, Number(plan.schema_size || 0) - fields.length);
+  return [`Run a Deep Pull for ${name} in ${plan.topic?.name || "this sector"}?`, "",
+    `The agent reads its own website for ${fields.length} selected Deep `
+      + `${fields.length === 1 ? "item" : "items"}: ${items}. For each item its pages do not state, `
+      + `it then searches the web, using only pages that name ${name} in full.`,
+    ...(left ? [`The other ${left} Deep ${left === 1 ? "item waits" : "items wait"} for the next Deep Pull.`] : []),
+    ...(deepCostLine(plan.cost) ? [deepCostLine(plan.cost)] : []), "",
+    "Every value is quoted from the page it came from. Nothing is written yet: what it finds "
+      + "is shown here, item by item, and you verify, edit or reject it as one record."].join("\n");
+}
+
+/** A Deep value as the text a reviewer edits: one line per item of a list. */
+export function deepEditText(value) {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value;
+  if (Array.isArray(value) && value.every(item => typeof item === "string")) return value.join("\n");
+  return formatFactValue(value);
+}
+
+/** What a Deep Pull found for one box: its new value, or the value already recorded. */
+function deepFoundValue(finding = {}) {
+  if (finding.proposed?.value != null) return finding.proposed.value;
+  if (finding.outcome === "unchanged" && finding.previous?.value != null) return finding.previous.value;
+  return null;
+}
+
+/**
+ * The boxes a reviewer changed, ready to send: {box: text, a list (when the box
+ * held a list), or null when they emptied a box that had a value}. Unchanged
+ * boxes are left out, so they are written as found, with their sources.
+ */
+export function deepEdits(check, texts = {}) {
+  const edits = {};
+  for (const finding of check?.findings || []) {
+    const key = finding.field;
+    if (!(key in texts)) continue;
+    const original = deepFoundValue(finding);
+    const text = String(texts[key] ?? "").trim();
+    if (text === deepEditText(original).trim()) continue;
+    if (!text) { if (original !== null) edits[key] = null; continue; }
+    edits[key] = Array.isArray(original)
+      ? text.split("\n").map(line => line.trim()).filter(Boolean) : text;
+  }
+  return edits;
+}
+
+/**
+ * A Deep Pull waiting for a decision, laid out like the Light Pull boxes
+ * (GHUS, 7 Dec 2026): one box per item, its value and the page it came from.
+ */
+export function deepCheckRows(check, texts = {}) {
+  return (check?.findings || []).map(finding => {
+    const value = deepFoundValue(finding);
+    const edited = finding.field in texts && String(texts[finding.field] ?? "").trim()
+      !== deepEditText(value).trim();
+    const note = finding.outcome === "unchanged" && value != null
+      ? "Already in the Directory; its pages did not state it again."
+      : ["conflict", "proposed", "protected"].includes(finding.outcome) && finding.previous?.value != null
+        ? `In the Directory now: ${formatFactValue(finding.previous.value)}`
+        : "";
+    return {key: finding.field, label: fieldLabel(finding.field), value,
+      text: finding.field in texts ? texts[finding.field] : deepEditText(value),
+      source: finding.proposed?.source_url || null, note, edited, missing: value === null};
+  });
+}
+
 /** "About $0.04; never more than $0.15." Only from real past reads. */
 export function deepCostLine(cost) {
   if (!cost) return "";
@@ -384,11 +477,15 @@ export function deepResultLine(checked = {}, applied = null) {
   const found = written.filter(r => r.actual !== "not_found").length;
   const missing = written.filter(r => r.actual === "not_found").length;
   const failed = results.length - written.length;
-  const parts = [`Deep Pull done: ${found} ${found === 1 ? "item" : "items"} found on its pages`];
+  const edited = written.filter(r => r.actual === "edited").length;
+  // On the new database a verified Deep Pull is kept with its run (no field for it yet).
+  const where = applied?.kept ? "kept with its run" : "written to the Directory";
+  const parts = [`Deep Pull verified: ${found} ${found === 1 ? "item" : "items"} ${where}`];
+  if (edited) parts.push(`${edited} as you edited ${edited === 1 ? "it" : "them"}`);
   if (missing) parts.push(`${missing} not stated (recorded as Not Found)`);
   if (applied?.review_items) parts.push(`${applied.review_items} waiting in Review Results`);
   if (failed) parts.push(`${failed} could not be written`);
-  if (!applied) parts.splice(0, 1, "Deep Pull done: its pages state none of the selected items, so nothing was written");
+  if (!applied) parts.splice(0, 1, "Deep Pull verified: no page it read or found states the selected items, so nothing was written");
   return `${parts.join(", ")}. Cost $${Number(checked.cost_usd || 0).toFixed(2)}.`;
 }
 
@@ -985,17 +1082,23 @@ export function factChangeRows(candidate) {
     source_url: fact.source_url || null,
     date_read: fact.date_read ? shortDate(fact.date_read) : "—",
     confidence: fact.confidence || "—",
-    set_by: fact.set_by === "ghus_human" ? "GHUS" : "Agent",
+    set_by: fact.set_by === "ghus_human" ? "GHUS" : fact.set_by === "record" ? "The record" : "Agent",
+    quote: fact.quote || null,
   } : null;
+  // Complete and Update (7 Dec 2026): an event or a person it could not settle.
+  const completion = Boolean(candidate?.agent_metadata?.complete_and_update);
   return {
     field: change.field_key || "",
-    rows: [side(change.current, "In the Directory now"), side(change.proposed, "Found by the update")]
+    rows: [side(change.current, "In the Directory now"),
+      side(change.proposed, completion ? "Found by Complete and Update" : "Found by the update")]
       .filter(Boolean),
+    note: change.note || null,
   };
 }
 
 function factChangeBlock(html, candidate) {
-  const {field, rows} = factChangeRows(candidate);
+  const {field, rows, note} = factChangeRows(candidate);
+  const quoted = rows.filter(row => row.quote);
   return html`<section class="review-section">
     <h3>${reviewFieldLabel(field) || "Value"}: which one is right?</h3>
     <table><thead><tr><th></th><th>Value</th><th>Source</th><th>Read</th>
@@ -1005,6 +1108,8 @@ function factChangeBlock(html, candidate) {
       <td>${row.source_url ? html`<a href=${row.source_url} target="_blank" rel="noreferrer">open</a>` : "—"}</td>
       <td>${row.date_read}</td><td>${row.confidence}</td><td>${row.set_by}</td>
     </tr>`)}</tbody></table>
+    ${quoted.map(row => html`<p key=${`q-${row.label}`} class="review-hint">${row.label}, quoted from the page: “${row.quote}”</p>`)}
+    ${note && html`<p class="review-hint">${note}</p>`}
     <p class="review-hint">${reviewReasonHint(candidate?.agent_metadata?.review_kind)}</p>
   </section>`;
 }
@@ -1038,7 +1143,10 @@ export function decisionOptions(entityType, candidate = null) {
 export function validateReviewDraft(candidate, draft) {
   const errors = {};
   const payload = editableReviewPayload(candidate, draft);
+  // Only what the card lets a person edit can be missing: a link, hub or new-value card
+  // on the new database edits nothing, so its record's name is never "required" (10 Dec 2026).
   ["name", ...(candidate?.entity_type === "person" ? ["affiliation", "role"] : [])]
+    .filter(field => (candidate?.editable_fields || []).includes(field))
     .forEach(field => {
       if (!String(payload[field] ?? "").trim()) errors[field] = "Required.";
     });
@@ -1353,6 +1461,10 @@ export function formatEntries(entries) {
     const {status, ...rest} = entry;
     const tag = FUNDING_STATUS_WORDS[status] ? `[${FUNDING_STATUS_WORDS[status]}] ` : "";
     if (rest.date && rest.description) return `${tag}${usDate(rest.date)} — ${rest.description}`;
+    // A named entry (an initiative, a program): "Name (kind): description" (15 Dec 2026).
+    if (rest.name && rest.description) {
+      return `${tag}${rest.name}${rest.kind ? ` (${rest.kind})` : ""}: ${rest.description}`;
+    }
     const line = formatFactValue(rest).split("\n").join(" · ");
     return line && line !== "No value recorded" ? tag + line : "";
   }).filter(line => line && line !== "No value recorded");
@@ -1415,7 +1527,8 @@ export function lightFactRows(candidate) {
   const recordFacts = candidate?.agent_metadata?.source_table === "actor_update";
   // A Data Feed record's boxes are what GHUS supplied: until a Light Pull
   // reads its pages, an empty box was never looked for.
-  const supplied = Boolean(candidate?.agent_metadata?.data_feed)
+  // So is a held card on the new database (11 Dec 2026), its boxes from its own columns.
+  const supplied = Boolean(candidate?.agent_metadata?.data_feed || candidate?.agent_metadata?.from_columns)
     && !candidate?.agent_metadata?.light_pull_read?.read_at;
   const layerRan = facts.size > 0 && !recordFacts && !supplied;
   const pendingByField = new Map((candidate?.agent_metadata?.changes || [])
@@ -1588,7 +1701,8 @@ export const SPLIT_BOXES = {
   founding_year_location: [["Founding Year", ["founded_year"]], ["Founding Location", ["founded_in"]]],
   hospital_type_scale: [["Hospital Type", ["hospital_type"]], ["Scale", ["beds", "sites", "patients"]]],
   ownership_and_size: [["Ownership", ["ownership", "parent_organization"]],
-    ["Size", ["employees", "customers", "sites", "revenue"]]],
+    ["Size", ["employees", "employees_year", "customers", "customers_year", "sites", "sites_year",
+      "revenue", "revenue_year"]]],
 };
 
 const emptyPart = value => value === null || value === undefined || value === ""
@@ -1891,6 +2005,38 @@ export function hubProposalPlace(proposal = {}) {
   const key = proposal.dimension_key
     ? `${proposal.dimension || "sector"} ${proposal.dimension_key}` : "";
   return [place || MISSING.notProvided, key].filter(Boolean).join(" · ");
+}
+
+/**
+ * What the person is deciding on a proposed hub (11 Dec 2026): its name, its radius,
+ * the proposed members to add (all ticked at first; untick any that do not belong) and,
+ * to reject it, why.
+ */
+export function hubDraft(proposal = {}) {
+  return {
+    name: String(proposal.name || ""),
+    radius: proposal.radius_miles == null ? "" : String(proposal.radius_miles),
+    members: (proposal.members || []).map(member => String(member.actor_id)),
+    reason: "",
+  };
+}
+
+/** Why the button cannot be pressed yet, in words; "" when it can. */
+export function hubDecisionProblem(draft = {}, approve = true) {
+  if (!approve) return String(draft.reason || "").trim() ? "" : "Say why this hub is not approved.";
+  if (!String(draft.name || "").trim()) return "A hub needs a name.";
+  const radius = Number(String(draft.radius ?? "").trim());
+  if (String(draft.radius ?? "").trim() === "" || !Number.isFinite(radius) || radius <= 0 || radius > 200) {
+    return "The radius is more than 0 and at most 200 miles.";
+  }
+  return "";
+}
+
+/** What the server is sent for one hub decision. */
+export function hubDecisionBody(draft = {}, approve = true) {
+  if (!approve) return {approve: false, confirmed: true, reason: String(draft.reason || "").trim()};
+  return {approve: true, confirmed: true, name: String(draft.name || "").trim(),
+    radius_miles: Number(String(draft.radius).trim()), members: [...(draft.members || [])]};
 }
 
 /**
@@ -2299,6 +2445,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
     const [factView, setFactView] = useState("current");
     const [view, setView] = useState("queue");
     const [hubDemo, setHubDemo] = useState({proposals: [], configured: false, loaded: false});
+    const [hubDrafts, setHubDrafts] = useState({});
     // Sectors come from the database, so one added here appears at once.
     const [sectorState, setSectorState] = useState({canCreate: false, version: 0});
     const [newSector, setNewSector] = useState(null);
@@ -2316,8 +2463,10 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
     // A message belongs to the record it was about: opening another clears it
     // (10 Nov 2026: a failed decision's error stayed on the next record).
     useEffect(() => { setError(""); setFeedback(""); }, [selected?.candidate_id]);
-    // The Deep Pull offered after a verification: its plan (free), then its run.
+    // The Deep Pull at the end of an organization's profile: its plan (free),
+    // the question, then its run. Each record has its own.
     const [deep, setDeep] = useState(null);
+    useEffect(() => { setDeep(null); }, [selected?.candidate_id]);
     const keys = useRef(new Map());
     const prefilled = useRef({});
     // A record reads like the Directory; Edit opens its boxes (GHUS, 11 Nov 2026).
@@ -2647,6 +2796,45 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
       }
     }
 
+    function hubDraftOf(proposal) {
+      return hubDrafts[proposal.proposed_hub_id] || hubDraft(proposal);
+    }
+
+    function setHubDraft(proposal, change) {
+      setHubDrafts(current => ({...current,
+        [proposal.proposed_hub_id]: {...(current[proposal.proposed_hub_id] || hubDraft(proposal)), ...change}}));
+    }
+
+    function toggleHubMember(proposal, actorId) {
+      const draft = hubDraftOf(proposal);
+      const members = draft.members.includes(actorId)
+        ? draft.members.filter(id => id !== actorId) : [...draft.members, actorId];
+      setHubDraft(proposal, {members});
+    }
+
+    async function decideHub(proposal, approve) {
+      const draft = hubDraftOf(proposal);
+      const problem = hubDecisionProblem(draft, approve);
+      if (problem || busy) { if (problem) setError(problem); return; }
+      const question = approve
+        ? `Approve ${draft.name.trim()} and add ${draft.members.length} of ${proposal.members.length} proposed members?`
+        : `Reject ${proposal.name}? It stays on record as rejected, and this group is not proposed again.`;
+      if (!(await askConfirm(question, {ok: approve ? "Approve Hub" : "Reject Hub"}))) return;
+      setBusy(true); setError(""); setFeedback("");
+      try {
+        const result = await request(`/api/review/hub-proposals/${proposal.proposed_hub_id}/decision`, {
+          method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(hubDecisionBody(draft, approve)),
+        });
+        setFeedback(approve
+          ? `${draft.name.trim()} approved, with ${result.members_added ?? draft.members.length} members.`
+          : `${proposal.name} rejected.`);
+        setHubDrafts(current => { const next = {...current}; delete next[proposal.proposed_hub_id]; return next; });
+        setHubDemo(current => ({...current, loaded: false}));
+      } catch (exception) { setError(exception.message); }
+      finally { setBusy(false); }
+    }
+
     async function confirmCategories() {
       const rows = pendingCategoryReviews(data.candidates)
         .filter(row => categoryIds.includes(row.candidate_id));
@@ -2703,45 +2891,114 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
     }
 
     const categoryRows = pendingCategoryReviews(data.candidates);
-    const deepTarget = deepPullTarget(selected);
-    // Free: asks the backend what a Deep Pull would read and cost. Nothing runs.
-    useEffect(() => {
-      if (!deepTarget) { setDeep(null); return undefined; }
-      let live = true;
-      setDeep({key: deepTarget.key, state: "planning"});
-      request(`/api/discovery/actors/${deepTarget.actor_id}/plan`, {
-        method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({scope: "general", depth: "deep", topic: deepTarget.topic}),
-      }).then(plan => { if (live) setDeep({key: deepTarget.key, state: "ready", plan}); })
-        .catch(err => { if (live) setDeep({key: deepTarget.key, state: "error", error: err.message}); });
-      return () => { live = false; };
-    }, [deepTarget?.key]);
+    const deepOffer = deepPullOffer(selected);
+    // Just verified for a sector: said at the Deep Pull, which may now run.
+    const justVerified = deepPullTarget(selected);
+    // This record's Deep Pull, if one was started here.
+    const deepHere = deepOffer?.key && deep?.key === deepOffer.key ? deep : null;
 
     async function runDeepPull() {
-      const plan = deep?.plan;
-      if (!deepTarget || !plan?.can_check || deep.state === "running") return;
-      const items = plan.fields.map(fieldLabel).join(", ");
-      if (!(await askConfirm([`Run Deep Pull for ${deepTarget.name} in ${plan.topic?.name || deepTarget.topic}?`,
-        "", `It reads up to three of its own pages for ${plan.fields.length} selected items: ${items}.`,
-        deepCostLine(plan.cost), "",
-        "What the pages state is written to the Directory with its source. Values set by GHUS and "
-          + "conflicting readings are not written over; they wait in Review Results."].join("\n"),
-        {ok: "Run Deep Pull"}))) return;
-      setDeep({...deep, state: "running"});
+      const offer = deepOffer;
+      if (!offer?.actor_id || ["planning", "running"].includes(deep?.state)) return;
+      const key = offer.key;
+      const post = body => ({method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body)});
+      setDeep({key, state: "planning"});
+      let plan;
       try {
-        const body = JSON.stringify({scope: "general", depth: "deep", topic: deepTarget.topic});
-        const checked = await request(`/api/discovery/actors/${deepTarget.actor_id}/check`, {
-          method: "POST", headers: {"Content-Type": "application/json"}, body});
+        // Free: what it would read and cost, and whether the gate lets it run.
+        plan = await request(`/api/discovery/actors/${offer.actor_id}/plan`,
+          post({scope: "general", depth: "deep", topic: offer.topic}));
+      } catch (exception) {
+        setDeep({key, state: "failed", error: exception.message});
+        return;
+      }
+      if (plan.ok === false || !plan.can_check) {
+        setDeep({key, state: "refused", plan,
+          error: plan.refusal || plan.error || "Nothing is selected for a Deep Pull."});
+        return;
+      }
+      if (!(await askConfirm(deepConfirmText(offer.name, plan), {ok: "Run Deep Pull"}))) {
+        setDeep(null);
+        return;
+      }
+      setDeep({key, state: "running", plan});
+      try {
+        const checked = await request(`/api/discovery/actors/${offer.actor_id}/check`,
+          post({scope: "general", depth: "deep", topic: plan.topic?.code || offer.topic}));
         if (checked.ok === false) throw new Error(checked.error || "The Deep Pull could not read its pages.");
-        const applied = checked.check_id && checked.writes
-          ? await request(`/api/discovery/actor-checks/${checked.check_id}/apply`, {method: "POST"})
-          : null;
+        if (!checked.deep_check) throw new Error(checked.note || "The Deep Pull read nothing to review.");
+        // Nothing is written: it waits here for Verify, Edit or Reject (7 Dec 2026).
+        setDeep({key, state: "review", check: checked.deep_check, texts: {}, editing: false});
+      } catch (exception) {
+        setDeep(d => ({...(d || {}), key, state: "failed", error: exception.message}));
+      }
+    }
+
+    // A Deep Pull read earlier and still waiting for a decision comes back here.
+    useEffect(() => {
+      if (!deepOffer?.actor_id) return undefined;
+      let live = true;
+      request(`/api/discovery/actors/${deepOffer.actor_id}/deep-pull`)
+        .then(answer => {
+          if (live && answer?.check) {
+            setDeep(d => (d?.key === deepOffer.key && d.state !== "done" ? d
+              : {key: deepOffer.key, state: "review", check: answer.check, texts: {}, editing: false}));
+          }
+        })
+        .catch(() => {});      // nothing waiting is the usual case; the button still works
+      return () => { live = false; };
+    }, [selected?.candidate_id, deepOffer?.key]);
+
+    function editDeepBox(field, text) {
+      setDeep(d => ({...d, texts: {...(d.texts || {}), [field]: text}}));
+    }
+
+    async function verifyDeepPull() {
+      if (!deepHere?.check || busy || !reviewer.trim()) return;
+      const check = deepHere.check;
+      const edits = deepEdits(check, deepHere.texts);
+      const found = deepCheckRows(check, deepHere.texts).filter(row => row.text.trim()).length;
+      const changed = Object.keys(edits).length;
+      if (!(await askConfirm([`Verify the Deep Pull for ${deepOffer.name}?`, "",
+        `${found} ${found === 1 ? "item is" : "items are"} `
+          + (check.kept ? "kept" : "written to the Directory")
+          + ` with ${found === 1 ? "its source" : "their sources"}`
+          + (changed ? `; the ${changed} you edited as GHUS's own values.` : "."),
+        // On the new database: kept with its run, as there is no field for it yet.
+        check.kept || ("Items no page states are recorded as Not Found. A value GHUS set "
+          + "earlier is not written over; the difference waits in Review Results.")].join("\n"),
+      {ok: "Verify"}))) return;
+      setDeep(d => ({...d, state: "writing", editing: false}));
+      try {
+        const applied = await request(`/api/discovery/actor-checks/${check.check_id}/apply`, {
+          method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({reviewer: reviewer.trim(), edits: changed ? edits : null})});
         if (applied && applied.ok === false && !(applied.results || []).length) {
           throw new Error(applied.error || "The Deep Pull was not written.");
         }
-        setDeep(d => ({...d, state: "done", line: deepResultLine(checked, applied)}));
+        setDeep(d => ({...d, state: "done", line: deepResultLine(check, applied)}));
+        await load(undefined, true);
       } catch (exception) {
-        setDeep(d => ({...d, state: "failed", error: exception.message}));
+        setDeep(d => ({...d, state: "review", error: exception.message}));
+      }
+    }
+
+    async function rejectDeepPull() {
+      if (!deepHere?.check || busy || !reviewer.trim()) return;
+      if (!(await askConfirm([`Reject the Deep Pull for ${deepOffer.name}?`, "",
+        "Nothing it found is written to the Directory. You can run a new Deep Pull later."]
+        .join("\n"), {ok: "Reject"}))) return;
+      setDeep(d => ({...d, state: "rejecting", editing: false}));
+      try {
+        const answer = await request(`/api/discovery/actor-checks/${deepHere.check.check_id}/reject`, {
+          method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({reviewer: reviewer.trim()})});
+        if (answer?.ok === false) throw new Error(answer.error || "The Deep Pull was not rejected.");
+        setDeep(d => ({...d, state: "rejected",
+          line: "Deep Pull rejected: nothing of it was written."}));
+      } catch (exception) {
+        setDeep(d => ({...d, state: "review", error: exception.message}));
       }
     }
 
@@ -2880,6 +3137,8 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
       </div>
 
       ${view === "hubs" && html`<section class="review-updates" aria-label=${SECTIONS.hubProposals}>
+        ${error && html`<div class="review-message error" role="alert">${error}</div>`}
+        ${feedback && html`<div class="review-message success" role="status">${feedback}</div>`}
         ${!hubDemo.loaded && html`<p class="muted">${SENTENCES.queueLoading}</p>`}
         ${hubDemo.loaded && !hubDemo.configured && html`
           <p class="muted">${SENTENCES.hubProposalsUnavailable}</p>`}
@@ -2890,8 +3149,10 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
             <div class="review-detail-head">
               <div><strong>${proposal.name}</strong>
                 <p class="review-subhead">${hubProposalPlace(proposal)}</p></div>
-              <span class=${"review-status " + (proposal.created_hub ? "verified" : "parked")}>
-                ${proposal.created_hub ? BADGES.verified : BADGES.parked}</span>
+              <span class=${"review-status " + (proposal.created_hub ? "verified"
+                : proposal.decidable ? "pending_review" : "parked")}>
+                ${proposal.created_hub ? SENTENCES.hubApproved
+                  : proposal.decidable ? BADGES.pending : BADGES.parked}</span>
             </div>
             <p>${proposal.rationale}</p>
             <dl class="review-facts">
@@ -2902,16 +3163,42 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
               <div><dt>${FIELDS.clusterRadius}</dt>
                 <dd>${proposal.core_radius_miles ?? "?"} / ${proposal.radius_miles ?? "?"} mi</dd></div>
               <div><dt>${FIELDS.hubCreated}</dt>
-                <dd>${proposal.created_hub ? BADGES.verified : SENTENCES.noHubCreated}</dd></div>
+                <dd>${proposal.created_hub ? SENTENCES.hubApproved : SENTENCES.noHubCreated}</dd></div>
             </dl>
             <h4>${FIELDS.proposedMembers} (${proposal.members.length})</h4>
             <ul class="review-evidence">
               ${proposal.members.map((member, index) => html`<li key=${index}>
-                <strong>${member.name}</strong>
+                ${proposal.decidable ? html`<label class="review-hub-member">
+                  <input type="checkbox" aria-label=${"Add " + member.name}
+                    checked=${hubDraftOf(proposal).members.includes(String(member.actor_id))}
+                    disabled=${busy} onChange=${() => toggleHubMember(proposal, String(member.actor_id))} />
+                  <strong>${member.name}</strong></label>` : html`<strong>${member.name}</strong>`}
                 <span>${categoryLabel(member.actor_category)}${member.category_type
-                  ? " · " + typeLabel(member.actor_category, member.category_type) : ""}</span>
+                  ? " · " + typeLabel(member.actor_category, member.category_type) : ""}${
+                  member.distance_miles != null ? ` · ${member.distance_miles} mi from the centre` : ""}${
+                  proposal.created_hub ? (member.joined ? " · Member" : " · Not added") : ""}</span>
               </li>`)}
             </ul>
+            ${proposal.decidable && html`<div class="review-hub-decision">
+              <p class="muted">${SENTENCES.hubDecisionHelp}</p>
+              <label><span>${FIELDS.hubName}</span>
+                <input type="text" maxlength="200" value=${hubDraftOf(proposal).name} disabled=${busy}
+                  onInput=${e => setHubDraft(proposal, {name: e.target.value})} /></label>
+              <label><span>${FIELDS.hubRadius}</span>
+                <input type="number" min="1" max="200" step="1" value=${hubDraftOf(proposal).radius} disabled=${busy}
+                  onInput=${e => setHubDraft(proposal, {radius: e.target.value})} /></label>
+              <label><span>${FIELDS.hubRejectReason}</span>
+                <input type="text" maxlength="500" value=${hubDraftOf(proposal).reason} disabled=${busy}
+                  onInput=${e => setHubDraft(proposal, {reason: e.target.value})} /></label>
+              <div class="review-actions">
+                <button class="review-act" disabled=${busy || !!hubDecisionProblem(hubDraftOf(proposal), false)}
+                  title=${hubDecisionProblem(hubDraftOf(proposal), false)}
+                  onClick=${() => decideHub(proposal, false)}>${BUTTONS.rejectHub}</button>
+                <button class="review-act primary" disabled=${busy || !!hubDecisionProblem(hubDraftOf(proposal), true)}
+                  title=${hubDecisionProblem(hubDraftOf(proposal), true)}
+                  onClick=${() => decideHub(proposal, true)}>${BUTTONS.approveHub}</button>
+              </div>
+            </div>`}
           </div>`)}
       </section>`}
 
@@ -2941,30 +3228,10 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
             onInput=${e => setFilter("search", e.target.value)}
             placeholder="Search by name, topic, organization, location, etc."/></label>
       </div>`}
-      ${error && html`<div class="review-message error" role="alert">${error}</div>`}
-      ${feedback && html`<div class="review-message success" role="status">${feedback}
+      ${view !== "hubs" && error && html`<div class="review-message error" role="alert">${error}</div>`}
+      ${view !== "hubs" && feedback && html`<div class="review-message success" role="status">${feedback}
         ${placed && html` <button class="link" type="button" onClick=${() => window.dispatchEvent(
           new CustomEvent("ghus:navigate", {detail: {tab: "browse", record: placed}}))}>Open in the Directory</button>`}</div>`}
-      ${deepTarget && deep?.key === deepTarget.key && html`<section class="review-deep" aria-label="Deep Pull">
-        <div>
-          <strong>Deep Pull for ${deepTarget.name}</strong>
-          ${deep.state === "planning" && html`<p>Checking what a Deep Pull would read…</p>`}
-          ${deep.state === "error" && html`<p>${deep.error}</p>`}
-          ${deep.plan && !deep.plan.can_check && deep.state !== "done" && html`<p>${deep.plan.refusal
-            || deep.plan.error || "Nothing is selected for a Deep Pull."}</p>`}
-          ${deep.plan?.can_check && ["ready", "running", "failed"].includes(deep.state) && html`
-            <p>${`Verified for ${deep.plan.topic?.name}: it may now read selected detail on this sector — `
-              + `${deep.plan.fields.length} of ${deep.plan.schema_size} Deep items: `
-              + `${deep.plan.fields.map(fieldLabel).join(", ")}.`}</p>
-            <p class="review-deep-cost">Expected cost: ${deepCostLine(deep.plan.cost) || "—"}</p>`}
-          ${deep.state === "running" && html`<p role="status">Reading up to three of its own pages — about a minute.</p>`}
-          ${deep.state === "failed" && html`<p class="review-deep-error" role="alert">${deep.error}</p>`}
-          ${deep.state === "done" && html`<p role="status">${deep.line}</p>`}
-        </div>
-        ${deep.plan?.can_check && deep.state !== "done" && html`<button type="button" class="btn"
-          disabled=${deep.state === "running"} onClick=${runDeepPull}>
-          ${deep.state === "running" ? "Running Deep Pull…" : "Run Deep Pull"}</button>`}
-      </section>`}
 
       ${view === "queue" && categoryRows.length>0&&html`<section class="review-section review-category-bulk" aria-labelledby="category-bulk-title"><h3 id="category-bulk-title">Category reviews</h3><p class="muted">Each row shows the proposed organization category. Confirm only the ones you agree with; open a row below to change its category first. Collections of organizations are not listed here: they need a separate GHUS decision.</p><label><input type="checkbox" checked=${categoryIds.length===categoryRows.length} onChange=${e=>setCategoryIds(e.target.checked?categoryRows.map(row=>row.candidate_id):[])}/> Select all (${categoryRows.length})</label><ul class="review-category-list">${categoryRows.map(row=>html`<li key=${row.candidate_id}><label><input type="checkbox" checked=${categoryIds.includes(row.candidate_id)} onChange=${e=>setCategoryIds(current=>e.target.checked?[...current,row.candidate_id]:current.filter(id=>id!==row.candidate_id))}/> <strong>${row.display_name}</strong> → ${row.reviewed_payload.actor_category}${row.agent_metadata?.pipeline?.proposal_confidence?html` <small>(${row.agent_metadata.pipeline.proposal_confidence} confidence)</small>`:""}</label></li>`)}</ul><button class="btn" disabled=${!canConfirmCategories({selectedIds:categoryIds,reviewer,busy,admissionConfigured:data.admission_configured})} onClick=${confirmCategories}>${busy?"Committing…":`Confirm ${categoryIds.length} categor${categoryIds.length===1?"y":"ies"}`}</button></section>`}
 
@@ -3028,9 +3295,14 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
                 <span key=${index} class=${"review-status " + badge.tone}
                   title=${badge.hint || ""}>${badge.label}</span>`)}
             </div>
-            ${pending && twoWayKind(selected) !== "update" && html`<div class="review-edit-bar">
+            ${/* 14 Dec 2026: a card whose record was parked into the Directory is edited there,
+                 so it offers no Edit here (the server refuses it). */ ""}
+            ${pending && twoWayKind(selected) !== "update" && !selected.agent_metadata?.parked_record
+              && html`<div class="review-edit-bar">
               <button class=${"review-act" + (editing ? " chosen" : "")} disabled=${busy}
                 onClick=${() => setEditing(!editing)}>${editing ? "Done Editing" : "Edit"}</button></div>`}
+            ${pending && selected.agent_metadata?.parked_record && html`<p class="review-hint" role="status">
+              ${SENTENCES.parkedInDirectory}</p>`}
             ${isMigratedBaseline(selected) && html`<div class="review-notice" role="status">
               <strong>${BADGES.migratedBaseline}.</strong> ${SENTENCES.migratedBaseline}
             </div>`}
@@ -3178,7 +3450,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
             ${cardField(html, cardView, "primary_technical_focus", draft.primary_technical_focus, edit,
               !pending || busy, draftErrors.primary_technical_focus, "Technical Focus")}
             ${(() => {
-              // Funding the Light Pull found shows in the Funding box itself when the
+              // One Funding box (15 Dec 2026: a second "Funding found on its pages" line repeated it). Funding the Light Pull found shows in the Funding box itself when the
               // record has none of its own (4 Nov 2026: the box said Not Found while
               // the funding sat on a separate line below it).
               const read = lightBoxes.common.find(row => row.key === "funding_signal" && !row.state && row.value);
@@ -3186,8 +3458,7 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
               const own = draft.funding_summary;
               return html`${cardField(html, cardView, "funding_summary",
                 own === undefined || own === null || own === "" ? found : own, edit,
-                !pending || busy, draftErrors.funding_summary, "Funding")}
-                ${read && own && lightLine(html, {...read, label: "Funding found on its pages"})}`;
+                !pending || busy, draftErrors.funding_summary, "Funding")}`;
             })()}
             ${cardField(html, cardView, "current_activities", draft.current_activities, edit,
               !pending || busy, draftErrors.current_activities, "Current Activities")}
@@ -3199,6 +3470,10 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
               ${cardLine(html, FIELDS.suggestedHubs, suggestions.map(hub => `${hub.name || hub.hub_id}${
                 hub.distance_miles != null ? ` (${hub.distance_miles} mi)` : ""}${hub.reason
                 ? ` — ${hub.reason}` : ""}`).join(" · ") || MISSING.notYetChecked)}
+              ${(selected?.agent_metadata?.new_sectors || []).length ? cardLine(html, "Suggested new sectors",
+                html`${selected.agent_metadata.new_sectors.map(s => html`<span key=${s.name}><b>${s.name}</b>: ${
+                  s.definition} </span>`)}<small class="review-hint">Not on GHUS's sector list yet. Approving
+                  this record adds them to the list, with these definitions.</small>`) : null}
               <label class="review-line"><b>${BUTTONS.chooseHub}</b>
                 <span class="review-value">
                 <select class="review-inline" value=${hubIds[0] ?? ""} disabled=${!pending || busy}
@@ -3248,13 +3523,14 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
                   <td>${row.isCurrent ? FACTS.current : row.lifecycle || "Superseded"}</td>
                 </tr>`)}</tbody></table></div>
             </details>
-            ${deepFacts.length > 0 && html`<details class="review-subsection">
-              <summary>Verified Deep Pull evidence</summary>
-              <ul class="review-evidence">${deepFacts.map((fact, index) => html`<li key=${index}>
-                <strong>${factRowLabel(selected, String(fact.fact_key))}</strong>
-                <span>${formatFactValue(fact.value)}</span>
-              </li>`)}</ul>
-            </details>`}
+            ${deepFacts.length > 0 && html`<p class="review-group-title">Deep Pull</p>
+              <div class="review-fact-lines">${deepFacts.map((fact, index) => html`<div
+                class="review-line read" key=${index}><b>${factRowLabel(selected, String(fact.fact_key))}</b>
+                <span class="review-value">${fact.collection_state === "found" || fact.value != null
+                  ? formatFactValue(fact.value) : html`<span class="review-missing">Not Found</span>`}
+                  ${fact.source_url && html`<small>Source: <a href=${fact.source_url} target="_blank"
+                    rel="noreferrer">${pageLabel(fact.source_url)}</a></small>`}</span>
+              </div>`)}</div>`}
             </details>`}
 
             <div class="review-card-foot">
@@ -3364,6 +3640,70 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
                 || selected.agent_metadata?._verification || null, null, 2)}</pre></details>
           </details>
 
+          <!-- DEEP PULL (GHUS, 7 Dec 2026): last on an organization's profile -->
+          ${deepOffer && html`<section class="review-section review-deep" aria-labelledby="deep-pull-title">
+            <div class="review-deep-head">
+              <h3 id="deep-pull-title">Deep Pull</h3>
+              ${deepOffer.blocked ? html`<p class="muted">${deepOffer.blocked}</p>`
+                : !deepHere?.check && html`<p>${justVerified ? "Verified for this sector: a Deep Pull may now run. " : ""}Selected,
+                  sector-specific detail on what ${deepOffer.name} does: the agent reads its own
+                  website for the Deep items of its category, then searches the web for each item
+                  its pages do not state. Nothing is written until you verify it here.</p>`}
+              ${deepHere?.state === "planning" && html`<p role="status">Checking what a Deep Pull would read…</p>`}
+              ${deepHere?.state === "running" && html`<p role="status">Reading its pages and searching the web
+                for ${deepHere.plan?.fields?.length || ""} Deep items — a minute or two.</p>`}
+              ${deepHere?.error && html`<p class="review-deep-error" role="alert">${deepHere.error}</p>`}
+              ${["done", "rejected"].includes(deepHere?.state) && html`<p role="status">${deepHere.line}</p>`}
+            </div>
+            ${!deepOffer.blocked && !(deepHere?.check && ["review", "writing", "rejecting"].includes(deepHere.state))
+              && html`<button type="button" class="btn"
+              disabled=${busy || ["planning", "running"].includes(deepHere?.state)}
+              onClick=${runDeepPull}>${deepHere?.state === "planning" ? "Checking…"
+                : deepHere?.state === "running" ? "Running Deep Pull…"
+                : ["done", "rejected"].includes(deepHere?.state) ? "Run another Deep Pull" : "Run a Deep Pull"}</button>`}
+            ${deepHere?.check && ["review", "writing", "rejecting"].includes(deepHere.state) && (() => {
+              const rows = deepCheckRows(deepHere.check, deepHere.texts);
+              const editing = deepHere.editing && deepHere.state === "review";
+              const shown = editing ? rows : rows.filter(row => !row.missing || row.edited);
+              const missing = editing ? [] : rows.filter(row => row.missing && !row.edited);
+              const pages = deepHere.check.pages_read || [];
+              const working = deepHere.state !== "review";
+              return html`<div class="review-deep-record">
+                <p class="review-hint">${`${deepHere.check.topic?.name || "This sector"} · read `
+                  + `${shortDate(deepHere.check.created_at)} · cost $${Number(deepHere.check.cost_usd || 0).toFixed(2)}`
+                  + ` · waiting for your decision until ${shortDate(deepHere.check.decide_by)}`}</p>
+                <div class="review-fact-lines">
+                  ${shown.map(row => html`<div class="review-line read" key=${row.key}><b>${row.label}</b>
+                    <span class="review-value">
+                      ${editing ? html`<textarea rows=${Math.min(6, Math.max(2, row.text.split("\n").length))}
+                          aria-label=${row.label} value=${row.text} placeholder="Not Found — type a value to add it"
+                          onInput=${e => editDeepBox(row.key, e.target.value)}></textarea>`
+                        : row.edited ? (row.text.trim() || html`<span class="review-missing">Left out</span>`)
+                        : formatFactValue(row.value)}
+                      ${row.edited && html`<small class="review-added">Edited by you: written as GHUS's own value.</small>`}
+                      ${row.note && html`<small>${row.note}</small>`}
+                      ${row.source && html`<small>Source: <a href=${row.source} target="_blank"
+                        rel="noreferrer">${pageLabel(row.source)}</a></small>`}
+                    </span>
+                  </div>`)}
+                  ${missing.length > 0 && html`<p class="review-hint review-not-found"><b>Not Found:</b>${" "}
+                    ${missing.map(row => row.label).join(", ")}.</p>`}
+                  ${pages.length > 0 && html`<p class="review-hint">Pages checked:
+                    ${pages.map((url, index) => html`${index ? " · " : " "}<a key=${url} href=${url}
+                      target="_blank" rel="noreferrer">${pageLabel(url)}</a>`)}</p>`}
+                </div>
+                <div class="review-deep-actions">
+                  <button type="button" class="review-act" disabled=${busy || working}
+                    onClick=${() => setDeep(d => ({...d, editing: !d.editing}))}>${editing ? "Done Editing" : "Edit"}</button>
+                  <button type="button" class="review-act" disabled=${busy || working || !reviewer.trim()}
+                    onClick=${rejectDeepPull}>${deepHere.state === "rejecting" ? "Rejecting…" : "Reject"}</button>
+                  <button type="button" class="review-act primary" disabled=${busy || working || !reviewer.trim()}
+                    onClick=${verifyDeepPull}>${deepHere.state === "writing" ? "Verifying…" : "Verify"}</button>
+                </div>
+              </div>`;
+            })()}
+          </section>`}
+
         ${reviewItemKind(selected)==="location"&&html`<section class="review-section review-decision"><h3>Location review</h3><p class="muted">The location could not be resolved${selected.agent_metadata?.pipeline?.reason?` (${String(selected.agent_metadata.pipeline.reason).replaceAll("_"," ")})`:""}. Enter the organization's US city and state; it is looked up in the Census gazetteer, nothing is guessed. If the organization is outside the US or has no single location, keep it unlocated and say why in the notes.</p><div class="review-field-grid"><label class="review-field"><span>City</span><input value=${itemCity} disabled=${!pending||busy||keepUnlocated} onInput=${e=>setItemCity(e.target.value)}/></label><label class="review-field"><span>State</span><input value=${itemState} disabled=${!pending||busy||keepUnlocated} onInput=${e=>setItemState(e.target.value)} placeholder="Texas or TX"/></label></div><label><input type="checkbox" checked=${keepUnlocated} disabled=${!pending||busy} onChange=${e=>setKeepUnlocated(e.target.checked)}/> Keep unlocated (reason required in notes)</label><label class="review-field"><span>Notes</span><textarea value=${notes} disabled=${!pending||busy} onInput=${e=>setNotes(e.target.value)}></textarea></label><button class="btn" disabled=${!canSubmitReviewItem({candidate:selected,kind:"location",reviewer,city:itemCity,state:itemState,keepUnlocated,notes,busy,admissionConfigured:data.admission_configured})} onClick=${()=>decideReviewItem(true)}>${busy?"Committing…":keepUnlocated?"Keep unlocated":"Locate organization"}</button></section>`}
         ${reviewItemKind(selected)==="relationship"&&html`<section class="review-section review-decision"><h3>Legacy relationship</h3><p><strong>${selected.display_name}</strong> → ${String(selected.agent_metadata?.pipeline?.legacy_relationship_type||"").replaceAll("_"," ")} → <strong>${selected.agent_metadata?.related_actor_name||selected.agent_metadata?.pipeline?.object_actor_id}</strong></p><p class="muted">This parent/child link came from the old database without a source. Verify only with the URL of a page that shows it; it then becomes a sourced "unit of" relationship. Reject if it is wrong.</p><label class="review-field"><span>Source URL</span><input type="url" value=${sourceUrl} disabled=${!pending||busy} onInput=${e=>setSourceUrl(e.target.value)} placeholder="https://"/></label><label class="review-field"><span>Notes</span><textarea value=${notes} disabled=${!pending||busy} onInput=${e=>setNotes(e.target.value)}></textarea></label><div class="review-actions"><button class="btn" disabled=${!canSubmitReviewItem({candidate:selected,kind:"relationship",reviewer,approve:true,sourceUrl,busy,admissionConfigured:data.admission_configured})} onClick=${()=>decideReviewItem(true)}>Verify with Source</button> <button class="btn danger" disabled=${!canSubmitReviewItem({candidate:selected,kind:"relationship",reviewer,approve:false,busy,admissionConfigured:data.admission_configured})} onClick=${()=>decideReviewItem(false)}>Reject</button></div></section>`}
           <!-- DECISION + STICKY FOOTER -->
@@ -3397,10 +3737,11 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
                 decisionKind: "reject", busy, admissionConfigured: data.admission_configured})}
               onClick=${() => decide("reject")}>${twoWayKind(selected)
                 ? TWO_WAY_ANSWERS[twoWayKind(selected)][1] : BUTTONS.reject}</button>
-            <button class="review-act"
+            ${/* A card already parked offers no Park (14 Dec 2026: it answered "already parked"). */ ""}
+            ${!isParkedByReviewer(selected) && html`<button class="review-act"
               disabled=${!pending || busy || writerDown || !canSubmitReview({candidate: selected, reviewer,
                 decisionKind: "defer", busy, admissionConfigured: data.admission_configured})}
-              onClick=${() => decide("defer")}>${BUTTONS.park}</button>
+              onClick=${() => decide("defer")}>${BUTTONS.park}</button>`}
             <button class="review-act primary" onClick=${() => decide()} disabled=${!canSubmitReview({
               candidate: selected, reviewer, decisionKind: verifyKind(decisionKind),
               targetId, busy, admissionConfigured: data.admission_configured, draftErrors,

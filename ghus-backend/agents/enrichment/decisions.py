@@ -121,6 +121,7 @@ def append_entity_fact(
     source_origin: str = "newly_found",
     created_by: str,
     live: bool = False,
+    human_decision: bool = False,
 ) -> dict[str, object]:
     """One sourced fact about an event or a person (migration 600).
 
@@ -146,7 +147,9 @@ def append_entity_fact(
         {"entity": entity_id, "key": key}).mappings().first()
     if current is not None and current["fact_value"] == value:
         return {"action": "same_value", "fact_id": current["fact_id"]}
-    if current is not None and str(current["generated_by"] or "").startswith("ghus"):
+    if (current is not None and str(current["generated_by"] or "").startswith("ghus")
+            and not human_decision):
+        # An agent never replaces a GHUS value; a GHUS person deciding in Review may.
         return {"action": "ghus_value_kept", "fact_id": current["fact_id"]}
     if not live:
         return {"action": "would_append"}
@@ -174,6 +177,7 @@ def append_actor_fact(
     *,
     live: bool = False,
     ask_before_replacing: bool = False,
+    disagreement: list | None = None,
 ) -> str:
     """Resolve one immutable topic fact; dry-run is the default.
 
@@ -186,6 +190,11 @@ def append_actor_fact(
     holds a value is never changed by the writer: a different value, or more
     details, is recorded as a pending update and raised in Review, and the current
     value stays until a person accepts it.
+
+    With ``disagreement`` (Complete and Update V3, GHUS 8 Dec 2026: the pages give other
+    values, each with its page and quote, and none is clearly more authoritative) the
+    value never becomes current on its own, even in an empty box: it is a pending update
+    raised in Review with every value, and a person chooses.
     """
     fact = validate_actor_fact(write)
     if not live:
@@ -226,7 +235,10 @@ def append_actor_fact(
         return str(current["actor_fact_id"])
 
     creator_class = _fact_creator_class(fact)
-    if current is None:
+    disputed = [dict(d) for d in disagreement or () if isinstance(d, dict)]
+    if disputed and fact.collection_state == "found":
+        state, supersedes = "pending_update", None
+    elif current is None:
         state, supersedes = "accepted", None
     elif current["collection_state"] != "found" and fact.collection_state == "found":
         # The box was empty ("not found" earlier): the value goes in directly.
@@ -251,7 +263,7 @@ def append_actor_fact(
         session, fact=fact, source_id=source_id, semantic_hash=semantic_hash,
         creator_class=creator_class, lifecycle_state=state, supersedes_fact_id=supersedes,
     )
-    if current is None or supersedes:
+    if state == "accepted":
         if supersedes:
             _append_fact_resolution(session, supersedes, "superseded", fact_id,
                                     fact.created_by, "newer equal-or-higher confidence evidence")
@@ -265,10 +277,12 @@ def append_actor_fact(
         ), {"actor": fact.actor_id, "topic": fact.topic_id, "key": fact.field_key,
             "fact": fact_id})
     else:
+        current_id = str(current["actor_fact_id"]) if current else None
         resolution = "pending_human_update" if state == "pending_update" else "conflict"
-        _append_fact_resolution(session, fact_id, resolution, str(current["actor_fact_id"]),
-                                fact.created_by, state)
-        _insert_fact_review(session, fact, fact_id, str(current["actor_fact_id"]), state)
+        _append_fact_resolution(session, fact_id, resolution, current_id,
+                                fact.created_by, "pages disagree" if disputed else state)
+        _insert_fact_review(session, fact, fact_id, current_id, state,
+                            disagreement=disputed if fact.collection_state == "found" else None)
     return fact_id
 
 
@@ -316,15 +330,17 @@ def _append_fact_resolution(session, fact_id, resolution, related_id, decided_by
         "by": decided_by, "reason": reason})
 
 
-def _insert_fact_review(session, fact, fact_id, current_id, state):
+def _insert_fact_review(session, fact, fact_id, current_id, state, *, disagreement=None):
     review_kind = "pending_update" if state == "pending_update" else "fact_conflict"
+    extra = {"disagreement": disagreement} if disagreement else {}
     execute_canonical_write(session, text(
         "INSERT INTO review_item(review_item_id,review_kind,entity_type,entity_id,topic_id,"
         "priority,payload,status) VALUES(CAST(:id AS uuid),:kind,'actor',CAST(:actor AS uuid),"
         "CAST(:topic AS uuid),'high',CAST(:payload AS jsonb),'pending')"
     ), {"id": str(uuid.uuid4()), "kind": review_kind, "actor": fact.actor_id,
         "topic": fact.topic_id, "payload": json.dumps({"field_key": fact.field_key,
-        "new_fact_id": fact_id, "current_fact_id": current_id, "state": state}, sort_keys=True)})
+        "new_fact_id": fact_id, "current_fact_id": current_id, "state": state, **extra},
+        sort_keys=True, default=str)})
 
 
 def _fact_semantic_hash(fact):
@@ -1508,6 +1524,12 @@ def record_fact_review_decision(
     if not reviewer:
         raise ValueError("decided_by is required")
     item, payload = _pending_review_item(session, review_item_id, FACT_REVIEW_KINDS)
+    if item.get("entity_type") in RECORD_FIELD_TYPES:
+        if keep_both:
+            raise ValueError("keep both applies only to an organization's locations")
+        return _decide_record_field(session, item=item, payload=payload,
+                                    review_item_id=review_item_id, reviewer=reviewer,
+                                    accept=accept, notes=notes, live=live)
     new_id = str(payload.get("new_fact_id") or "")
     current_id = str(payload.get("current_fact_id") or "")
     if payload.get("field_key") == DESCRIPTION_KEY and new_id:
@@ -1522,7 +1544,7 @@ def record_fact_review_decision(
         return _decide_description(session, item=item, payload=payload,
                                    review_item_id=review_item_id, reviewer=reviewer,
                                    accept=accept, notes=notes, outcome=outcome, live=live)
-    if not new_id or not current_id:
+    if not new_id or (not current_id and not payload.get("disagreement")):
         raise ValueError("this review item does not name the two facts it compares")
     if keep_both and accept:
         raise ValueError("choose one: use the new value, keep the current one, or keep both")
@@ -1549,9 +1571,11 @@ def record_fact_review_decision(
         "SELECT actor_fact_id::text FROM actor_fact_current_pointer WHERE "
         "actor_id=CAST(:a AS uuid) AND topic_id=CAST(:t AS uuid) AND fact_key=:k FOR UPDATE"
     ), {"a": fact["actor_id"], "t": fact["topic_id"], "k": fact["fact_key"]}).scalar()
-    if (accept or keep_both) and pointer != current_id:
+    if (accept or keep_both) and (pointer or None) != (current_id or None):
         raise ValueError("the current value changed after this review was raised; "
                          "check the actor again before replacing it")
+    if keep_both and not current_id:
+        raise ValueError("there is no current value to keep beside the new one")
     if keep_both:
         return _keep_both_locations(session, item=item, fact=fact, outcome=outcome,
                                     review_item_id=review_item_id, current_id=current_id,
@@ -1560,7 +1584,14 @@ def record_fact_review_decision(
         return {**outcome, "action": "would_decide"}
     reason = ("GHUS review: use the new value" if accept else
               "GHUS review: keep the current value") + (f"; {notes}" if notes else "")
-    if accept:
+    if accept and not current_id:
+        # A value the pages disputed, for a box that was empty: it becomes current.
+        _append_fact_resolution(session, new_id, "accepted", None, reviewer, reason)
+        execute_canonical_write(session, text(
+            "INSERT INTO actor_fact_current_pointer(actor_id,topic_id,fact_key,actor_fact_id) "
+            "VALUES(CAST(:a AS uuid),CAST(:t AS uuid),:k,CAST(:fact AS uuid))"
+        ), {"fact": new_id, "a": fact["actor_id"], "t": fact["topic_id"], "k": fact["fact_key"]})
+    elif accept:
         _append_fact_resolution(session, current_id, "superseded", new_id, reviewer, reason)
         _append_fact_resolution(session, new_id, "accepted", current_id, reviewer, reason)
         execute_canonical_write(session, text(
@@ -1569,7 +1600,158 @@ def record_fact_review_decision(
             "AND fact_key=:k"
         ), {"fact": new_id, "a": fact["actor_id"], "t": fact["topic_id"], "k": fact["fact_key"]})
     else:
-        _append_fact_resolution(session, new_id, "rejected", current_id, reviewer, reason)
+        _append_fact_resolution(session, new_id, "rejected", current_id or None, reviewer, reason)
+    _close_review_item(session, review_item_id, decision="approve" if accept else "reject",
+                       status="approved" if accept else "rejected", decided_by=reviewer,
+                       reason=reason)
+    return {**outcome, "action": "decided"}
+
+
+# ---------------------------------------------------------------- events and people
+# Complete and Update (GHUS, 7 Dec 2026): what it could not settle for an event or a
+# person - pages that disagree, a value read with low confidence or from pages not
+# established as the record, a correction of a name or a date, a value GHUS set -
+# was kept only in the import's report, where no one decided it. Each now goes to
+# Review as a fact_conflict (or a pending_update for a GHUS value): one item per
+# value found, with its page and quote. Nothing is written until a person chooses.
+RECORD_FIELD_SOURCE = "complete_and_update"
+RECORD_FIELD_TYPES = ("event", "person")
+# A field the record holds in its own column is set there (record_directory_edit);
+# every field is also kept as a sourced fact (event_fact / person_fact), as imports do.
+RECORD_FIELD_COLUMNS = {"event": {k: k for k in DIRECTORY_EDIT_COLUMNS["event"]},
+                        "person": {"name": "name", "role": "title"}}
+_RECORD_FIELD_ACTIONS = {"conflict": "fact_conflict", "protected": "pending_update"}
+
+
+def _record_field_options(change: dict) -> list[dict]:
+    """The values a change proposes, each with the page and the quote that state it."""
+    proposed = change.get("proposed")
+    if isinstance(proposed, list) and proposed and all(
+            isinstance(p, dict) and "value" in p for p in proposed):
+        raw = proposed                 # pages that disagree: each value with its own page
+    else:
+        raw = [{"value": proposed, "source_url": change.get("source_url"),
+                "quote": change.get("quote")}]
+    out, seen = [], set()
+    for option in raw:
+        url = str(option.get("source_url") or "").strip()
+        value = option.get("value")
+        key = json.dumps(value, sort_keys=True, default=str)
+        if value in (None, "", [], {}) or not url.startswith(("http://", "https://")) or key in seen:
+            continue                   # nothing to decide without a value and its page
+        seen.add(key)
+        out.append({"value": value, "source_url": url,
+                    "quote": str(option.get("quote") or "")[:600]})
+    return out[:3]
+
+
+def raise_record_field_reviews(
+    session,
+    *,
+    entity_type: str,
+    entity_id: str,
+    changes: list[dict],
+    run_id: str | None = None,
+    identity: dict | None = None,
+    live: bool = False,
+) -> list[dict[str, object]]:
+    """Raise in Review what Complete and Update proposed but did not write for one
+    stored event or person (its report's ``conflict`` and ``protected`` fields).
+
+    One pending item per value found; the same value already pending for the same
+    field is not raised twice. The caller owns the transaction.
+    """
+    if entity_type not in RECORD_FIELD_TYPES:
+        raise ValueError("entity_type must be event or person")
+    entity_id = str(uuid.UUID(str(entity_id)))
+    raised: list[dict[str, object]] = []
+    for change in changes or []:
+        kind = _RECORD_FIELD_ACTIONS.get(str(change.get("action") or ""))
+        field = str(change.get("field") or "").strip()
+        if kind is None or not field:
+            continue
+        options = _record_field_options(change)
+        for number, option in enumerate(options, start=1):
+            value = json.dumps(option["value"], sort_keys=True, default=str)
+            pending = session.execute(text(
+                "SELECT review_item_id::text FROM review_item WHERE status='pending' "
+                "AND entity_type=:type AND entity_id=CAST(:id AS uuid) AND review_kind=:kind "
+                "AND payload->>'source'=:source AND payload->>'field_key'=:field "
+                "AND payload->'proposed_value'=CAST(:value AS jsonb) LIMIT 1"),
+                {"type": entity_type, "id": entity_id, "kind": kind,
+                 "source": RECORD_FIELD_SOURCE, "field": field, "value": value}).scalar()
+            if pending:
+                raised.append({"field_key": field, "action": "already_pending",
+                               "review_item_id": pending})
+                continue
+            if not live:
+                raised.append({"field_key": field, "action": "would_raise"})
+                continue
+            item_id = str(uuid.uuid4())
+            payload = {
+                "source": RECORD_FIELD_SOURCE, "run_id": run_id, "field_key": field,
+                "current_value": change.get("previous"),
+                "current_from": change.get("previous_from"),
+                "proposed_value": option["value"], "source_url": option["source_url"],
+                "quote": option["quote"], "note": change.get("note"),
+                "option": number, "options": len(options),
+                "identity": dict(identity or {}) or None,
+            }
+            execute_canonical_write(session, text(
+                "INSERT INTO review_item(review_item_id,review_kind,entity_type,entity_id,"
+                "priority,payload,status) VALUES(CAST(:id AS uuid),:kind,:type,"
+                "CAST(:entity AS uuid),'normal',CAST(:payload AS jsonb),'pending')"
+            ), {"id": item_id, "kind": kind, "type": entity_type, "entity": entity_id,
+                "payload": json.dumps(payload, sort_keys=True, default=str)})
+            raised.append({"field_key": field, "action": "raised", "review_item_id": item_id})
+    return raised
+
+
+def _decide_record_field(session, *, item, payload, review_item_id, reviewer, accept, notes,
+                         live) -> dict[str, object]:
+    """Use the value an event or person item proposes, or keep the record's own.
+
+    Using it sets the record's column where it has one and keeps the value as a
+    GHUS-decided fact with its page; the other values found for the same field
+    by the same import are then closed. Keeping the current value writes nothing.
+    """
+    entity_type, entity_id = item["entity_type"], item["entity_id"]
+    field = str(payload.get("field_key") or "")
+    outcome: dict[str, object] = {
+        "review_item_id": review_item_id, "entity_type": entity_type, "entity_id": entity_id,
+        "field_key": field, "decision": "use_new_value" if accept else "keep_current_value"}
+    if item["status"] != "pending":
+        return {**outcome, "action": "already_resolved"}
+    value = payload.get("proposed_value")
+    url = str(payload.get("source_url") or "")
+    if accept and (value in (None, "", [], {}) or not url.startswith(("http://", "https://"))):
+        raise ValueError("this review item has no value with its page to use")
+    if not live:
+        return {**outcome, "action": "would_decide"}
+    reason = ("GHUS review: use the value found" if accept else
+              "GHUS review: keep the current value") + (f"; {notes}" if notes else "")
+    if accept:
+        column = RECORD_FIELD_COLUMNS[entity_type].get(field)
+        if column:
+            record_directory_edit(session, entity_type=entity_type, entity_id=entity_id,
+                                  changes={column: value}, decided_by=reviewer, live=True)
+        append_entity_fact(session, entity_type=entity_type, entity_id=entity_id,
+                           fact_key=field, value=value, source_url=url,
+                           date_read=datetime.now(UTC), confidence="high",
+                           created_by=f"ghus:{reviewer}"[:120], live=True,
+                           human_decision=True)
+        others = session.execute(text(
+            "SELECT review_item_id::text FROM review_item WHERE status='pending' "
+            "AND entity_type=:type AND entity_id=CAST(:id AS uuid) "
+            "AND review_kind = ANY(CAST(:kinds AS text[])) AND payload->>'source'=:source "
+            "AND payload->>'field_key'=:field AND review_item_id<>CAST(:item AS uuid)"),
+            {"type": entity_type, "id": entity_id, "kinds": list(FACT_REVIEW_KINDS),
+             "source": RECORD_FIELD_SOURCE, "field": field, "item": review_item_id}).scalars().all()
+        for other in others:
+            _close_review_item(session, other, decision="reject", status="rejected",
+                               decided_by=reviewer,
+                               reason="GHUS review: another value was used for this field")
+        outcome["value"], outcome["closed_alternatives"] = value, len(others)
     _close_review_item(session, review_item_id, decision="approve" if accept else "reject",
                        status="approved" if accept else "rejected", decided_by=reviewer,
                        reason=reason)
@@ -1898,6 +2080,78 @@ def propose_category_type(
         "category_note": proposal.category_note, "main_job": proposal.evidence.main_job,
         "source_url": source_url, "origin": "actor_update", "request_id": request_id},
         sort_keys=True)})
+    return {"action": "proposed", "review_item_id": review_id}
+
+
+CATEGORY_CHANGE_PROPOSAL = "category_change"
+
+
+def propose_category_change(
+    session,
+    *,
+    actor_id: str,
+    proposed_category: str,
+    proposed_category_type: str | None,
+    reason: str,
+    quote: str | None,
+    source_url: str | None,
+    fields: dict | None = None,
+    topic_id: str | None = None,
+    request_id: str | None = None,
+    live: bool = False,
+) -> dict[str, object]:
+    """Ask GHUS whether an actor's recorded category is wrong (Complete and Update,
+    8 Dec 2026: "validate existing Category and Category Type against the approved
+    taxonomy").
+
+    A ``category_doubt`` item: nothing about the actor changes here. A person decides
+    the category in Review (``record_category_review_decision``); ``actor_category`` in
+    the item is the proposed one, so the choice starts from it. The proposed category's
+    own boxes read in the same run travel with it (``fields``), never written. Raised
+    once per proposed category; never when the actor already has that category.
+    """
+    from agents.common.actor_classification import load_category_catalog
+
+    catalog = load_category_catalog()
+    category = catalog.by_code.get(str(proposed_category or ""))
+    if category is None:
+        raise ValueError(f"unknown actor category {proposed_category!r}")
+    ctype = str(proposed_category_type or "").strip() or None
+    if ctype and ctype not in {t.code for t in category.types}:
+        raise ValueError(f"{ctype!r} is not a type of {category.code}")
+    actor = session.execute(text(
+        "SELECT actor_category, category_type FROM actor WHERE actor_id=CAST(:actor AS uuid)"),
+        {"actor": actor_id}).mappings().first()
+    if actor is None:
+        raise ValueError("actor not found")
+    if actor["actor_category"] == category.code and (
+            ctype is None or actor["category_type"] == ctype):
+        return {"action": "already_in_category"}
+    pending = session.execute(text(
+        "SELECT review_item_id::text FROM review_item WHERE review_kind='category_doubt' "
+        "AND status='pending' AND entity_id=CAST(:actor AS uuid) "
+        "AND payload->>'proposal'=:proposal AND payload->>'proposed_category'=:category LIMIT 1"),
+        {"actor": actor_id, "proposal": CATEGORY_CHANGE_PROPOSAL,
+         "category": category.code}).scalar()
+    if pending:
+        return {"action": "already_proposed", "review_item_id": pending}
+    if not live:
+        return {"action": "would_propose"}
+    review_id = str(uuid.uuid4())
+    execute_canonical_write(session, text(
+        "INSERT INTO review_item(review_item_id,review_kind,entity_type,entity_id,topic_id,"
+        "priority,payload,status) VALUES(CAST(:id AS uuid),'category_doubt','actor',"
+        "CAST(:actor AS uuid),CAST(:topic AS uuid),'normal',CAST(:payload AS jsonb),'pending')"
+    ), {"id": review_id, "actor": actor_id, "topic": topic_id, "payload": json.dumps({
+        "proposal": CATEGORY_CHANGE_PROPOSAL, "issue": "category_mismatch",
+        "actor_category": category.code, "proposed_category": category.code,
+        "proposed_category_type": ctype,
+        "current_category": actor["actor_category"],
+        "current_category_type": actor["category_type"],
+        "reason": str(reason or "")[:400], "quote": str(quote or "")[:600],
+        "source_url": source_url, "fields": fields or {},
+        "origin": "complete_and_update", "request_id": request_id},
+        sort_keys=True, default=str)})
     return {"action": "proposed", "review_item_id": review_id}
 
 

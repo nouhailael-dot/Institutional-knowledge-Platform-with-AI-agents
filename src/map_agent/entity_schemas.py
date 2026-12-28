@@ -65,7 +65,9 @@ _ACTOR_ITEM = {
             "The organization's own homepage on its own domain, as shown in the sources. Never a "
             "news article, blog post, directory or database page (Crunchbase, CB Insights, LinkedIn, "
             "Wikipedia, Built In...) or another organization's site. Omit if the sources do not show it."},
-        "location_city":           {"type": "string", "description": "City name."},
+        "location_city":           {"type": "string", "description": "The city or town of its main office, as "
+                                    "its address gives it. Never a region, valley, county or metro area; leave "
+                                    "empty when the sources give only those."},
         "state":                   {"type": "string", "description": "US state (full name or abbreviation)."},
         "country":                 {"type": "string", "description": "Always 'USA'."},
         "primary_technical_focus": {"type": "string", "description": "Main technical domain."},
@@ -121,9 +123,14 @@ _MAP_PERSON_ITEM = {
                                       "empty if the source is undated."},
         "expertise":         {"type": "string", "description": "Their expertise relevant to the request, "
                               "in a few words."},
-        "profile_url":       {"type": "string", "description": "A page about this person — a staff, faculty or "
-                              "academic profile, preferring the official organization page. Leave empty "
-                              "if none is among the sources; a publication or news story is not a profile."},
+        "profile_url":       {"type": "string", "description": "Their profile page on their organization's own "
+                              "site (a staff, faculty or researcher page). Leave empty if none is among the "
+                              "sources: a publication, a news story, Wikipedia, a directory or listing site, or "
+                              "another organization's page is not their profile."},
+        "bio":               {"type": "string", "description": "A professional summary of up to three sentences: "
+                              "their role, background and focus, from their official biography when there is "
+                              "one, otherwise only from what the sources state. Never family, age, personal "
+                              "life or contact details."},
         "work_evidence":     {"type": "string", "description": "Brief evidence of relevant work (a project, "
                               "publication, grant or role), supported by the cited sources."},
         **_UM6P_OCP_FIELDS,
@@ -145,7 +152,9 @@ _EVENT_ITEM = {
     "type": "object",
     "properties": {
         "name":                {"type": "string", "description": "Event name."},
-        "event_type":          {"type": "string", "description": "e.g. conference, summit, workshop, demo day, hackathon."},
+        "event_type":          {"type": "string", "description": "One of: Conference, Summit, Workshop, Forum, "
+                                "Symposium, Expo, Webinar, Hackathon, Training. Use the closest one (a field day "
+                                "or field workshop is a Workshop); leave empty when none fits."},
         "description":         {"type": "string", "description": "What the event is about, in two to four "
                                 "sentences: its themes, notable sessions or presentations relevant to the "
                                 "request, and any publicly stated claim about its scale or standing (e.g. "
@@ -227,6 +236,26 @@ def submit_entities_tool(entity_type: str, sectors: list[str] | None = None) -> 
     if entity_type == "event" and sectors:
         item = {**item, "properties": {**item["properties"], "sector": {
             **item["properties"]["sector"], "enum": [*sectors, "Not found"]}}}
+    if entity_type == "map_person" and sectors:
+        # A people map suggests one listed sector for the card (14 Dec 2026).
+        item = {**item, "properties": {**item["properties"], "sector": {
+            "type": "string", "enum": [*sectors, "Not found"],
+            "description": "The ONE listed sector their current work belongs to; Not found "
+                           "when the sources do not show it."}}}
+    if entity_type == "actor" and sectors:
+        # The sector list, and a new sector only when none fits (sectors document 2.4,
+        # 11 Dec 2026). A person confirms every sector on the card before Verify.
+        listed = "; ".join(sectors)
+        item = {**item, "properties": {
+            **item["properties"],
+            "sector": {"type": "string", "description":
+                f"Sectors on this list where the organization really works, main work first, "
+                f"separated by semicolons: {listed}. Only when no sector on the list fits its "
+                "main work, write a short new sector name first (a broad field such as "
+                "'Finance & Investment', never a topic or a technology)."},
+            "sector_definition": {"type": "string", "description":
+                "Only when the first sector is a new one, not on the list: one sentence saying "
+                "what belongs in that sector. Otherwise omit."}}}
     return {
         "name": "submit_entities",
         "description": "Report all entities found from this search. Call exactly once.",
@@ -235,9 +264,12 @@ def submit_entities_tool(entity_type: str, sectors: list[str] | None = None) -> 
             "properties": {
                 "entities": {
                     "type": "array",
-                    "description": f"Best matching "
-                                   f"{'people' if entity_type == 'map_person' else entity_type + 's'} found, up to "
-                                   f"{_RESULT_LIMITS[entity_type]} results.",
+                    # Every one that fits, not "the best" (16 Dec 2026, organizations).
+                    "description": (f"Every organization in the sources that fits the request, up to "
+                                    f"{_RESULT_LIMITS[entity_type]}." if entity_type == "actor" else
+                                    f"Best matching "
+                                    f"{'people' if entity_type == 'map_person' else entity_type + 's'} found, up to "
+                                    f"{_RESULT_LIMITS[entity_type]} results."),
                     "items": item,
                     "maxItems": _RESULT_LIMITS[entity_type],
                 },
@@ -248,16 +280,29 @@ def submit_entities_tool(entity_type: str, sectors: list[str] | None = None) -> 
     }
 
 # V2 adds light-pull fields without changing production database columns.
-from src.map_agent.actor_profile import (ALL_CATEGORY_TYPES, CATEGORIES, CATEGORY_FACTS,
-                                         CATEGORY_TYPES, FACT_KEYS, OTHER_FACT)
-_ACTOR_ITEM['properties']['actor_type'] = {'type': 'string', 'enum': CATEGORIES}
-# One flat list, because the schema cannot tie a list to the chosen category;
-# normalize_actor_profile rejects a type from the wrong category.
-_ACTOR_ITEM['properties']['category_type'] = {
-    'type': 'string', 'enum': ALL_CATEGORY_TYPES,
-    'description': 'Sub-type within the chosen actor_type. Use only that category\'s list: '
-                   + ' | '.join(f'{c}: {", ".join(t)}' for c, t in CATEGORY_TYPES.items())}
-_ACTOR_ITEM['required'] = _ACTOR_ITEM['required'] + ['category_type']
+from src.map_agent.actor_profile import (CATEGORY_AND_TYPE, DETAIL_FIELDS, DETAIL_KEYS,
+                                         OTHER_FACT)
+# The category and its type are chosen as one pair (16 Dec 2026), so a type from another
+# category cannot be chosen: with two separate lists, 4 of 9 organizations of the
+# Massachusetts biotech map were Startups typed "Private Company" (a Company type), which
+# the check then turned into Not Applicable. normalize_actor_profile splits the pair into
+# actor_type and category_type.
+_ACTOR_ITEM['properties'].pop('actor_type', None)
+_ACTOR_ITEM['properties']['category_and_type'] = {
+    'type': 'string', 'enum': CATEGORY_AND_TYPE,
+    'description': 'The organization\'s category and one of that category\'s own types, '
+                   'as one pair. Choose the category first, then the type that fits; '
+                   'the category\'s "Not Applicable" pair only when none of its types fits.'}
+_ACTOR_ITEM['required'] = _ACTOR_ITEM['required'] + ['category_and_type']
+# The UM6P/OCP question, as events and people ask it (16 Dec 2026): an organization's
+# UM6P/OCP Connection is an agreed field the map never asked, so it was always empty.
+_ACTOR_ITEM['properties'].update(_UM6P_OCP_FIELDS)
+# Technical Approach in the agreed fields file's words (16 Dec 2026): with only "How they
+# approach the problem." the maps of 15 and 16 Dec left it empty on all 17 organizations.
+from writer.boxes import agreed_boxes as _agreed_boxes
+_APPROACH = next((b['definition'] for b in _agreed_boxes('startup') if b['box'] == 'technical_approach'), None)
+if _APPROACH:
+    _ACTOR_ITEM['properties']['technical_approach']['description'] = _APPROACH
 _ACTOR_ITEM['properties']['country']['description'] = 'Evidence-supported country; do not assume US for an international actor.'
 for key, description in {
     'other_names': 'Former names and abbreviations, separated by semicolons.',
@@ -269,11 +314,13 @@ for key, description in {
 }.items():
     _ACTOR_ITEM['properties'][key] = {'type':'string', 'description':description}
 _ACTOR_ITEM['properties']['match_strength'] = {'type':'string', 'enum':['strong','moderate']}
-_ACTOR_ITEM['properties']['category_details'] = {'type':'array', 'maxItems':8,
-    'description': 'Category facts, each under its key from the chosen category: '
-                   + ' | '.join(f'{c}: {", ".join(k)}' for c, k in CATEGORY_FACTS.items()),
+# 16 Dec 2026: the agreed fields file's keys (actor_profile.DETAIL_FIELDS), Recent
+# Activity and Funding Signal for every organization, then the category's own.
+_ACTOR_ITEM['properties']['category_details'] = {'type':'array', 'maxItems':14,
+    'description': 'Agreed facts, each under its key from the chosen category: '
+                   + ' | '.join(f'{c}: {", ".join(k)}' for c, k in DETAIL_FIELDS.items()),
     'items':{'type':'object','properties':{
-        'key':{'type':'string', 'enum':[*FACT_KEYS, OTHER_FACT]},
+        'key':{'type':'string', 'enum':[*DETAIL_KEYS, OTHER_FACT]},
         'label':{'type':'string'}, 'value':{'type':'string'}},
     'required':['key','label','value'],'additionalProperties':False}}
 # Each relationship reads "this organization <relationship> organization_name" (29 Nov

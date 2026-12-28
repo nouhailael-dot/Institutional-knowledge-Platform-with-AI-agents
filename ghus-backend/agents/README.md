@@ -65,7 +65,7 @@ response.
 
 Fetched open-web pages are also untrusted model input. Their raw content is stored
 and content-hashed before extraction, the prompt labels the page body as
-untrusted data, and extractors can return only their forced tool schemas. Actor and
+untrusted data, and extractors answer only through their tool schemas. Actor and
 event analysis tools return separate `rubric` and `record` objects; rubric judgment
 cannot fill record facts, and missing record facts are null. No free-form model text is routed
 or staged, and no extraction tool has database write access. Records from discovered
@@ -129,7 +129,7 @@ partial work, and exits nonzero for CI.
 
 ## Claude SDK Compatibility
 
-The agents pin `anthropic==1.0.0`. That SDK no longer accepts `temperature`, `top_p`, or `top_k` on `messages.create`, and Anthropic's migration notes say current models do not use those sampling parameters. Discovery therefore does not send sampling controls. Extraction remains constrained through stable prompts, tool schemas, and forced `tool_choice`, but exact repeat-token determinism is not guaranteed by a temperature setting.
+The agents pin `anthropic==1.0.0`. That SDK no longer accepts `temperature`, `top_p`, or `top_k` on `messages.create`, and Anthropic's migration notes say current models do not use those sampling parameters. Discovery therefore does not send sampling controls. Extraction remains constrained through stable prompts and tool schemas (the tool is forced on Haiku 5.5 and asked for in words on Sonnet 5.5 and Opus 5.5, which refuse a forced call; see `agents/common/claude_models.py`), but exact repeat-token determinism is not guaranteed by a temperature setting.
 
 ## Actor Discovery
 

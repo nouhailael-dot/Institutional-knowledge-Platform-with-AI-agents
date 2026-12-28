@@ -55,8 +55,9 @@ class FactTests(unittest.TestCase):
             {"key": "other", "label": "Funding note", "value": "State tax on phosphate production"},
         ]
         out = unique_details(details, "Company / Corporate Organization")
-        # The template's name for the column (29 Nov 2026).
-        self.assertEqual([d["label"] for d in out], ["Public or Private and Size", "Funding note"])
+        # The template's name for the column (29 Nov 2026); since 16 Dec 2026 the agreed
+        # fields file's names, both fields this box holds.
+        self.assertEqual([d["label"] for d in out], ["Public or Private / Company Size", "Funding note"])
         self.assertIn("Fortune 500", out[0]["value"])
 
     def test_9_notes_about_the_sources_are_taken_out(self):

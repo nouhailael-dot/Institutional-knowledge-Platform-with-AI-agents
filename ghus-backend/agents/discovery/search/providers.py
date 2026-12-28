@@ -105,6 +105,10 @@ class ClaudeWebSearchProvider:
     tool_version: str = WEB_SEARCH_TOOL_VERSION
     client: Any | None = None
     name: str = "claude"
+    # 14 Dec 2026 (agent optimization 2.3): what the last search did - results, no
+    # results, not searched (the model ran no search) or a search error - and the
+    # query actually searched, so "nothing found" is never confused with "failed".
+    last_status: dict | None = None
 
     def search(self, query: str, *, count: int = 10,
                allowed_domains: list[str] | None = None) -> list[SearchResult]:
@@ -120,23 +124,27 @@ class ClaudeWebSearchProvider:
         if allowed_domains:
             # Only these sites (and their subdomains) are searched.
             tool["allowed_domains"] = [str(d) for d in allowed_domains]
-        response = self._client().messages.create(
+        from agents.common.claude_models import apply_model_rules
+
+        response = self._client().messages.create(**apply_model_rules(dict(
             model=self.model,
             max_tokens=512,
             messages=[
                 {
                     "role": "user",
                     "content": (
-                        "Run one web search for this query and return the most relevant results. "
-                        "Do not add commentary.\n\n"
+                        "Run one web search for exactly this query, word for word, and "
+                        "return the most relevant results. Do not add commentary.\n\n"
                         f"Query: {clean_query}"
                     ),
                 }
             ],
             tools=[tool],
-        )
+        )))
         self._record_usage(response)
-        return self._extract_results(response, query=clean_query, count=count)
+        results = self._extract_results(response, query=clean_query, count=count)
+        self.last_status = search_status(response, query=clean_query, results=len(results))
+        return results
 
     def _client(self):
         if self.client is not None:
@@ -163,7 +171,7 @@ class ClaudeWebSearchProvider:
 
     def _extract_results(self, response, *, query: str, count: int) -> list[SearchResult]:
         results: list[SearchResult] = []
-        seen: set[str] = set()
+        seen: set[str] = set()   # normalized addresses: one page found twice is one result
         for block in getattr(response, "content", []) or []:
             block_data = _object_to_dict(block)
             if block_data.get("type") != "web_search_tool_result":
@@ -176,9 +184,9 @@ class ClaudeWebSearchProvider:
                 if item_data.get("type") != "web_search_result":
                     continue
                 url = str(item_data.get("url") or "").strip()
-                if not url or url in seen:
+                if not url or same_page_key(url) in seen:
                     continue
-                seen.add(url)
+                seen.add(same_page_key(url))
                 results.append(
                     SearchResult(
                         url=url,
@@ -193,6 +201,39 @@ class ClaudeWebSearchProvider:
         return results
 
 
+_TRACKING = ("utm_", "gclid", "fbclid", "mc_cid", "mc_eid")
+
+
+def same_page_key(url: str) -> str:
+    """One page, whatever its fragment, trailing slash, www or tracking parameters."""
+    parts = parse.urlsplit(str(url or "").strip())
+    host = (parts.hostname or "").casefold().removeprefix("www.")
+    query = "&".join(sorted(q for q in parts.query.split("&")
+                            if q and not q.casefold().startswith(_TRACKING)))
+    return f"{host}{parts.path.rstrip('/') or '/'}" + (f"?{query}" if query else "")
+
+
+def search_status(response, *, query: str, results: int) -> dict:
+    """What one Claude web search did (agent optimization 2.3)."""
+    searched, errors, executed = 0, [], None
+    for block in getattr(response, "content", []) or []:
+        data = _object_to_dict(block)
+        if data.get("type") == "server_tool_use" and data.get("name") == "web_search":
+            searched += 1
+            executed = str((data.get("input") or {}).get("query") or "") or executed
+        if data.get("type") == "web_search_tool_result":
+            content = data.get("content")
+            item = _object_to_dict(content) if not isinstance(content, list) else {}
+            if item.get("type") == "web_search_tool_result_error":
+                errors.append(str(item.get("error_code") or "error"))
+    searched = max(searched, _web_search_request_count(getattr(response, "usage", None)))
+    status = ("search_error" if errors else "not_searched" if not searched
+              else "results" if results else "no_results")
+    return {"query": query, "status": status, "results": results,
+            **({"searched_as": executed} if executed and executed != query else {}),
+            **({"errors": errors} if errors else {})}
+
+
 def build_search_provider(
     config: dict[str, object],
     *,
@@ -205,7 +246,7 @@ def build_search_provider(
             raise RuntimeError("Claude search provider requires a cost meter")
         pricing = dict(config.get("search_llm_pricing") or config.get("llm_pricing", {}))
         return ClaudeWebSearchProvider(
-            model=str(config.get("search_model") or config.get("claude_model", "claude-haiku-4-5")),
+            model=str(config.get("search_model") or config.get("claude_model", "claude-haiku-5-5")),
             cost_meter=cost_meter,
             input_usd_per_million=float(pricing.get("input_usd_per_million", 0.0)),
             output_usd_per_million=float(pricing.get("output_usd_per_million", 0.0)),

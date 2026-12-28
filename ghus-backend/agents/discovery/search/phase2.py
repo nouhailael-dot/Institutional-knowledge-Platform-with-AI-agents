@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -14,6 +15,7 @@ from pathlib import Path
 from sqlalchemy import text
 
 from agents.common.cost import CostLimitExceeded
+from agents.common import same_record
 from agents.common.llm import llm_usage_delta, llm_usage_snapshot
 from agents.common.raw_storage import RawContentStore
 from agents.common.resolve_route import (
@@ -28,6 +30,7 @@ from agents.discovery.extractors.actor import ActorRecordValidationError
 from agents.discovery.extractors.event import EventExtractor, EventRecordValidationError
 from agents.discovery.extractors.person import PersonExtractor
 from agents.discovery.normalize import event_natural_key, parse_date_to_iso
+from agents.discovery.legacy_fields import ground_record
 from agents.discovery.page_facts import page_text, reading_text
 from agents.discovery.quality_gates import (
     OFFICIAL_EVENT_PAGES,
@@ -61,6 +64,7 @@ from agents.discovery.search.actor_scoring import (
 from agents.discovery.search.actor_scoring import (
     ActorListwiseReranker,
     ActorPageAnalysis,
+    request_check_hold,
     ActorRubricExtractor,
     PreExtractedActorExtractor,
     actor_score_band,
@@ -198,17 +202,47 @@ class OpenWebEventSource:
     def fetch(self, url: str) -> FetchedDoc:
         response = self.http.get(url)
         final_url = str(response.url)
+        content_type = response.headers.get("content-type", "text/html")
+        content, extra = response.text, {}
+        pdf = pdf_as_text(content_type, response.content)
+        if pdf is not None:
+            content, content_type, extra = pdf
         return FetchedDoc.from_content(
             url=final_url,
-            content=response.text,
-            content_type=response.headers.get("content-type", "text/html"),
+            content=content,
+            content_type=content_type,
             meta={
                 "status_code": response.status_code,
                 "source_name": self.name,
                 "discovered_domain": normalized_domain(final_url),
                 "untrusted_open_web_content": True,
+                **extra,
             },
         )
+
+
+def pdf_as_text(content_type: str | None, data: bytes) -> tuple[str, str, dict] | None:
+    """A PDF's text through the platform's shared page reader (``page_reader`` at the
+    repository root, 16 Dec 2026), or None when the file is not a PDF.
+
+    Before this a PDF reached the scorer and the Light Pull as its raw bytes decoded
+    as text. An unreadable PDF (scanned, protected, broken, too large) comes back
+    empty with its reason, never as an error: an error would put the whole site on
+    the refused list for a day (``site_access.COOLDOWN``)."""
+    import sys
+
+    repo = str(Path(__file__).resolve().parents[4])
+    if repo not in sys.path:
+        sys.path.append(repo)          # last: the backend's own ``src`` keeps winning
+    from page_reader import Unreadable, is_pdf, might_be_pdf, pdf_text
+
+    if not might_be_pdf(content_type) or not is_pdf(content_type, data or b""):
+        return None
+    try:
+        text, truncated = pdf_text(data)
+    except Unreadable as exc:
+        return "", "text/plain", {"format": "pdf", "unreadable": str(exc)}
+    return text, "text/plain", {"format": "pdf", "truncated": truncated}
 
 
 class InMemoryDiscoveredDomainStore:
@@ -429,7 +463,8 @@ def _collapse_candidates_by_registrable_domain(
         if candidate.entity_type != "event" or candidate.triage_verdict != "accepted":
             survivors.append(candidate)
             continue
-        domain = registrable_domain(candidate.domain or candidate.url)
+        # The whole host, as the one duplicate rule reads a website (8 Dec 2026).
+        domain = same_record.site(candidate.domain or candidate.url)
         if not domain or domain not in positions:
             positions[domain] = len(survivors)
             survivors.append(candidate)
@@ -616,6 +651,47 @@ def _lead_sources(candidates, actor_context, limit: int = 120) -> list[dict]:
     return rows
 
 
+LIST_PAGE_CHARS = 8000
+
+
+def _with_list_pages(rows, candidates, source, *, limit: int, stats) -> list[dict]:
+    """A list page ("Top 80 battery startups") is read, not only its title and snippet,
+    so the organisations it names become leads (16 Dec 2026: such pages named dozens of
+    the companies asked for and gave none). A few per run; the rest stay as they were."""
+    if limit <= 0 or source is None:
+        return rows
+    lists = {c.url for c in candidates
+             if str(c.triage_reason or "").casefold().startswith("list")}
+    out, read = [], 0
+    for row in rows:
+        if row["url"] in lists and read < limit:
+            read += 1
+            try:
+                doc = source.fetch(row["url"])
+                text = reading_text(doc.content or "", doc.content_type)
+            except Exception:  # noqa: BLE001 - an unreachable list keeps its snippet
+                text = ""
+            if text.strip():
+                stats["actor_list_pages_read"] = int(stats.get("actor_list_pages_read", 0) or 0) + 1
+                row = {**row, "snippet": " ".join(text.split())[:LIST_PAGE_CHARS]}
+        out.append(row)
+    # The lists first, so they are named before the leads' limit is reached.
+    return sorted(out, key=lambda r: r["url"] not in lists)
+
+
+CLASSIFICATION_HOLD = ("Its classification needs a person (agent optimization 4.1): ")
+
+
+def classification_hold(record) -> str | None:
+    """Why an accepted candidate goes to Review once classified: the classifier's doubt
+    (an uncertain kind, a programme GHUS does not keep, an unknown type, a doubtful
+    category) is never accepted without a person (14 Dec 2026)."""
+    if not (record or {}).get("category_needs_review"):
+        return None
+    note = " ".join(str(record.get("category_note") or "").split())[:200]
+    return CLASSIFICATION_HOLD + (note or "the classifier was unsure.")
+
+
 def _classify_kept(final, analyses, rubric_extractor, actor_context, stats, can_spend=None):
     """Classify only what is kept (accepted or for review), after banding.
 
@@ -646,6 +722,12 @@ def _classify_kept(final, analyses, rubric_extractor, actor_context, stats, can_
         try:
             classified = rubric_extractor.classify(analysis)
             stats["actor_pages_classified"] = int(stats.get("actor_pages_classified", 0) or 0) + 1
+            hold = classification_hold(classified.record)
+            if hold and candidate.score_band == "auto_high":
+                candidate = replace(candidate, score_band="review", triage_verdict="review",
+                                    triage_reason=f"{candidate.triage_reason} {hold}".strip())
+                stats["actor_classification_holds"] = int(
+                    stats.get("actor_classification_holds", 0) or 0) + 1
             result.append(replace(candidate, record_preview=_with_found_for_topic(
                 classified.record, actor_context, candidate.url, candidate.sector_codes,
                 candidate.rubric,
@@ -933,7 +1015,7 @@ def fetch_score_stage_actors(
             cache_path = (
                 raw_store.base_dir
                 / "actor_analysis"
-                / f"{doc.content_hash}.{ACTOR_ANALYSIS_VERSION}.json"
+                / f"{doc.content_hash}.{_with_request(ACTOR_ANALYSIS_VERSION, actor_context.get('request_context'))}.json"
             )
             analysis = read_analysis_cache(
                 cache_path,
@@ -947,6 +1029,8 @@ def fetch_score_stage_actors(
                     actor_types=actor_types,
                     sector_codes=sector_codes,
                     hub_names=hub_names,
+                    **({"request_context": actor_context["request_context"]}
+                       if actor_context.get("request_context") else {}),
                 )
                 write_analysis_cache(cache_path, analysis)
                 stats["actor_pages_analyzed"] = int(
@@ -957,6 +1041,14 @@ def fetch_score_stage_actors(
             # Where it is, decided by the page's own words, not the page's topic
             # (agents/common/location_evidence.py). Free, and the same every time.
             analysis = checked_location(analysis, doc, official_name=official_name)
+            # The free-text fields held to the page; never a TRL or a funding summary
+            # from discovery (agents/discovery/legacy_fields.py). Free.
+            grounded, changed = ground_record(analysis.record,
+                                              reading_text(doc.content, doc.content_type))
+            if changed:
+                analysis = replace(analysis, record=grounded)
+                stats["actor_fields_not_on_page"] = int(
+                    stats.get("actor_fields_not_on_page", 0) or 0) + len(changed)
             basis = f"actor_location_{analysis.record['location_check']['basis']}"
             stats[basis] = int(stats.get(basis, 0) or 0) + 1
             analyses[candidate.candidate_id] = analysis
@@ -1009,6 +1101,16 @@ def fetch_score_stage_actors(
             quality_reasons[candidate.candidate_id] = quality.reasons
             quality_gates[candidate.candidate_id] = quality.gates_failed
             band, reasons = quality.band, quality.reasons
+            # Whose page it is and the request's own requirements (4.1-4.3): a page that is
+            # not clearly one organisation's, or that fails a stated requirement, goes to a
+            # person - never rejected here, never accepted alone.
+            check_hold = request_check_hold(getattr(analysis, "checks", None))
+            if check_hold and band == "auto_high":
+                band, reasons = "review", (*reasons, check_hold)
+                quality_gates[candidate.candidate_id] = (
+                    *quality_gates.get(candidate.candidate_id, ()), "request_check")
+                stats["actor_request_check_holds"] = int(
+                    stats.get("actor_request_check_holds", 0) or 0) + 1
             # Classify a KEPT page now, inside the budgeted read, so its cost is
             # counted with the page. (Classifying everything at the end ran out
             # of budget on the 2026-10-15 replay and sent an accepted actor -
@@ -1022,6 +1124,13 @@ def fetch_score_stage_actors(
                     write_analysis_cache(cache_path, analysis)
                     stats["actor_pages_classified"] = int(
                         stats.get("actor_pages_classified", 0) or 0) + 1
+                    hold = classification_hold(analysis.record)
+                    if hold and band == "auto_high":
+                        band, reasons = "review", (*reasons, hold)
+                        quality_gates[candidate.candidate_id] = (
+                            *quality_gates.get(candidate.candidate_id, ()), "classification_doubt")
+                        stats["actor_classification_holds"] = int(
+                            stats.get("actor_classification_holds", 0) or 0) + 1
                 except CostLimitExceeded:
                     raise
                 except Exception as exc:  # noqa: BLE001 - one page must not stop the run
@@ -1042,10 +1151,11 @@ def fetch_score_stage_actors(
                 page_fetched=True,
                 fit_score=score.total,
                 rubric=analysis.rubric,
-                record_preview=_with_found_for_topic(
+                record_preview={**_with_found_for_topic(
                     analysis.record, actor_context, candidate.url, matched_sectors,
                     analysis.rubric,
-                ),
+                ), **({"request_checks": analysis.checks} if getattr(analysis, "checks", None)
+                      else {})},
                 score_breakdown=score.contributions,
                 score_band=band,
                 hub_matches=matched_hubs,
@@ -1156,7 +1266,7 @@ def fetch_score_stage_actors(
     # organisation's own page get one read of its homepage + About page.
     stage_start = cost_meter.spent_usd
     read_domains = {
-        registrable_domain(c.url) for c in by_id.values() if c.page_fetched
+        same_record.site(c.url) for c in by_id.values() if c.page_fetched
     }
     followups: list[tuple[CandidateRecord, CandidateRecord]] = []
     read_official_domains: set[str | None] = set()
@@ -1178,7 +1288,7 @@ def fetch_score_stage_actors(
             continue
         record = candidate.record_preview or {}
         target = homepage(record.get("website") or "") or homepage(candidate.url)
-        if not target or registrable_domain(target) in read_official_domains:
+        if not target or same_record.site(target) in read_official_domains:
             continue
         if not unreadable and target.rstrip("/") == candidate.url.rstrip("/"):
             continue
@@ -1191,8 +1301,8 @@ def fetch_score_stage_actors(
         )
         by_id[followup.candidate_id] = followup
         analyse(followup, official_name=name)
-        read_domains.add(registrable_domain(target))
-        read_official_domains.add(registrable_domain(target))
+        read_domains.add(same_record.site(target))
+        read_official_domains.add(same_record.site(target))
         followups.append((candidate, followup))
     for original, followup in followups:
         result = by_id[followup.candidate_id]
@@ -1209,7 +1319,9 @@ def fetch_score_stage_actors(
     stage_start = cost_meter.spent_usd
     lead_client = actor_context.get("lead_client")
     if lead_client is not None and int(config.get("actor_max_leads_per_run", 20)) > 0:
-        lead_rows = _lead_sources(by_id.values(), actor_context)
+        lead_rows = _with_list_pages(
+            _lead_sources(by_id.values(), actor_context), list(by_id.values()), source,
+            limit=int(config.get("actor_list_pages_read", 3)), stats=stats)
         existing_domains = set(actor_context.get("existing_actor_domains") or ())
         existing_names = set(actor_context.get("existing_actor_names") or ())
         try:
@@ -1237,8 +1349,8 @@ def fetch_score_stage_actors(
         read = 0
         for lead in leads:
             key = _name_key(lead.name)
-            domain = registrable_domain(lead.website)
-            if domain and domain == registrable_domain(lead.source_url):
+            domain = same_record.site(lead.website)
+            if domain and registrable_domain(lead.website) == registrable_domain(lead.source_url):
                 outcome = ("is the publisher of the article it was named in, not an "
                            "organisation the article is about")
             elif key in existing_names or (domain and domain in existing_domains):
@@ -1469,21 +1581,18 @@ def collapse_same_events(candidates):
         own = registrable_domain(str(record.get("website") or "")) == registrable_domain(c.url)
         return (own, c.score_band == "auto_high", float(c.fit_score or 0.0))
 
+    def reading(c):
+        record = c.record_preview or {}
+        return {"name": record.get("title") or record.get("name") or c.title,
+                "start_date": record.get("start_date"), "end_date": record.get("end_date"),
+                "website": record.get("website"), "source_url": c.url}
+
+    # The one duplicate rule (agents.common.same_record, 8 Dec 2026): only the same
+    # edition is collapsed; dates a few days apart wait for a person in Review.
     winner_of: dict[str, object] = {}
     for c in sorted(kept, key=strength, reverse=True):
-        record = c.record_preview or {}
-        start, words = str(record.get("start_date") or ""), _event_words(
-            record.get("title") or record.get("name") or c.title)
         for w in winner_of.values():
-            other = w.record_preview or {}
-            other_words = _event_words(other.get("title") or other.get("name") or w.title)
-            other_start = str(other.get("start_date") or "")
-            share = (len(words & other_words) / min(len(words), len(other_words))
-                     if words and other_words else 0.0)
-            # 6 Nov 2026: also one edition read with dates a day apart, or with the
-            # day missing on one page - same year, nearly the same name.
-            same_edition = (start and start[:4] == other_start[:4] and share >= 0.85)
-            if (start and start == other_start and share >= 0.7) or same_edition:
+            if same_record.event(reading(c), reading(w)).outcome == same_record.SAME:
                 winner_of[c.candidate_id] = w
                 break
         else:
@@ -1654,7 +1763,7 @@ def fetch_score_stage_events(
             cache_path = (
                 raw_store.base_dir
                 / "event_analysis"
-                / f"{doc.content_hash}.{EVENT_ANALYSIS_VERSION}.json"
+                / f"{doc.content_hash}.{_with_request(EVENT_ANALYSIS_VERSION, request)}.json"
             )
             analysis = read_event_analysis_cache(
                 cache_path,
@@ -1662,7 +1771,7 @@ def fetch_score_stage_events(
                 run_date=current_date,
             )
             text_cache_path = _text_cache_path(raw_store, "event_analysis", doc,
-                                               EVENT_ANALYSIS_VERSION)
+                                               _with_request(EVENT_ANALYSIS_VERSION, request))
             if analysis is None:
                 analysis = read_event_analysis_cache(
                     text_cache_path, sector_codes=sector_codes, run_date=current_date)
@@ -1698,6 +1807,8 @@ def fetch_score_stage_events(
                         sector_codes=sector_codes,
                         hub_names=hub_names,
                         run_date=current_date,
+                        **({"request_context": request.scoring_context()}
+                           if request is not None else {}),
                     )
                     if isinstance(rubric_extractor, EventRubricExtractor)
                     else rubric_extractor.extract(doc)
@@ -2312,6 +2423,18 @@ def _read_by_failed_run(session, prior_raw) -> bool:
     return status == "failed" or str(reason or "").startswith("max_usd_per_run cap hit")
 
 
+def _with_request(version: str, request) -> str:
+    """The analysis cache key: a page judged against a request is judged against THAT
+    request (14 Dec 2026), so another request never reuses its answer."""
+    context = (request.scoring_context() if hasattr(request, "scoring_context")
+               else request) or {}
+    if not context:
+        return version
+    digest = hashlib.sha256(json.dumps(context, sort_keys=True, default=str)
+                            .encode("utf-8")).hexdigest()[:12]
+    return f"{version}.r{digest}"
+
+
 def _text_cache_path(raw_store, folder: str, doc, version: str) -> Path:
     """The analysis cache keyed by what the model reads: the address and the page text.
 
@@ -2568,14 +2691,14 @@ def fetch_score_stage_people(
             cache_path = (
                 raw_store.base_dir
                 / "person_analysis"
-                / f"{doc.content_hash}.{PERSON_ANALYSIS_VERSION}.json"
+                / f"{doc.content_hash}.{_with_request(PERSON_ANALYSIS_VERSION, request)}.json"
             )
             analysis = read_person_analysis_cache(
                 cache_path,
                 held_actor_names=held_actor_names,
             )
             text_cache_path = _text_cache_path(raw_store, "person_analysis", doc,
-                                               PERSON_ANALYSIS_VERSION)
+                                               _with_request(PERSON_ANALYSIS_VERSION, request))
             if analysis is None:
                 analysis = read_person_analysis_cache(
                     text_cache_path, held_actor_names=held_actor_names)
@@ -2609,6 +2732,8 @@ def fetch_score_stage_people(
                         sector_codes=sector_codes,
                         hub_names=hub_names,
                         held_actor_names=held_actor_names,
+                        **({"request_context": request.scoring_context()}
+                           if request is not None else {}),
                     )
                     if isinstance(rubric_extractor, PersonRubricExtractor)
                     else rubric_extractor.extract(doc)
@@ -3208,7 +3333,7 @@ def _extraction_client(config: dict[str, object], cost_meter):
 
     pricing = dict(config.get("extraction_llm_pricing") or config.get("triage_llm_pricing", {}))
     return ClaudeToolClient(
-        str(config.get("extraction_model") or config.get("triage_model", "claude-sonnet-5")),
+        str(config.get("extraction_model") or config.get("triage_model", "claude-sonnet-5-5")),
         cost_meter=cost_meter,
         input_usd_per_million=float(pricing.get("input_usd_per_million", 0.0)),
         output_usd_per_million=float(pricing.get("output_usd_per_million", 0.0)),

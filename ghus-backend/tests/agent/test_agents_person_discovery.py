@@ -319,7 +319,7 @@ def test_person_gate_returns_only_fetch_and_reason():
         _triage_input_schema("person")["properties"]["candidates"]["items"][
             "properties"
         ]
-    ) == {"url", "fetch", "reason"}
+    ) == {"url", "fetch", "kind", "reason"}
     for forbidden in ("identity_decision", "natural_key", "route", "duplicate", "score"):
         assert forbidden not in schema_text
 

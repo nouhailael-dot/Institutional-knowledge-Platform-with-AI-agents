@@ -18,8 +18,10 @@ Either guard alone blocks writes; both together make it safe.
 """
 
 import re
+import time
 
 from src.db import get_readonly_connection
+from src.claude_models import HAIKU, apply_model_rules, declined
 from src.generate import _get_client, MODEL
 
 # A compact schema so Claude writes correct SQL. Only the tables useful for
@@ -27,43 +29,64 @@ from src.generate import _get_client, MODEL
 SCHEMA = """\
 Postgres schema (answer with standard PostgreSQL). Key tables and columns:
 
-actor_read(actor_id uuid, name text, actor_category text, description text,
-      city text, state_code text, region_code text, country text,
-      status text, merged_into_actor_id uuid)
-  - ALWAYS query actors through actor_read, never the actor table: it excludes
-    records GHUS rejected. ALWAYS add WHERE merged_into_actor_id IS NULL when
-    counting/listing (the rest are merged duplicates).
-  - actor_category is one of: 'university_academic', 'research_center',
-    'national_laboratory', 'applied_facility', 'hospital_clinical', 'company',
-    'startup', 'innovation_platform', 'investor', 'government',
-    'foundation_nonprofit', 'association_network'.
-    "universities" means 'university_academic'; "labs" usually means
-    'research_center' or 'national_laboratory'.
-  - state_code is the two-letter code ('TX', 'CA', 'DC'), never a full name.
-  - region_code is one of: 'northeast', 'mid_atlantic', 'southeast',
-    'midwest_great_lakes', 'south_central_texas_gulf', 'mountain_west',
-    'west_coast_pacific'.
-  - status is 'verified', 'imported', 'parked' or 'rejected'.
-  - actor_read has no TRL column: a startup's published stage or TRL is a box
-    fact (migration 860), so a TRL question is SEMANTIC. country is free text and inconsistent ('USA' vs 'United States')
-    — match with ILIKE/IN when needed.
+record(record_id uuid PK, record_type text, name text, status text, origin text,
+       deleted_at timestamptz, merged_into uuid)
+  - One row per organization, event, person and hub; the type tables below share
+    its record_id. ALWAYS join record r and keep only live records:
+        r.deleted_at IS NULL AND r.merged_into IS NULL AND r.status <> 'Rejected'
+  - status is one of 'Verified', 'Parked', 'Imported', 'Pending review' (and for
+    hubs 'Approved', 'Proposed'). "verified" means r.status = 'Verified'.
+  - origin is 'Explore and Map', 'Data Feed', 'Monitor and Update' (found by a
+    request), 'Hub detection' (a proposed hub), 'Updating agent' (older agent rows),
+    'Manual' or 'Imported' (the original mapping).
 
-hub(hub_id uuid PK, name text, primary_city text, state text, country text, region text)
+organization(record_id uuid, name text, category text, category_type text,
+      primary_sector text, other_sectors text[], topics text[], description text,
+      city text, state text, region text, country text, website text,
+      technical_focus text, founding_year smallint, trl smallint)
+  - category is one of: 'University / Academic Institution',
+    'Research Center / Institute / Laboratory', 'National Laboratory',
+    'Applied Research Facility / Testbed / Field Site',
+    'Hospital / Clinical System / Medical Center', 'Company / Corporate Organization',
+    'Startup / Emerging Technology Company', 'Innovation & Entrepreneurship (E&I) Platform',
+    'Investor / Funding Platform', 'Government Agency / Public Authority',
+    'Foundation / Nonprofit', 'Association / Consortium / Network'.
+    "universities" means 'University / Academic Institution'; "labs" usually means
+    'Research Center / Institute / Laboratory' or 'National Laboratory'.
+  - primary_sector is one of: {sectors}. An organization is "in" a sector when it
+    is its primary_sector OR in other_sectors (s = ANY(other_sectors)). A question
+    may name a sector another way ("healthcare", "AI", "energy transition"): use the
+    sector on this list that means the same.
+  - state is the two-letter code of one of the 50 states ('TX', 'CA'), never a full name.
+    Washington DC is in no state: its records have state = 'DC' (the district) and
+    city = 'Washington, DC'.
+  - region is one of: 'Northeast', 'Mid-Atlantic', 'Southeast',
+    'Midwest / Great Lakes', 'South Central / Texas Gulf',
+    'Mountain West / Rocky Mountain', 'West Coast / Pacific'.
+  - country is written in full: 'United States'.
 
-hub_actor(hub_id uuid, actor_id uuid, relationship_type text, is_primary bool)
-  - many-to-many: which actors belong to which hub. Join actor_read to exclude
-    merged and rejected actors.
+hub(record_id uuid, name text, city text, state text, country text,
+    primary_sectors text[], secondary_sectors text[])
 
-event(event_id uuid PK, name text, event_type text, location text,
-      next_date date, host_actor_id uuid)
+relationship(from_record_id uuid, type text, to_record_id uuid, role text)
+  - Hub membership: type = 'member of hub', from = the organization, to = the hub.
+    Join record for both sides to keep only live records.
 
-partnership_profile(actor_id uuid, why_valuable_for_um6p text,
-      africa_specific_mandate text, key_entry_points text)   -- ~1 row per profiled actor
+event(record_id uuid, name text, event_type text, start_date date, end_date date,
+      event_status text, event_format text, city text, state text, country text,
+      sectors text[], topics text[], organizers text[], sponsors text[])
+  - event_type is one of 'Conference', 'Summit', 'Workshop', 'Forum', 'Symposium',
+    'Expo', 'Webinar', 'Hackathon', 'Training'.
+  - event_status is 'Scheduled', 'Postponed', 'Cancelled', 'Unannounced' or
+    'Completed'. "Upcoming" means start_date >= current_date.
+
+person(record_id uuid, full_name text, title text, organization text, city text,
+       state text, country text, sectors text[], topics text[])
 
 """
 
-PLANNER_SYSTEM = f"""You route questions about a research database to the right \
-engine. {SCHEMA}
+PLANNER_SYSTEM = """You route questions about a research database to the right \
+engine. {schema}
 
 Decide which kind of question this is:
 
@@ -77,9 +100,9 @@ about Mosaic", "which labs research soil health?".
 
 Respond in EXACTLY one of two ways:
 - If STRUCTURED: output only a single SQL statement inside a ```sql code block. \
-Use a SELECT only. Query actors through actor_read and always filter \
-merged_into_actor_id IS NULL when \
-counting/listing actors. Add a LIMIT (<=100) to list queries.
+Use a SELECT only. Always join record and keep only live records \
+(deleted_at IS NULL, merged_into IS NULL, status <> 'Rejected') when \
+counting/listing. Add a LIMIT (<=100) to list queries. Never select email or phone.
 
   CRITICAL name-matching rule: when filtering by a name (hub, actor, event), you \
 MUST use ILIKE with surrounding wildcards on the SHORTEST distinctive fragment, \
@@ -88,6 +111,35 @@ like 'California Water Hub (UC Davis - Berkeley - Stanford)', so an exact match,
 `=`, or ILIKE without `%` wildcards will WRONGLY return 0. Never match a full \
 name literally; always wrap a distinctive fragment in `%...%`.
 - If SEMANTIC: output only the single word SEMANTIC (nothing else)."""
+
+# The sector names come from the sector list itself (directory.sector), never written
+# here: a renamed or added sector (migration 011, 11 Dec 2026) reaches Ask at once.
+_SECTORS_TTL = 600.0
+_sectors_cache: tuple[float, str] | None = None
+
+
+def sector_names() -> str:
+    """The sector list as the planner reads it ('Agriculture', 'Water', ...)."""
+    global _sectors_cache
+    now = time.monotonic()
+    if _sectors_cache and now - _sectors_cache[0] < _SECTORS_TTL:
+        return _sectors_cache[1]
+    try:
+        with get_readonly_connection() as conn, conn.cursor() as cur:
+            cur.execute("SELECT name FROM directory.sector WHERE active ORDER BY name")
+            names = [r[0] for r in cur.fetchall()]
+    except Exception:
+        names = []
+    if not names:   # not read: say where the names are rather than guess them
+        return "a name in the sector table (sector.name)"
+    text = ", ".join("'" + n.replace("'", "''") + "'" for n in names)
+    _sectors_cache = (now, text)
+    return text
+
+
+def planner_system() -> str:
+    return PLANNER_SYSTEM.replace("{schema}", SCHEMA.replace("{sectors}", sector_names()))
+
 
 # Anything that isn't a plain read: reject before it reaches the database.
 _FORBIDDEN = re.compile(
@@ -105,12 +157,12 @@ def _extract_sql(text: str) -> str | None:
 
 def plan(question: str) -> tuple[str, str | None]:
     """Return ("sql", <query>) for structured questions, else ("semantic", None)."""
-    resp = _get_client().messages.create(
+    resp = _get_client().messages.create(**apply_model_rules(dict(
         model=MODEL,
         max_tokens=600,
-        system=PLANNER_SYSTEM,
+        system=planner_system(),
         messages=[{"role": "user", "content": question}],
-    )
+    )))   # the SQL plan decides the answer: Opus at its default effort
     text = "".join(b.text for b in resp.content if b.type == "text").strip()
     sql = _extract_sql(text)
     if sql and is_safe_select(sql):
@@ -146,8 +198,8 @@ def format_sql_answer(question: str, sql: str, cols: list[str],
     (it came straight from the database), so the answer can be authoritative."""
     table = " | ".join(cols) + "\n" + "\n".join(
         " | ".join(str(v) for v in r) for r in rows[:100])
-    resp = _get_client().messages.create(
-        model=MODEL,
+    resp = _get_client().messages.create(**apply_model_rules(dict(
+        model=HAIKU,   # only puts an exact result into a sentence (30 Nov 2026)
         max_tokens=800,
         system=(
             "You state the result of a database query in plain English. The "
@@ -163,8 +215,8 @@ def format_sql_answer(question: str, sql: str, cols: list[str],
         ),
         messages=[{"role": "user", "content":
                    f"Question: {question}\n\nSQL run:\n{sql}\n\nResult:\n{table}"}],
-    )
-    return "".join(b.text for b in resp.content if b.type == "text")
+    ), effort="low"))
+    return declined(resp) or "".join(b.text for b in resp.content if b.type == "text")
 
 
 def sql_answer(question: str, sql: str) -> str:

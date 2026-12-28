@@ -14,14 +14,10 @@ the page it is on, and when the page was read; the run is the candidate's.
 
 from __future__ import annotations
 
-import json
 import re
 from datetime import datetime
 
-from bs4 import BeautifulSoup
-
-from agents.collection.light_pull_reader import _footer_text, quote_on_page
-from agents.discovery.search.actor_scoring import _visible_html_text
+from agents.collection.light_pull_reader import quote_on_page
 
 _TEXT = {"type": ["string", "null"]}
 _LIST = {"type": "array", "items": {"type": "string"}, "maxItems": 6}
@@ -161,6 +157,29 @@ def grounded_sentences(text: object, page: str) -> str | None:
     return " ".join(kept) or None
 
 
+ITEM_QUOTE_CHARS = 240
+
+
+def item_quote(item: str, text: str, shared_quote: str | None) -> str | None:
+    """One list item's own evidence: the sentence of the page where it (or, for a speaker,
+    their name) appears, at most ITEM_QUOTE_CHARS; else the list's shared quote, which
+    supports it word for word. Never text that is not on the page."""
+    flat = " ".join(str(text or "").split())
+    low = flat.casefold()
+    for probe in (item, item.split(",")[0]):
+        probe = " ".join(probe.split()).casefold()
+        at = low.find(probe) if len(probe) >= 3 else -1
+        if at < 0:
+            continue
+        start = max(flat.rfind(". ", 0, at) + 2, flat.rfind("\n", 0, at) + 1, 0)
+        if at - start > ITEM_QUOTE_CHARS // 2:
+            start = max(0, at - ITEM_QUOTE_CHARS // 2)
+        end = flat.find(". ", at + len(probe))
+        end = len(flat) if end < 0 else end + 1
+        return flat[start:min(end, start + ITEM_QUOTE_CHARS)].strip()
+    return shared_quote
+
+
 def _item_supported(item: str, text: str, quote: str | None) -> bool:
     head = item.split(",")[0].strip()
     if quote_on_page(item, text) or (head and quote_on_page(head, text)):
@@ -171,39 +190,6 @@ def _item_supported(item: str, text: str, quote: str | None) -> bool:
 
 
 READING_MAX_CHARS = 16000
-_STRUCTURED_TYPES = ("event", "person", "educationevent", "businessevent")
-_KEY_LINK = re.compile(r"regist|ticket|rsvp|agenda|program|linkedin\.com/in/", re.I)
-
-
-def _structured_data(soup) -> list[str]:
-    """schema.org Event or Person blocks (JSON-LD), compact: dates, place, organiser, status."""
-    blocks: list[str] = []
-    for tag in soup.find_all("script", attrs={"type": "application/ld+json"}):
-        try:
-            data = json.loads(tag.string or "")
-        except (TypeError, ValueError):
-            continue
-        items = data if isinstance(data, list) else data.get("@graph", [data]) \
-            if isinstance(data, dict) else []
-        for item in items:
-            kind = item.get("@type") if isinstance(item, dict) else None
-            kinds = kind if isinstance(kind, list) else [kind]
-            if any(str(k or "").lower() in _STRUCTURED_TYPES for k in kinds):
-                blocks.append(json.dumps(item, ensure_ascii=False)[:2000])
-    return blocks[:3]
-
-
-def _key_links(soup) -> list[str]:
-    links, seen = [], set()
-    for a in soup.find_all("a", href=True):
-        text = " ".join(a.get_text(" ", strip=True).split())[:80]
-        href = str(a["href"]).strip()
-        if href not in seen and (_KEY_LINK.search(text) or _KEY_LINK.search(href)):
-            seen.add(href)
-            links.append(f"{text or 'link'}: {href}")
-    return links[:12]
-
-
 def page_text(html: str) -> str:
     """What the agent reads of a page: its readable text, not the raw HTML.
 
@@ -211,19 +197,15 @@ def page_text(html: str) -> str:
     (a median 6% of an event page's text). This is the page's title and
     description, main text, footer, schema.org Event/Person data and its
     registration, agenda and LinkedIn links - the same text quotes are
-    checked against.
+    checked against. 16 Dec 2026: the platform's one HTML reader
+    (``page_reader.html.reading_text``), shared with Explore and Map; moved unchanged.
     """
-    soup = BeautifulSoup(html or "", "html.parser")
-    structured = _structured_data(soup)
-    links = _key_links(soup)
-    footer = _footer_text(html or "")
-    tail = "".join([
-        f"\nStructured data: {' | '.join(structured)}" if structured else "",
-        f"\nLinks: {' | '.join(links)}" if links else "",
-        f"\nFooter: {footer}" if footer else "",
-    ])[:READING_MAX_CHARS // 3]
-    body = _visible_html_text(html or "")[:READING_MAX_CHARS - len(tail)]
-    return body + tail
+    from agents.common.platform_root import on_path
+
+    on_path()
+    from page_reader.html import reading_text as shared
+
+    return shared(html, READING_MAX_CHARS)
 
 
 def reading_text(content: str, content_type: str | None) -> str:
@@ -265,6 +247,11 @@ def verify_facts(facts: object, *, html: str, source_url: str, read_at: datetime
             kept[key] = items
             evidence[key] = {"quote": supported_quote, "source_url": source_url,
                              "date_read": read_at.isoformat(),
+                             # 14 Dec 2026: each item its own evidence - the page's words
+                             # around it, cut by code (no extra model output).
+                             "items": [{"item": item,
+                                        "quote": item_quote(item, text, supported_quote)}
+                                       for item in items],
                              **({"items_dropped": len(value) - len(items)}
                                 if len(items) < len(value) else {})}
             continue

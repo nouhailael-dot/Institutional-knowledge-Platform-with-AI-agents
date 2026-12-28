@@ -148,7 +148,7 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(saved["cost"]["estimated_usd"], .0004)
         self.assertEqual(saved["cost"]["reserved_usd"], 0)
         self.assertEqual(saved["cost"]["by_stage"], {"Selection": .0004})
-        self.assertEqual(saved["cost"]["calls"][0]["pricing"]["date"], "2026-09-13")
+        self.assertEqual(saved["cost"]["calls"][0]["pricing"]["date"], "2026-11-30")
         self.client.with_options.assert_called_once_with(max_retries=0, timeout=90.0)
 
     def test_budget_refusal_makes_no_paid_request(self):
@@ -323,7 +323,7 @@ class ApiTests(unittest.TestCase):
         # Its results go after the prompt and the plan's announcement.
         self.assertEqual(submit.call_args.args[3]["after_message"], 2)
         result = self.client.get("/api/map/"+job_id).json()
-        self.assertEqual(result["cost"]["estimated_usd"], .0002)
+        self.assertEqual(result["cost"]["estimated_usd"], .00002)   # planning runs on Haiku 5.5 ($0.10 / $0.50)
         self.assertEqual(result["cost"]["budget_usd"], 2)
         self.assertEqual(self.client.post("/api/map/"+job_id+"/stop").json()["status"], "cancelled")
         self.assertEqual(self.client.get("/api/maps").json()["maps"][0]["id"], job_id)

@@ -31,10 +31,10 @@ def test_an_organization_shows_its_own_sectors_before_its_hubs():
     assert _sectors_of({"own_sectors": [], "hubs": []}, by_hub) == []
 
 
-def test_the_directory_reads_actor_sector():
+def test_the_directory_reads_an_organization_s_own_sectors():
+    # New database (4 Dec 2026): the sectors are columns of the organization.
     browse = (ROOT / "src" / "browse.py").read_text(encoding="utf-8")
-    assert "FROM actor_sector x JOIN sector s ON s.sector_id = x.sector_id" in browse
-    assert "to_regclass('public.actor_sector')" in browse
+    assert 'r["primary_sector"], *(r["other_sectors"] or [])' in browse
     app = (ROOT / "backend" / "app.py").read_text(encoding="utf-8")
     assert "actor_sector is empty" not in app
 

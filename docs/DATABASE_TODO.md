@@ -63,7 +63,15 @@ A line moves to "Done" only after it has been tested.
 7. **Directory edit writer** `agents/enrichment/decisions.py` (`DIRECTORY_EDIT_ACTOR_FACTS`)
    should match `src/browse.py` `GHUS_EDIT_FACT_KEYS` (now 4 fields).
 8. **People columns `tel_num`, `country_code`**: empty, no agent collects them; his
-   `agents/enrichment/specs.py:166` lists them. Remove there so the columns can go.
+   `agents/enrichment/specs.py:166` lists them. **2 Dec 2026: keep `tel_num`** (Nouhaila):
+   a Phone data field is to be added (official work number, only when contact details
+   are asked for). `country_code` still open.
+11. **Country is "United States", not "USA"** (Nouhaila, 2 Dec 2026; replaces the
+    24 Nov "USA" decision). Every country by its full English name, no abbreviation.
+    Needs, together: `src/datafeed/reference.py` (`US`), the other code comparing "USA"
+    (about 20 files, platform and `ghus-backend/`), 17 test files, and a data
+    migration after a fresh backup for the rows now "USA": `actor` 899, `search_doc`
+    683, `hub` 27, `event` 3. Not started.
 9. **Events**: the Data Feed and the backend admission still write only `event.location`.
    They should write the new columns (venue, city, state, country, format, registration,
    organizer). Explore and Map side is Nouhaila's.
@@ -147,7 +155,16 @@ A line moves to "Done" only after it has been tested.
 7. A `directory` section in Supabase holding the 3 template views.
 8. Explore and Map: send the parent only when it is already in the directory; run one
    small paid map (cost cap agreed first) to see the category facts land in their columns.
-9. Update `docs/DATABASE_CLEANUP_PLAN_2026-11-24.md` (country is "USA"; outdated counts).
+9. Update `docs/DATABASE_CLEANUP_PLAN_2026-11-24.md` (country becomes "United States",
+   A11; outdated counts).
+10. **Data fields for events and people** (2 Dec 2026): agreed list and descriptions in
+    `docs/COMPASS - Data fields for events and people (2 Dec).docx` (for the manager:
+    only the Architecture V2 fields). The agent's full list, with Why it matched, Sources
+    and the general instructions, is `docs/COMPASS_DATA_FIELDS_FOR_AGENT.md`; keep the
+    two in step. Next: put them in the Map prompts, the Data Feed template and the web
+    agent (Ismail's), so all three ask for the same thing. The Map's event differences
+    (sector list, ISO dates, status, one location field, two editions = two records,
+    Frequency saved as "Recurring") were listed on 2 Dec; nothing changed yet.
 
 ## C. Decisions waiting (Nouhaila / Fatima)
 

@@ -1,0 +1,646 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>GHUS Database: recommended architecture</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* Layout: a drafting-table canvas of colored areas with a slim control bar above and a details panel beside it. */
+:root {
+  --bg: #F3F5F8;
+  --canvas: #FBFCFD;
+  --grid: #E4E8EE;
+  --card: #FFFFFF;
+  --card-edge: #CBD2DC;
+  --row-alt: #F5F7FA;
+  --fg: #18202B;
+  --muted: #5C6878;
+  --line: #8592A3;
+  --accent: #1E69C9;
+  --pk: #A66A00;
+  --fk: #2563B0;
+  --panel: #FFFFFF;
+  --chip: #E9EDF2;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", Consolas, "Courier New", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0F141B; --canvas: #131922; --grid: #1D2530; --card: #1A212B; --card-edge: #313B48; --row-alt: #1F2732;
+    --fg: #E6EAF0; --muted: #98A3B3; --line: #6B7788; --accent: #5B9BEA; --pk: #E0A93A; --fk: #6FA8F0;
+    --panel: #161C25; --chip: #232C38; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0F141B; --canvas: #131922; --grid: #1D2530; --card: #1A212B; --card-edge: #313B48; --row-alt: #1F2732;
+  --fg: #E6EAF0; --muted: #98A3B3; --line: #6B7788; --accent: #5B9BEA; --pk: #E0A93A; --fk: #6FA8F0;
+  --panel: #161C25; --chip: #232C38; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 14px; }
+.wrap { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 24px; }
+h1 { font-family: var(--font-display); font-size: 1.55rem; font-weight: 700; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+.sub { color: var(--muted); margin: 4px 0 0; font-size: 0.86rem; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.controls input[type=search] { font: inherit; padding: 7px 10px; border: 1px solid var(--card-edge); border-radius: 6px; background: var(--card); color: var(--fg); width: 220px; max-width: 100%; }
+button { font: inherit; font-size: 0.85rem; padding: 7px 11px; border: 1px solid var(--card-edge); border-radius: 6px; background: var(--card); color: var(--fg); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; font-size: 0.8rem; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px 4px 6px; border-radius: 999px; background: var(--chip); color: var(--fg); border: 1px solid transparent; cursor: pointer; font-size: 0.8rem; }
+.chip i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+.chip[aria-pressed="true"] { border-color: var(--fg); }
+.keys { color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8rem; }
+.badge { font-family: var(--font-mono); font-size: 0.68rem; font-weight: 500; padding: 1px 4px; border-radius: 3px; }
+.b-pk { color: var(--pk); border: 1px solid var(--pk); }
+.b-fk { color: var(--fk); border: 1px solid var(--fk); }
+.main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; }
+@media (max-width: 900px) { .main { grid-template-columns: minmax(0, 1fr); } }
+.stage { position: relative; height: min(78vh, 900px); min-height: 420px; border: 1px solid var(--card-edge); border-radius: 8px; overflow: hidden; background: var(--canvas); touch-action: none; cursor: grab; }
+.stage.dragging { cursor: grabbing; }
+.stage svg { width: 100%; height: 100%; display: block; user-select: none; }
+.hint { position: absolute; left: 10px; bottom: 8px; font-size: 0.74rem; color: var(--muted); background: var(--canvas); padding: 2px 6px; border-radius: 4px; pointer-events: none; }
+aside { background: var(--panel); border: 1px solid var(--card-edge); border-radius: 8px; padding: 16px; overflow: auto; max-height: min(78vh, 900px); min-width: 0; }
+aside h2 { font-family: var(--font-display); font-size: 1.15rem; margin: 0 0 4px; word-break: break-word; }
+aside h3 { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 16px 0 6px; font-weight: 600; }
+aside p { margin: 6px 0; line-height: 1.5; }
+.meta { color: var(--muted); font-size: 0.84rem; }
+.links { display: flex; flex-wrap: wrap; gap: 6px; }
+.links button { font-family: var(--font-mono); font-size: 0.76rem; padding: 3px 7px; }
+.cols { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+.cols td { padding: 3px 4px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+.cols td:first-child { font-family: var(--font-mono); word-break: break-all; }
+.cols td.t { color: var(--muted); font-family: var(--font-mono); font-size: 0.72rem; white-space: nowrap; }
+.empty { color: var(--muted); }
+/* svg */
+.area-box { stroke-width: 1.2; }
+.area-label { font-family: var(--font-display); font-weight: 600; font-size: 13px; fill: #FFFFFF; letter-spacing: 0.04em; text-transform: uppercase; }
+.tcard { cursor: pointer; }
+.tcard .body { fill: var(--card); stroke: var(--card-edge); stroke-width: 1; }
+.tcard .alt { fill: var(--row-alt); }
+.tname { font-family: var(--font-display); font-weight: 600; font-size: 12.5px; fill: #FFFFFF; }
+.tcount { font-family: var(--font-body); font-size: 10px; fill: #FFFFFF; opacity: 0.85; }
+.cname { font-family: var(--font-mono); font-size: 10.8px; fill: var(--fg); }
+.ctype { font-family: var(--font-mono); font-size: 9.5px; fill: var(--muted); }
+.cmore { font-family: var(--font-body); font-size: 10.5px; fill: var(--muted); font-style: italic; }
+.kpk { font-family: var(--font-mono); font-size: 8.5px; font-weight: 600; fill: var(--pk); }
+.kfk { font-family: var(--font-mono); font-size: 8.5px; font-weight: 600; fill: var(--fk); }
+.edge { fill: none; stroke: var(--line); stroke-width: 1.2; opacity: 0.55; }
+.edge-end { fill: var(--line); opacity: 0.7; }
+.stage.focus .tcard { opacity: 0.22; }
+.stage.focus .tcard.on { opacity: 1; }
+.stage.focus .edge, .stage.focus .edge-end { opacity: 0.06; }
+.stage.focus .edge.on { opacity: 1; stroke-width: 2.2; }
+.stage.focus .edge-end.on { opacity: 1; }
+.tcard.sel .body { stroke: var(--fg); stroke-width: 2; }
+@media (prefers-reduced-motion: no-preference) { .tcard, .edge { transition: opacity 0.15s; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>GHUS Database: recommended architecture</h1>
+      <p class="sub" id="sub">Recommended design, 2 Dec 2026. Each table shows its keys and main columns; click one for all its columns.</p>
+    </div>
+    <div class="controls">
+      <input type="search" id="find" list="tablelist" placeholder="Find a table" aria-label="Find a table">
+      <datalist id="tablelist"></datalist>
+      <button id="zout" aria-label="Zoom out">−</button>
+      <button id="fit">Fit</button>
+      <button id="zin" aria-label="Zoom in">+</button>
+    </div>
+  </header>
+  <div class="legend" id="legend"></div>
+  <div class="keys">
+    <span><span class="badge b-pk">PK</span> primary key</span>
+    <span><span class="badge b-fk">FK</span> points to another table</span>
+    <span>Lines run from the pointing column (dot) to the column it points to (arrow).</span>
+    <span>The top right of each table says how many of today's tables it replaces; click it to see which.</span>
+  </div>
+  <div class="main">
+    <div class="stage" id="stage">
+      <svg id="svg" role="img" aria-label="Diagram of the GHUS database tables and their links">
+        <defs>
+          <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="var(--grid)"/></pattern>
+        </defs>
+        <g id="world"></g>
+      </svg>
+      <div class="hint">Drag to move · scroll or +/− to zoom · hover or click a table</div>
+    </div>
+    <aside id="panel" aria-live="polite"></aside>
+  </div>
+  <style>
+  .report { background: var(--panel); border: 1px solid var(--card-edge); border-radius: 8px; padding: clamp(18px, 3vw, 36px); margin-top: 6px; }
+  .report h2 { font-family: var(--font-display); font-size: 1.4rem; margin: 34px 0 8px; letter-spacing: -0.01em; text-wrap: balance; }
+  .report h2:first-child { margin-top: 0; }
+  .report h3 { font-family: var(--font-display); font-size: 1.02rem; margin: 18px 0 4px; }
+  .report p, .report li { line-height: 1.6; max-width: 920px; }
+  .report p { margin: 6px 0; }
+  .report ul, .report ol { padding-left: 22px; margin: 4px 0 8px; }
+  .report li { margin: 3px 0; }
+  .report li::marker { color: var(--muted); }
+  .report code { font-family: var(--font-mono); font-size: 0.86em; overflow-wrap: anywhere; }
+  .report .lead { color: var(--muted); font-size: 0.95rem; }
+  .report .cols2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 0 40px; }
+  .report .note { color: var(--muted); font-size: 0.84rem; margin-top: 26px; border-top: 1px solid var(--grid); padding-top: 12px; }
+  .report hr { border: 0; border-top: 1px solid var(--grid); margin: 28px 0 0; }
+  </style>
+  <article class="report">
+    <h2>Recommendation</h2>
+    <ul>
+      <li>Build the database around <b>one shared <code>record</code> table</b>, the central idea of the 26-table design: every organization, person, event and hub gets one id, and everything else points to that id.</li>
+      <li><b>28 tables in all</b>, in place of today's 54 public tables, the 11 account tables in the <code>compass</code> schema, and the 2 files on the Render disk (the Review store and the map run file).</li>
+      <li><b>Nothing is dropped.</b> All 285 columns of today's 14 record, fact and link tables have a place in the new design; an automatic check confirms it. Click any table in the map above: every column says where it is today, or "new".</li>
+      <li><b>Today's code keeps working.</b> The new tables are built beside the old ones, phase by phase, with the old names kept as views until nothing reads them.</li>
+      <li>This is a proposal: <b>nothing has been changed in the database.</b></li>
+    </ul>
+
+    <h2>What changes from today</h2>
+    <div class="cols2">
+      <div>
+        <h3>Records</h3>
+        <ul>
+          <li><code>actor</code>, <code>person</code>, <code>event</code> and <code>hub</code> each become one row in <code>record</code>, which holds what all four share: name, website, description, status, origin, source, confidence, slug, GHUS notes.</li>
+          <li><code>organization</code>, <code>person</code>, <code>event</code> and <code>hub</code> keep only what each type has of its own, under the same id.</li>
+          <li><code>partnership_profile</code> is kept as it is (28 organizations), linked by the record's id.</li>
+          <li>Ownership, deletion and merging move onto <code>record</code> (<code>owner_user_id</code>, <code>deleted_at</code>, <code>merged_into</code>), replacing <code>compass.record_owner</code>, <code>compass.deleted_record</code> and <code>actor_merge_log</code>.</li>
+        </ul>
+        <h3>Links</h3>
+        <ul>
+          <li><code>actor_sector</code>, <code>event_sector</code> and <code>hub_sector</code> become <code>record_sector</code>, with the primary flag, confidence, match strength and match reason.</li>
+          <li><code>entity_edge</code>, <code>actor_person</code>, <code>hub_actor</code>, <code>hub_assignment_evidence</code> and <code>event.host_actor_id</code> become <code>relationship</code>: works at, organizes, sponsors, in hub, unit of, operated by, member of and the other link types, with role, dates, distance, outside radius, assignment outcome and overlap flag.</li>
+        </ul>
+        <h3>Sources and history</h3>
+        <ul>
+          <li><code>actor_fact</code>, <code>actor_fact_current_pointer</code>, <code>fact_resolution</code>, <code>event_fact</code> and <code>person_fact</code> become <code>change_log</code>: every value ever written, with its page, confidence, found or Not Found, and the value it replaced.</li>
+          <li><code>fact_corroboration</code> becomes <code>record_source</code>; <code>source</code> is kept.</li>
+          <li>The 4 triggers that copy values between tables (facts into organization columns, verification into status, people's old and new columns) are no longer needed; the other 25, which guard the data, are recreated on the new tables.</li>
+        </ul>
+        <h3>Review and decisions</h3>
+        <ul>
+          <li><code>review_item</code>, <code>event_review_queue</code>, <code>person_review_queue</code> and the Review store's candidates on the Render disk become one queue, <code>review_item</code>.</li>
+          <li><code>review_item_decision</code>, <code>review_admission_decision</code>, <code>actor_verification_event</code>, <code>record_verification</code> and the Review store's decisions become one table, <code>decision</code>. A record's status follows its latest decision.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Agents</h3>
+        <ul>
+          <li><code>collection_request</code> and <code>actor_update_subscription</code> become <code>request</code>.</li>
+          <li><code>collection_run</code>, <code>scrape_run</code>, <code>actor_update_subscription_run</code> and the map run file become <code>run</code>, with cost and resumable state.</li>
+          <li><code>search_candidate</code>, <code>staged_record</code> and <code>discovered_domain</code> become <code>run_item</code>.</li>
+        </ul>
+        <h3>Accounts</h3>
+        <ul>
+          <li>The 11 <code>compass</code> tables become 5: <code>app_user</code>, <code>role</code>, <code>notification</code>, <code>audit</code> and <code>usage</code>.</li>
+          <li>Invitations become <code>app_user</code> rows with status "invited".</li>
+        </ul>
+        <h3>Reference lists</h3>
+        <ul>
+          <li><code>region_state</code>, <code>region_definition</code> and <code>us_state_alias</code> become <code>state</code>, with the region and other spellings.</li>
+          <li><code>us_city_coord</code> becomes <code>us_city</code>.</li>
+          <li><code>sector</code>, <code>actor_category_definition</code> and <code>actor_category_type_definition</code> are kept as <code>sector</code>, <code>category</code> and <code>category_type</code>.</li>
+        </ul>
+        <h3>Ask and system</h3>
+        <ul>
+          <li><code>search_doc</code> and <code>index_dirty</code> become <code>search_doc</code>, one per record, keyed on the record's id.</li>
+          <li><code>architecture_v2_migration_ledger</code> and <code>compass.migration_snapshot</code> become <code>migration_ledger</code>.</li>
+        </ul>
+        <h3>Not carried over</h3>
+        <ul>
+          <li>6 empty tables: <code>proposed_hub</code> and its two tables, <code>hub_detection_run</code>, <code>field_proposal</code>, <code>person_change_log</code>.</li>
+          <li><code>raw_document</code> (1,319 stored page texts): archived with the backup rather than copied, unless we decide to keep it.</li>
+          <li>The 9 views, replaced by compatibility views during the move.</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>Where the main fields are</h2>
+    <div class="cols2">
+      <div>
+        <h3><code>record</code>: what all four types share</h3>
+        <ul>
+          <li><b>Name</b>: <code>actor.name</code>, <code>person.full_name</code>, <code>event.name</code>, <code>hub.name</code></li>
+          <li><b>Website</b>: <code>actor.website</code>, <code>event.website</code>, plus <code>website_domain</code></li>
+          <li><b>Description</b>: <code>actor.description</code>, <code>event.description</code>, <code>hub.description</code></li>
+          <li><b>Status</b>: <code>actor.status</code> and the status columns of people, events and hubs</li>
+          <li><b>Also</b>: GHUS notes, slug, origin, source, confidence, merged into, created and updated dates; new: owner and deletion date</li>
+        </ul>
+        <h3><code>organization</code>: everything else from <code>actor</code></h3>
+        <ul>
+          <li>Category, category type, category note, "needs review", other names</li>
+          <li>City, state, country, latitude, longitude, multi-location</li>
+          <li>Technical focus, technical approach, current activities, funding summary, recent activity, funding signal, international connection, UM6P/OCP connection, why matched, rankings</li>
+          <li>All 47 category fields, one column each, with today's names, including <code>published_stage_or_trl</code></li>
+        </ul>
+      </div>
+      <div>
+        <h3><code>person</code></h3>
+        <ul><li>First and last name, title, email, phone (today <code>tel_num</code>), LinkedIn, public profile URL, bio, research area, city, state, country</li></ul>
+        <h3><code>event</code></h3>
+        <ul><li>Type, start, end and next date, date status, recurring pattern, format, location, venue, city, state, country, organizer, sponsoring organizations, thematic focus, expected attendance, access type, registration URL</li></ul>
+        <h3><code>hub</code></h3>
+        <ul><li>Every column of today's hub: centre, radius and coordinates, all the narratives, upstream inputs, downstream outputs, constraints, funding, cross-hub themes, official websites, approval, and how the centre was computed</li></ul>
+        <h3>Moved into shared tables, nothing lost</h3>
+        <ul>
+          <li>Sectors, including the hub's primary and secondary sectors: <code>record_sector</code></li>
+          <li>Links: <code>relationship</code></li>
+          <li>All facts: <code>change_log</code></li>
+          <li>Region: read from the state</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>Compared with the 26-table design</h2>
+    <h3>Kept</h3>
+    <ul>
+      <li>The shared <code>record</code> table, with the four type tables sharing its id.</li>
+      <li><code>record_sector</code>, <code>relationship</code>, <code>source</code>, <code>record_source</code>, <code>change_log</code>.</li>
+      <li><code>review_item</code> and <code>decision</code>; <code>request</code>, <code>run</code> and <code>run_item</code>.</li>
+      <li><code>app_user</code>, <code>role</code>, <code>notification</code>, <code>audit</code>, <code>usage</code>, <code>search_doc</code>, <code>state</code>, <code>us_city</code>, <code>sector</code>, <code>category</code>, <code>category_type</code>.</li>
+    </ul>
+    <h3>Changed or added, and why</h3>
+    <ul>
+      <li><b>Name, website and description are in <code>record</code></b>: all four types have them, and search and duplicate checks then read one table.</li>
+      <li><b>No topic list</b>: topics became sectors in migration 820; two lists for one idea would drift apart.</li>
+      <li><b>Category fields as plain text columns, not <code>jsonb</code></b>: the table then matches the Organizations template column for column, is readable in Supabase and can be checked. Each value's page and history stay in <code>change_log</code>.</li>
+      <li><b>City, state and country kept as written</b> on organizations, people and events, beside the city id: records outside the US, or with a state but no city, keep their place.</li>
+      <li><b>Every column of today's hub kept</b>; hub members are "in hub" links.</li>
+      <li><b><code>partnership_profile</code> kept</b> for its 28 organizations.</li>
+      <li><b>An id on every log table</b> (<code>decision</code>, <code>run_item</code>, <code>usage</code>, <code>change_log</code>), so a single row can be pointed to or corrected.</li>
+      <li><b><code>migration_ledger</code> added</b>: standing rule 2 requires every migration to be recorded.</li>
+      <li><b>Today's column names kept</b> where they exist, so the templates, the code and the database use the same names.</li>
+    </ul>
+
+    <h2>Keeping today's code working</h2>
+    <h3>What today's code depends on</h3>
+    <ul>
+      <li>About 530 SQL reads in 73 code files; about 96 SQL writes in only 16 files. <code>actor</code> is written only by <code>promote.py</code> and <code>decisions.py</code>.</li>
+      <li>21 database functions and 29 triggers: no hard deletes, history never edited, protected GHUS notes, checked status changes, link validation, no parent cycles, city/state/country clean-up, and the fact-copying triggers.</li>
+      <li>Two files on the Render disk: the Review store and the map run file.</li>
+    </ul>
+    <h3>Safeguards</h3>
+    <ol>
+      <li><b>Clean starting point</b>: fix or explain the 31 platform tests that already fail, and save what each main screen returns today (Directory, profiles, hub pages, Review, Ask, Data Feed dry run, map export, Dashboard, Pending Deletion). After every phase these must match exactly.</li>
+      <li><b>Old names keep working</b>: each old table becomes a view with the same name and columns, so the ~530 reads need no change on day one.</li>
+      <li><b>The 16 writing files are rewritten</b> to write to the new tables, each with its tests; <code>promote.py</code> and <code>decisions.py</code> stay the only writers of records.</li>
+      <li><b>Every database rule is carried over and tested</b>: deleting a record is refused, a decision can't be edited, a parent cycle is refused, GHUS notes stay protected.</li>
+      <li><b>Every value is checked after the copy</b>: row counts and a checksum per column for all 285 columns. Any difference stops the phase.</li>
+      <li><b>Rehearsal first</b>: each phase runs on a local copy restored from a fresh Supabase backup, with both test suites and the before-and-after checks, before it touches Supabase.</li>
+      <li><b>Always a way back</b>: old tables stay untouched and read-only for at least 30 days; they are dropped only once the database's own counters show nothing has read them for 30 days.</li>
+      <li><b>Coordination</b>: no other migrations during a phase; each phase ships its code and database change together.</li>
+    </ol>
+
+    <h2>Order of work</h2>
+    <ol start="0">
+      <li><b>Baseline</b>: the clean starting point and before-and-after checks. No database change.</li>
+      <li><b>Lists</b>: <code>sector</code>, <code>category</code>, <code>category_type</code>, <code>state</code>, <code>us_city</code>. Small, and proves the method.</li>
+      <li><b>Accounts</b>: <code>app_user</code>, <code>role</code>, <code>notification</code>, <code>audit</code>, <code>usage</code>, moved from <code>compass</code>.</li>
+      <li><b>Records and links</b>: <code>record</code>, the four type tables, <code>partnership_profile</code>, <code>record_sector</code>, <code>relationship</code>, with views named <code>actor</code>, <code>person</code>, <code>event</code>, <code>hub</code>. The largest phase.</li>
+      <li><b>Sources and history</b>: <code>source</code>, <code>record_source</code>, <code>change_log</code>. Ends the copying triggers.</li>
+      <li><b>Review</b>: <code>review_item</code>, <code>decision</code>, with the Review store moved off the Render disk.</li>
+      <li><b>Agents and Ask</b>: <code>request</code>, <code>run</code>, <code>run_item</code>, with the map run file moved in; then <code>search_doc</code> re-keyed on the record's id.</li>
+      <li><b>Clean-up</b>: after 30 days with nothing reading them, archive the old tables to the backup folder and drop them and the compatibility views.</li>
+    </ol>
+    <p class="lead">Each phase: a fresh backup, a local rehearsal, a numbered migration, an entry in the migration ledger, and approval from both of us.</p>
+
+    <h2>To decide together</h2>
+    <ul>
+      <li><b>Category fields</b>: plain text columns (recommended) or one <code>jsonb</code> field.</li>
+      <li><b>Topic</b>: drop it, since topics are sectors (recommended), or define what a topic is beside a sector.</li>
+      <li><b><code>raw_document</code></b>: archive with the backup (recommended) or carry it over.</li>
+      <li><b>Migration numbers</b>: which numbers each of us uses, so they never clash.</li>
+      <li><b>Timing</b>: start Phase 0 now; start Phase 1 after the pilot's first week, with no agent runs in progress during Phases 3 to 6.</li>
+    </ul>
+    <p class="note">Based on a read-only look at the shared Supabase database and the code on <code>main</code>, 2 Dec 2026, and on the 26-table design. Nothing has been changed in the database.</p>
+  </article>
+
+</div>
+
+<script>
+const DATA = {"tables":[{"id":"sector","area":"reference_lists","x":16,"y":34,"w":236,"h":133,"rows":[{"n":"sector_id","t":"int4","k":"pk","to":null},{"n":"code","t":"text","k":"col","to":null},{"n":"name","t":"text","k":"col","to":null},{"n":"is_thematic","t":"bool","k":"col","to":null}],"hidden":1,"count":0,"tag":"replaces 1","note":"The GHUS sectors. Topics are sectors too (migration 820), so there is no topic list.","replaces":[{"name":"sector","rows":10}],"all":[{"n":"sector_id","t":"int4","k":"pk","to":null},{"n":"code","t":"text","k":"","to":null},{"n":"name","t":"text","k":"","to":null},{"n":"is_thematic","t":"bool","k":"","to":null},{"n":"active","t":"bool","k":"","to":null}],"srcRefs":[]},{"id":"category","area":"reference_lists","x":266,"y":34,"w":236,"h":114,"rows":[{"n":"code","t":"uuid","k":"pk","to":null},{"n":"name","t":"text","k":"col","to":null},{"n":"boxes","t":"_text","k":"col","to":null}],"hidden":1,"count":0,"tag":"replaces 1","note":"The 12 organization categories, and which box columns each one fills.","replaces":[{"name":"actor_category_definition","rows":12}],"all":[{"n":"code","t":"uuid","k":"pk","to":null},{"n":"name","t":"text","k":"","to":null},{"n":"boxes","t":"_text","k":"","to":null},{"n":"sort_order","t":"int2","k":"","to":null}],"srcRefs":[]},{"id":"category_type","area":"reference_lists","x":266,"y":162,"w":236,"h":114,"rows":[{"n":"code","t":"uuid","k":"pk","to":null},{"n":"category","t":"text","k":"fk","to":"category"},{"n":"name","t":"text","k":"col","to":null}],"hidden":2,"count":0,"tag":"replaces 1","note":"The types allowed within each category.","replaces":[{"name":"actor_category_type_definition","rows":106}],"all":[{"n":"code","t":"uuid","k":"pk","to":null},{"n":"category","t":"text","k":"fk","to":"category"},{"n":"name","t":"text","k":"","to":null},{"n":"definition","t":"text","k":"","to":null},{"n":"is_other","t":"bool","k":"","to":null}],"srcRefs":[]},{"id":"state","area":"reference_lists","x":16,"y":181,"w":236,"h":114,"rows":[{"n":"state_code","t":"text","k":"pk","to":null},{"n":"name","t":"text","k":"col","to":null},{"n":"region","t":"text","k":"col","to":null}],"hidden":2,"count":0,"tag":"replaces 3","note":"US states, their GHUS region and other spellings. Replaces three tables.","replaces":[{"name":"region_state","rows":51},{"name":"region_definition","rows":7},{"name":"us_state_alias","rows":108}],"all":[{"n":"state_code","t":"text","k":"pk","to":null},{"n":"name","t":"text","k":"","to":null},{"n":"region","t":"text","k":"","to":null,"was":"actor.region_code, event.region_code"},{"n":"other_spellings","t":"_text","k":"","to":null},{"n":"is_district","t":"bool","k":"","to":null}],"srcRefs":[]},{"id":"us_city","area":"reference_lists","x":266,"y":290,"w":236,"h":133,"rows":[{"n":"city_id","t":"int4","k":"pk","to":null},{"n":"state_code","t":"text","k":"fk","to":"state"},{"n":"name","t":"text","k":"col","to":null},{"n":"lat","t":"numeric","k":"col","to":null}],"hidden":2,"count":0,"tag":"replaces 1","note":"US cities with coordinates, for the map and for every record's place.","replaces":[{"name":"us_city_coord","rows":32058}],"all":[{"n":"city_id","t":"int4","k":"pk","to":null},{"n":"state_code","t":"text","k":"fk","to":"state"},{"n":"name","t":"text","k":"","to":null},{"n":"lat","t":"numeric","k":"","to":null},{"n":"lng","t":"numeric","k":"","to":null},{"n":"gazetteer_year","t":"int2","k":"","to":null}],"srcRefs":[]},{"id":"source","area":"sources_and_history","x":16,"y":513,"w":236,"h":133,"rows":[{"n":"source_id","t":"uuid","k":"pk","to":null},{"n":"run_id","t":"uuid","k":"fk","to":"run"},{"n":"url","t":"text","k":"col","to":null},{"n":"kind","t":"text","k":"col","to":null}],"hidden":2,"count":0,"tag":"replaces 2","note":"Every page or file a value came from.","replaces":[{"name":"source","rows":2446},{"name":"source_origin_definition","rows":7}],"all":[{"n":"source_id","t":"uuid","k":"pk","to":null},{"n":"run_id","t":"uuid","k":"fk","to":"run"},{"n":"url","t":"text","k":"","to":null},{"n":"kind","t":"text","k":"","to":null},{"n":"title","t":"text","k":"","to":null},{"n":"retrieved_at","t":"timestamptz","k":"","to":null,"was":"actor_fact.retrieved_at, event_fact.retrieved_at, person_fact.retrieved_at"}],"srcRefs":[]},{"id":"record_source","area":"sources_and_history","x":266,"y":513,"w":236,"h":95,"rows":[{"n":"record_id","t":"uuid","k":"fk","to":"record"},{"n":"source_id","t":"uuid","k":"fk","to":"source"},{"n":"supports","t":"_text","k":"col","to":null}],"hidden":0,"count":0,"tag":"replaces 1","note":"Which pages back a record, and for which fields.","replaces":[{"name":"fact_corroboration","rows":7}],"all":[{"n":"record_id","t":"uuid","k":"fk","to":"record"},{"n":"source_id","t":"uuid","k":"fk","to":"source"},{"n":"supports","t":"_text","k":"","to":null}],"srcRefs":[]},{"id":"change_log","area":"sources_and_history","x":266,"y":622,"w":236,"h":190,"rows":[{"n":"change_id","t":"uuid","k":"pk","to":null},{"n":"record_id","t":"uuid","k":"fk","to":"record"},{"n":"source_id","t":"uuid","k":"fk","to":"source"},{"n":"run_id","t":"uuid","k":"fk","to":"run"},{"n":"by_user_id","t":"uuid","k":"fk","to":"app_user"},{"n":"supersedes_change_id","t":"uuid","k":"fk","to":"change_log"},{"n":"field_name","t":"text","k":"col","to":null}],"hidden":14,"count":0,"tag":"replaces 5","note":"Every value ever written to a record's fields, by an agent, an import or a person, with the page behind it and whether it was found or Not Found. Never edited. Holds today's 13,173 organization facts and the event and person facts.","replaces":[{"name":"actor_fact","rows":13173},{"name":"actor_fact_current_pointer","rows":653},{"name":"fact_resolution","rows":726},{"name":"event_fact","rows":49},{"name":"person_fact","rows":16}],"all":[{"n":"change_id","t":"uuid","k":"pk","to":null,"was":"actor_fact.actor_fact_id, event_fact.event_fact_id, person_fact.person_fact_id"},{"n":"record_id","t":"uuid","k":"fk","to":"record","was":"actor_fact.actor_id, event_fact.event_id, person_fact.person_id"},{"n":"source_id","t":"uuid","k":"fk","to":"source","was":"actor_fact.source_id, event_fact.source_id, person_fact.source_id"},{"n":"run_id","t":"uuid","k":"fk","to":"run","was":"actor_fact.request_id"},{"n":"by_user_id","t":"uuid","k":"fk","to":"app_user"},{"n":"supersedes_change_id","t":"uuid","k":"fk","to":"change_log","was":"actor_fact.supersedes_fact_id, event_fact.supersedes_fact_id, person_fact.supersedes_fact_id"},{"n":"field_name","t":"text","k":"","to":null,"was":"actor_fact.fact_key, event_fact.fact_key, person_fact.fact_key"},{"n":"old_value","t":"text","k":"","to":null},{"n":"new_value","t":"text","k":"","to":null,"was":"actor_fact.fact_value, event_fact.fact_value, person_fact.fact_value"},{"n":"collection_state","t":"text","k":"","to":null,"was":"actor_fact.collection_state, event_fact.collection_state, person_fact.collection_state"},{"n":"layer","t":"text","k":"","to":null,"was":"actor_fact.layer"},{"n":"fact_type","t":"text","k":"","to":null,"was":"actor_fact.fact_type"},{"n":"sector_id","t":"int4","k":"fk","to":"sector","was":"actor_fact.topic_id"},{"n":"origin","t":"text","k":"","to":null,"was":"actor_fact.source_origin, event_fact.source_origin, person_fact.source_origin"},{"n":"confidence","t":"numeric","k":"","to":null,"was":"actor_fact.confidence, event_fact.confidence, person_fact.confidence"},{"n":"generated_by","t":"text","k":"","to":null,"was":"actor_fact.generated_by, event_fact.generated_by, person_fact.generated_by"},{"n":"creator_class","t":"text","k":"","to":null,"was":"actor_fact.creator_class"},{"n":"lifecycle_state","t":"text","k":"","to":null,"was":"actor_fact.lifecycle_state"},{"n":"semantic_hash","t":"text","k":"","to":null,"was":"actor_fact.semantic_hash"},{"n":"observed_at","t":"timestamptz","k":"","to":null,"was":"actor_fact.observed_at"},{"n":"changed_at","t":"timestamptz","k":"","to":null,"was":"actor_fact.created_at, event_fact.created_at, person_fact.created_at"}],"srcRefs":[]},{"id":"record","area":"records","x":624,"y":34,"w":236,"h":247,"rows":[{"n":"record_id","t":"uuid","k":"pk","to":null},{"n":"owner_user_id","t":"uuid","k":"fk","to":"app_user"},{"n":"merged_into","t":"uuid","k":"fk","to":"record"},{"n":"source_id","t":"uuid","k":"fk","to":"source"},{"n":"record_type","t":"text","k":"col","to":null},{"n":"name","t":"text","k":"col","to":null},{"n":"website","t":"text","k":"col","to":null},{"n":"description","t":"text","k":"col","to":null},{"n":"status","t":"text","k":"col","to":null},{"n":"origin","t":"text","k":"col","to":null}],"hidden":7,"count":0,"tag":"replaces 4","note":"One row per organization, person, event or hub: everything all four have, including name, website and description. Status follows the latest decision; a delete sets deleted_at and waits 30 days.","replaces":[{"name":"actor, person, event, hub (shared columns)","rows":null},{"name":"compass.record_owner","rows":null},{"name":"compass.deleted_record","rows":null},{"name":"actor_merge_log","rows":80}],"all":[{"n":"record_id","t":"uuid","k":"pk","to":null,"was":"actor.actor_id, person.person_id, event.event_id, hub.hub_id"},{"n":"owner_user_id","t":"uuid","k":"fk","to":"app_user"},{"n":"merged_into","t":"uuid","k":"fk","to":"record","was":"actor.merged_into_actor_id"},{"n":"source_id","t":"uuid","k":"fk","to":"source","was":"actor.source_id, person.source_id, event.source_id, hub.source_id"},{"n":"record_type","t":"text","k":"","to":null,"was":"entity_edge.subject_type, entity_edge.object_type"},{"n":"name","t":"text","k":"","to":null,"was":"actor.name, person.full_name, event.name, hub.name"},{"n":"website","t":"text","k":"","to":null,"was":"actor.website, event.website"},{"n":"description","t":"text","k":"","to":null,"was":"actor.description, event.description, hub.description"},{"n":"status","t":"text","k":"","to":null,"was":"actor.status, person.verification_status, person.record_status, event.record_status, hub.verification_status"},{"n":"origin","t":"text","k":"","to":null,"was":"actor.source_origin, person.source_origin, event.source_origin, hub.source_origin"},{"n":"slug","t":"text","k":"","to":null,"was":"actor.slug, hub.slug"},{"n":"website_domain","t":"text","k":"","to":null,"was":"actor.website_domain"},{"n":"confidence","t":"numeric","k":"","to":null,"was":"actor.confidence, person.confidence, hub.confidence"},{"n":"ghus_notes","t":"text","k":"","to":null,"was":"actor.ghus_notes, person.ghus_notes, event.ghus_notes"},{"n":"deleted_at","t":"timestamptz","k":"","to":null},{"n":"created_at","t":"timestamptz","k":"","to":null,"was":"actor.created_at, person.created_at, event.created_at, hub.created_at"},{"n":"updated_at","t":"timestamptz","k":"","to":null,"was":"actor.updated_at, person.updated_at, hub.updated_at"}],"srcRefs":[]},{"id":"organization","area":"records","x":874,"y":34,"w":236,"h":266,"rows":[{"n":"record_id","t":"uuid","k":"pk","to":"record"},{"n":"category","t":"text","k":"fk","to":"category"},{"n":"category_type","t":"text","k":"fk","to":"category_type"},{"n":"city_id","t":"int4","k":"fk","to":"us_city"},{"n":"state_code","t":"text","k":"fk","to":"state"},{"n":"city","t":"text","k":"col","to":null},{"n":"country","t":"text","k":"col","to":null},{"n":"latitude","t":"numeric","k":"col","to":null},{"n":"longitude","t":"numeric","k":"col","to":null},{"n":"is_multi_location","t":"bool","k":"col","to":null},{"n":"other_names","t":"_text","k":"col","to":null}],"hidden":60,"count":0,"tag":"replaces 1","note":"What only organizations have: every column of today's actor table that is not in record. The category boxes are one text column each, matching the Organizations template; each is filled only for its category.","replaces":[{"name":"actor","rows":982}],"all":[{"n":"record_id","t":"uuid","k":"pk","to":"record"},{"n":"category","t":"text","k":"fk","to":"category","was":"actor.actor_category"},{"n":"category_type","t":"text","k":"fk","to":"category_type","was":"actor.category_type"},{"n":"city_id","t":"int4","k":"fk","to":"us_city"},{"n":"state_code","t":"text","k":"fk","to":"state","was":"actor.state_code"},{"n":"city","t":"text","k":"","to":null,"was":"actor.city"},{"n":"country","t":"text","k":"","to":null,"was":"actor.country"},{"n":"latitude","t":"numeric","k":"","to":null,"was":"actor.latitude"},{"n":"longitude","t":"numeric","k":"","to":null,"was":"actor.longitude"},{"n":"is_multi_location","t":"bool","k":"","to":null,"was":"actor.is_multi_location"},{"n":"other_names","t":"_text","k":"","to":null,"was":"actor.alt_names"},{"n":"category_note","t":"text","k":"","to":null,"was":"actor.category_note"},{"n":"category_needs_review","t":"bool","k":"","to":null,"was":"actor.category_needs_review"},{"n":"primary_technical_focus","t":"text","k":"","to":null,"was":"actor.primary_technical_focus"},{"n":"technical_approach","t":"text","k":"","to":null,"was":"actor.technical_approach"},{"n":"current_activities","t":"text","k":"","to":null,"was":"actor.current_activities"},{"n":"funding_summary","t":"text","k":"","to":null,"was":"actor.funding_summary"},{"n":"recent_activity","t":"text","k":"","to":null,"was":"actor.recent_activity"},{"n":"recent_activity_date","t":"date","k":"","to":null},{"n":"funding_signal","t":"text","k":"","to":null,"was":"actor.funding_signal"},{"n":"international_connection","t":"text","k":"","to":null,"was":"actor.international_connection"},{"n":"um6p_ocp_connection","t":"text","k":"","to":null,"was":"actor.um6p_ocp_connection"},{"n":"why_matched","t":"text","k":"","to":null,"was":"actor.why_matched"},{"n":"rankings","t":"jsonb","k":"","to":null,"was":"actor.rankings"},{"n":"topic_unit_and_work","t":"text","k":"","to":null,"was":"actor.topic_unit_and_work"},{"n":"institution_control","t":"text","k":"","to":null,"was":"actor.institution_control"},{"n":"land_grant_designation","t":"text","k":"","to":null,"was":"actor.land_grant_designation"},{"n":"relevant_centers_programs","t":"text","k":"","to":null,"was":"actor.relevant_centers_programs"},{"n":"parent_and_center_type","t":"text","k":"","to":null,"was":"actor.parent_and_center_type"},{"n":"topic_research_focus","t":"text","k":"","to":null,"was":"actor.topic_research_focus"},{"n":"active_recent_projects","t":"text","k":"","to":null,"was":"actor.active_recent_projects"},{"n":"main_funders","t":"text","k":"","to":null,"was":"actor.main_funders"},{"n":"sponsoring_agency","t":"text","k":"","to":null,"was":"actor.sponsoring_agency"},{"n":"formal_national_designation","t":"text","k":"","to":null,"was":"actor.formal_national_designation"},{"n":"topic_program_area","t":"text","k":"","to":null,"was":"actor.topic_program_area"},{"n":"facility_type_operator","t":"text","k":"","to":null,"was":"actor.facility_type_operator"},{"n":"testing_demonstration_scope","t":"text","k":"","to":null,"was":"actor.testing_demonstration_scope"},{"n":"current_project","t":"text","k":"","to":null,"was":"actor.current_project"},{"n":"clinical_research_focus","t":"text","k":"","to":null,"was":"actor.clinical_research_focus"},{"n":"parent_academic_link","t":"text","k":"","to":null,"was":"actor.parent_academic_link"},{"n":"hospital_type_scale","t":"text","k":"","to":null,"was":"actor.hospital_type_scale"},{"n":"current_initiative","t":"text","k":"","to":null,"was":"actor.current_initiative"},{"n":"ownership_and_size","t":"text","k":"","to":null,"was":"actor.ownership_and_size"},{"n":"topic_business_segment_product","t":"text","k":"","to":null,"was":"actor.topic_business_segment_product"},{"n":"mapped_geography_operations","t":"text","k":"","to":null,"was":"actor.mapped_geography_operations"},{"n":"technology_and_problem","t":"text","k":"","to":null,"was":"actor.technology_and_problem"},{"n":"founding_year_location","t":"text","k":"","to":null,"was":"actor.founding_year_location"},{"n":"published_stage_or_trl","t":"text","k":"","to":null,"was":"actor.published_stage_or_trl"},{"n":"funding_stage","t":"text","k":"","to":null,"was":"actor.funding_stage"},{"n":"pilot_customer_evidence","t":"text","k":"","to":null,"was":"actor.pilot_customer_evidence"},{"n":"platform_type_operator","t":"text","k":"","to":null,"was":"actor.platform_type_operator"},{"n":"sector_focus","t":"text","k":"","to":null,"was":"actor.sector_focus"},{"n":"platform_offerings","t":"text","k":"","to":null,"was":"actor.platform_offerings"},{"n":"scale_indicator","t":"text","k":"","to":null,"was":"actor.scale_indicator"},{"n":"investor_type_headquarters","t":"text","k":"","to":null,"was":"actor.investor_type_headquarters"},{"n":"sector_stage_focus","t":"text","k":"","to":null,"was":"actor.sector_stage_focus"},{"n":"geographic_focus","t":"text","k":"","to":null,"was":"actor.geographic_focus"},{"n":"published_fund_size","t":"text","k":"","to":null,"was":"actor.published_fund_size"},{"n":"topic_investment_thesis","t":"text","k":"","to":null,"was":"actor.topic_investment_thesis"},{"n":"jurisdiction_parent_agency","t":"text","k":"","to":null,"was":"actor.jurisdiction_parent_agency"},{"n":"topic_mandate_program","t":"text","k":"","to":null,"was":"actor.topic_mandate_program"},{"n":"visible_funding_programs","t":"text","k":"","to":null,"was":"actor.visible_funding_programs"},{"n":"mission_sector_focus","t":"text","k":"","to":null,"was":"actor.mission_sector_focus"},{"n":"relevant_program","t":"text","k":"","to":null,"was":"actor.relevant_program"},{"n":"programs_grant_themes","t":"text","k":"","to":null,"was":"actor.programs_grant_themes"},{"n":"association_type","t":"text","k":"","to":null,"was":"actor.association_type"},{"n":"sector_geographic_scope","t":"text","k":"","to":null,"was":"actor.sector_geographic_scope"},{"n":"member_types","t":"text","k":"","to":null,"was":"actor.member_types"},{"n":"current_initiative_working_group","t":"text","k":"","to":null,"was":"actor.current_initiative_working_group"},{"n":"linked_members","t":"text","k":"","to":null,"was":"actor.linked_members"},{"n":"network_scope_locations","t":"text","k":"","to":null,"was":"actor.network_scope_locations"}],"srcRefs":[]},{"id":"partnership_profile","area":"records","x":1124,"y":34,"w":236,"h":133,"rows":[{"n":"record_id","t":"uuid","k":"pk","to":"record"},{"n":"source_id","t":"uuid","k":"fk","to":"source"},{"n":"thematic_focus","t":"text","k":"col","to":null},{"n":"why_valuable_for_um6p","t":"text","k":"col","to":null}],"hidden":15,"count":0,"tag":"replaces 1","note":"The partnership details kept for 28 organizations, unchanged, linked by the record's id.","replaces":[{"name":"partnership_profile","rows":28}],"all":[{"n":"record_id","t":"uuid","k":"pk","to":"record","was":"partnership_profile.partnership_profile_id, partnership_profile.actor_id"},{"n":"source_id","t":"uuid","k":"fk","to":"source","was":"partnership_profile.source_id"},{"n":"thematic_focus","t":"text","k":"","to":null,"was":"partnership_profile.thematic_focus"},{"n":"why_valuable_for_um6p","t":"text","k":"","to":null,"was":"partnership_profile.why_valuable_for_um6p"},{"n":"strategic_plan","t":"text","k":"","to":null,"was":"partnership_profile.strategic_plan"},{"n":"africa_specific_mandate","t":"text","k":"","to":null,"was":"partnership_profile.africa_specific_mandate"},{"n":"africa_specific_details","t":"text","k":"","to":null,"was":"partnership_profile.africa_specific_details"},{"n":"budget_overview","t":"text","k":"","to":null,"was":"partnership_profile.budget_overview"},{"n":"partners_with_universities","t":"text","k":"","to":null,"was":"partnership_profile.partners_with_universities"},{"n":"university_programmes","t":"text","k":"","to":null,"was":"partnership_profile.university_programmes"},{"n":"university_partnership_examples","t":"text","k":"","to":null,"was":"partnership_profile.university_partnership_examples"},{"n":"key_entry_points","t":"text","k":"","to":null,"was":"partnership_profile.key_entry_points"},{"n":"funding_delivery","t":"text","k":"","to":null,"was":"partnership_profile.funding_delivery"},{"n":"funding_delivery_mechanisms","t":"text","k":"","to":null,"was":"partnership_profile.funding_delivery_mechanisms"},{"n":"key_constraints","t":"text","k":"","to":null,"was":"partnership_profile.key_constraints"},{"n":"verification_status","t":"text","k":"","to":null,"was":"partnership_profile.verification_status"},{"n":"confidence","t":"numeric","k":"","to":null,"was":"partnership_profile.confidence"},{"n":"created_at","t":"timestamptz","k":"","to":null,"was":"partnership_profile.created_at"},{"n":"updated_at","t":"timestamptz","k":"","to":null,"was":"partnership_profile.updated_at"}],"srcRefs":[]},{"id":"person","area":"records","x":1124,"y":181,"w":236,"h":209,"rows":[{"n":"record_id","t":"uuid","k":"pk","to":"record"},{"n":"city_id","t":"int4","k":"fk","to":"us_city"},{"n":"state_code","t":"text","k":"fk","to":"state"},{"n":"first_name","t":"text","k":"col","to":null},{"n":"last_name","t":"text","k":"col","to":null},{"n":"title","t":"text","k":"col","to":null},{"n":"email","t":"text","k":"col","to":null},{"n":"phone","t":"text","k":"col","to":null}],"hidden":6,"count":0,"tag":"replaces 1","note":"What only people have. Their organization is a 'works at' link in relationship.","replaces":[{"name":"person","rows":7}],"all":[{"n":"record_id","t":"uuid","k":"pk","to":"record"},{"n":"city_id","t":"int4","k":"fk","to":"us_city"},{"n":"state_code","t":"text","k":"fk","to":"state"},{"n":"first_name","t":"text","k":"","to":null},{"n":"last_name","t":"text","k":"","to":null},{"n":"title","t":"text","k":"","to":null,"was":"person.title"},{"n":"email","t":"text","k":"","to":null,"was":"person.email"},{"n":"phone","t":"text","k":"","to":null,"was":"person.tel_num"},{"n":"linkedin_url","t":"text","k":"","to":null,"was":"person.linkedin_url"},{"n":"public_profile_url","t":"text","k":"","to":null,"was":"person.public_profile_url"},{"n":"bio","t":"text","k":"","to":null,"was":"person.bio"},{"n":"research_area","t":"text","k":"","to":null,"was":"person.research_area"},{"n":"city","t":"text","k":"","to":null},{"n":"country","t":"text","k":"","to":null,"was":"person.country_code"}],"srcRefs":[]},{"id":"event","area":"records","x":624,"y":295,"w":236,"h":209,"rows":[{"n":"record_id","t":"uuid","k":"pk","to":"record"},{"n":"city_id","t":"int4","k":"fk","to":"us_city"},{"n":"state_code","t":"text","k":"fk","to":"state"},{"n":"event_type","t":"text","k":"col","to":null},{"n":"start_date","t":"date","k":"col","to":null},{"n":"end_date","t":"date","k":"col","to":null},{"n":"next_date","t":"date","k":"col","to":null},{"n":"date_status","t":"text","k":"col","to":null}],"hidden":13,"count":0,"tag":"replaces 1","note":"What only events have. The organizer and sponsors stay as written, and are also links in relationship when they are in the Directory.","replaces":[{"name":"event","rows":364}],"all":[{"n":"record_id","t":"uuid","k":"pk","to":"record"},{"n":"city_id","t":"int4","k":"fk","to":"us_city"},{"n":"state_code","t":"text","k":"fk","to":"state","was":"event.state_code"},{"n":"event_type","t":"text","k":"","to":null,"was":"event.event_type"},{"n":"start_date","t":"date","k":"","to":null,"was":"event.start_date"},{"n":"end_date","t":"date","k":"","to":null,"was":"event.end_date"},{"n":"next_date","t":"date","k":"","to":null,"was":"event.next_date"},{"n":"date_status","t":"text","k":"","to":null,"was":"event.date_status"},{"n":"recurring_pattern","t":"text","k":"","to":null,"was":"event.recurring_pattern"},{"n":"event_format","t":"text","k":"","to":null,"was":"event.event_format"},{"n":"location","t":"text","k":"","to":null,"was":"event.location"},{"n":"venue","t":"text","k":"","to":null,"was":"event.venue"},{"n":"city","t":"text","k":"","to":null,"was":"event.city"},{"n":"country","t":"text","k":"","to":null,"was":"event.country"},{"n":"organizer","t":"text","k":"","to":null,"was":"event.organizer"},{"n":"sponsoring_orgs","t":"text","k":"","to":null,"was":"event.sponsoring_orgs"},{"n":"thematic_focus","t":"text","k":"","to":null,"was":"event.thematic_focus"},{"n":"expected_attendance","t":"text","k":"","to":null,"was":"event.expected_attendance"},{"n":"access_type","t":"text","k":"","to":null,"was":"event.access_type"},{"n":"registration_url","t":"text","k":"","to":null,"was":"event.registration_url"},{"n":"other_editions","t":"jsonb","k":"","to":null}],"srcRefs":[]},{"id":"hub","area":"records","x":874,"y":314,"w":236,"h":171,"rows":[{"n":"record_id","t":"uuid","k":"pk","to":"record"},{"n":"center_city_id","t":"int4","k":"fk","to":"us_city"},{"n":"center_state_code","t":"text","k":"fk","to":"state"},{"n":"radius_miles","t":"numeric","k":"col","to":null},{"n":"center_latitude","t":"numeric","k":"col","to":null},{"n":"center_longitude","t":"numeric","k":"col","to":null}],"hidden":29,"count":0,"tag":"replaces 1","note":"What only GHUS hubs have: every column of today's hub table that is not in record, narratives and centre included. Members are 'in hub' links.","replaces":[{"name":"hub","rows":48}],"all":[{"n":"record_id","t":"uuid","k":"pk","to":"record"},{"n":"center_city_id","t":"int4","k":"fk","to":"us_city"},{"n":"center_state_code","t":"text","k":"fk","to":"state","was":"hub.center_state_code"},{"n":"radius_miles","t":"numeric","k":"","to":null,"was":"hub.radius_miles"},{"n":"center_latitude","t":"numeric","k":"","to":null,"was":"hub.center_latitude"},{"n":"center_longitude","t":"numeric","k":"","to":null,"was":"hub.center_longitude"},{"n":"center_city","t":"text","k":"","to":null,"was":"hub.center_city"},{"n":"primary_city","t":"text","k":"","to":null,"was":"hub.primary_city"},{"n":"state","t":"text","k":"","to":null,"was":"hub.state"},{"n":"country","t":"text","k":"","to":null,"was":"hub.country"},{"n":"region","t":"text","k":"","to":null,"was":"hub.region"},{"n":"latitude","t":"numeric","k":"","to":null,"was":"hub.latitude"},{"n":"longitude","t":"numeric","k":"","to":null,"was":"hub.longitude"},{"n":"strategic_value_summary","t":"text","k":"","to":null,"was":"hub.strategic_value_summary"},{"n":"core_topic_strengths","t":"text","k":"","to":null,"was":"hub.core_topic_strengths"},{"n":"composition_narrative","t":"text","k":"","to":null,"was":"hub.composition_narrative"},{"n":"programs_and_labs_narrative","t":"text","k":"","to":null,"was":"hub.programs_and_labs_narrative"},{"n":"talent_narrative","t":"text","k":"","to":null,"was":"hub.talent_narrative"},{"n":"research_infrastructure_narrative","t":"text","k":"","to":null,"was":"hub.research_infrastructure_narrative"},{"n":"industry_integration_narrative","t":"text","k":"","to":null,"was":"hub.industry_integration_narrative"},{"n":"international_engagement_narrative","t":"text","k":"","to":null,"was":"hub.international_engagement_narrative"},{"n":"upstream_inputs","t":"text","k":"","to":null,"was":"hub.upstream_inputs"},{"n":"downstream_outputs","t":"text","k":"","to":null,"was":"hub.downstream_outputs"},{"n":"integrated_flow_description","t":"text","k":"","to":null,"was":"hub.integrated_flow_description"},{"n":"constraints_summary","t":"text","k":"","to":null,"was":"hub.constraints_summary"},{"n":"funding_summary","t":"text","k":"","to":null,"was":"hub.funding_summary"},{"n":"cross_hub_themes","t":"text","k":"","to":null,"was":"hub.cross_hub_themes"},{"n":"official_websites","t":"_text","k":"","to":null,"was":"hub.official_websites"},{"n":"phase1_definition","t":"text","k":"","to":null,"was":"hub.phase1_definition"},{"n":"center_frozen","t":"bool","k":"","to":null,"was":"hub.center_frozen"},{"n":"center_method","t":"text","k":"","to":null,"was":"hub.center_method"},{"n":"center_method_version","t":"text","k":"","to":null,"was":"hub.center_method_version"},{"n":"center_computed_at","t":"timestamptz","k":"","to":null,"was":"hub.center_computed_at"},{"n":"approved_at","t":"timestamptz","k":"","to":null,"was":"hub.approved_at"},{"n":"approved_by","t":"text","k":"","to":null,"was":"hub.approved_by"}],"srcRefs":[]},{"id":"record_sector","area":"links","x":624,"y":594,"w":236,"h":114,"rows":[{"n":"record_id","t":"uuid","k":"fk","to":"record"},{"n":"sector_id","t":"int4","k":"fk","to":"sector"},{"n":"is_primary","t":"bool","k":"col","to":null}],"hidden":6,"count":0,"tag":"replaces 3","note":"A record's sectors; one is marked primary. Keeps how each sector was matched.","replaces":[{"name":"actor_sector","rows":781},{"name":"event_sector","rows":91},{"name":"hub_sector","rows":48}],"all":[{"n":"record_id","t":"uuid","k":"fk","to":"record","was":"actor_sector.actor_id, event_sector.event_id, hub_sector.hub_id"},{"n":"sector_id","t":"int4","k":"fk","to":"sector","was":"hub.primary_sectors, hub.secondary_sectors, hub.topic_id, actor_sector.sector_id, event_sector.sector_id, hub_sector.sector_id"},{"n":"is_primary","t":"bool","k":"","to":null,"was":"actor_sector.is_primary, hub_sector.is_primary"},{"n":"source_id","t":"uuid","k":"fk","to":"source","was":"actor_sector.source_id, event_sector.source_id"},{"n":"confidence","t":"numeric","k":"","to":null,"was":"actor_sector.confidence"},{"n":"match_strength","t":"text","k":"","to":null,"was":"actor_sector.match_strength"},{"n":"match_reason","t":"text","k":"","to":null,"was":"actor_sector.match_reason"},{"n":"origin","t":"text","k":"","to":null,"was":"actor_sector.source_origin, hub_sector.source"},{"n":"created_at","t":"timestamptz","k":"","to":null,"was":"actor_sector.created_at, event_sector.created_at, hub_sector.created_at"}],"srcRefs":[]},{"id":"relationship","area":"links","x":874,"y":594,"w":236,"h":152,"rows":[{"n":"relationship_id","t":"uuid","k":"pk","to":null},{"n":"from_record_id","t":"uuid","k":"fk","to":"record"},{"n":"to_record_id","t":"uuid","k":"fk","to":"record"},{"n":"source_id","t":"uuid","k":"fk","to":"source"},{"n":"type","t":"text","k":"col","to":null}],"hidden":12,"count":0,"tag":"replaces 6","note":"Every link between two records: unit of, operated by, member of, organizes, sponsors, works at, in hub, funded by, collaborates with, spinout of, portfolio of.","replaces":[{"name":"entity_edge","rows":75},{"name":"entity_edge_type_definition","rows":10},{"name":"actor_person","rows":0},{"name":"hub_actor","rows":651},{"name":"hub_assignment_evidence","rows":148},{"name":"event.host_actor_id","rows":null}],"all":[{"n":"relationship_id","t":"uuid","k":"pk","to":null,"was":"entity_edge.entity_edge_id"},{"n":"from_record_id","t":"uuid","k":"fk","to":"record","was":"actor_person.person_id, hub_actor.actor_id, entity_edge.subject_id"},{"n":"to_record_id","t":"uuid","k":"fk","to":"record","was":"event.host_actor_id, actor_person.actor_id, hub_actor.hub_id, entity_edge.object_id"},{"n":"source_id","t":"uuid","k":"fk","to":"source","was":"hub_actor.source_id, entity_edge.source_id"},{"n":"type","t":"text","k":"","to":null,"was":"hub_actor.relationship_type, entity_edge.relationship_type"},{"n":"sector_id","t":"int4","k":"fk","to":"sector","was":"hub_actor.topic_id, entity_edge.topic_id"},{"n":"role","t":"text","k":"","to":null,"was":"actor_person.role"},{"n":"is_primary","t":"bool","k":"","to":null,"was":"hub_actor.is_primary"},{"n":"is_current","t":"bool","k":"","to":null,"was":"actor_person.is_current"},{"n":"start_date","t":"date","k":"","to":null,"was":"actor_person.start_date"},{"n":"end_date","t":"date","k":"","to":null,"was":"actor_person.end_date"},{"n":"distance_miles","t":"numeric","k":"","to":null,"was":"hub_actor.distance_miles"},{"n":"outside_radius","t":"bool","k":"","to":null,"was":"hub_actor.outside_radius"},{"n":"assignment_outcome","t":"text","k":"","to":null,"was":"hub_actor.assignment_outcome"},{"n":"overlap_flag","t":"bool","k":"","to":null,"was":"hub_actor.overlap_flag"},{"n":"confidence","t":"numeric","k":"","to":null,"was":"entity_edge.confidence"},{"n":"created_at","t":"timestamptz","k":"","to":null,"was":"hub_actor.created_at, entity_edge.created_at"}],"srcRefs":[]},{"id":"review_item","area":"review","x":1482,"y":34,"w":236,"h":171,"rows":[{"n":"review_item_id","t":"uuid","k":"pk","to":null},{"n":"record_id","t":"uuid","k":"fk","to":"record"},{"n":"other_record_id","t":"uuid","k":"fk","to":"record"},{"n":"run_id","t":"uuid","k":"fk","to":"run"},{"n":"kind","t":"text","k":"col","to":null},{"n":"status","t":"text","k":"col","to":null}],"hidden":2,"count":0,"tag":"replaces 4","note":"The one review queue: new records, possible duplicates, proposed changes, category doubts and place checks.","replaces":[{"name":"review_item","rows":525},{"name":"event_review_queue","rows":46},{"name":"person_review_queue","rows":18},{"name":"Review store candidates (Render disk)","rows":null}],"all":[{"n":"review_item_id","t":"uuid","k":"pk","to":null},{"n":"record_id","t":"uuid","k":"fk","to":"record"},{"n":"other_record_id","t":"uuid","k":"fk","to":"record"},{"n":"run_id","t":"uuid","k":"fk","to":"run"},{"n":"kind","t":"text","k":"","to":null},{"n":"status","t":"text","k":"","to":null},{"n":"proposed","t":"jsonb","k":"","to":null},{"n":"created_at","t":"timestamptz","k":"","to":null}],"srcRefs":[]},{"id":"decision","area":"review","x":1732,"y":34,"w":236,"h":171,"rows":[{"n":"decision_id","t":"uuid","k":"pk","to":null},{"n":"record_id","t":"uuid","k":"fk","to":"record"},{"n":"review_item_id","t":"uuid","k":"fk","to":"review_item"},{"n":"by_user_id","t":"uuid","k":"fk","to":"app_user"},{"n":"action","t":"text","k":"col","to":null},{"n":"reason","t":"text","k":"col","to":null}],"hidden":1,"count":0,"tag":"replaces 5","note":"Every decision, from Review or from Verify and Reject in the Directory. Never edited; it is also the verification history.","replaces":[{"name":"review_item_decision","rows":227},{"name":"review_admission_decision","rows":29},{"name":"actor_verification_event","rows":1248},{"name":"record_verification","rows":367},{"name":"Review store decisions (Render disk)","rows":null}],"all":[{"n":"decision_id","t":"uuid","k":"pk","to":null},{"n":"record_id","t":"uuid","k":"fk","to":"record"},{"n":"review_item_id","t":"uuid","k":"fk","to":"review_item"},{"n":"by_user_id","t":"uuid","k":"fk","to":"app_user"},{"n":"action","t":"text","k":"","to":null},{"n":"reason","t":"text","k":"","to":null},{"n":"decided_at","t":"timestamptz","k":"","to":null}],"srcRefs":[]},{"id":"request","area":"agents","x":1482,"y":295,"w":236,"h":152,"rows":[{"n":"request_id","t":"uuid","k":"pk","to":null},{"n":"owner_user_id","t":"uuid","k":"fk","to":"app_user"},{"n":"kind","t":"text","k":"col","to":null},{"n":"title","t":"text","k":"col","to":null},{"n":"status","t":"text","k":"col","to":null}],"hidden":4,"count":0,"tag":"replaces 2","note":"What someone asked an agent for: a map, new records, updates, or a Data Feed import, once or on a schedule.","replaces":[{"name":"collection_request","rows":67},{"name":"actor_update_subscription","rows":56}],"all":[{"n":"request_id","t":"uuid","k":"pk","to":null},{"n":"owner_user_id","t":"uuid","k":"fk","to":"app_user"},{"n":"kind","t":"text","k":"","to":null},{"n":"title","t":"text","k":"","to":null},{"n":"status","t":"text","k":"","to":null},{"n":"scope","t":"jsonb","k":"","to":null},{"n":"schedule","t":"text","k":"","to":null},{"n":"max_usd","t":"numeric","k":"","to":null},{"n":"next_run_at","t":"timestamptz","k":"","to":null}],"srcRefs":[]},{"id":"run","area":"agents","x":1732,"y":295,"w":236,"h":152,"rows":[{"n":"run_id","t":"uuid","k":"pk","to":null},{"n":"request_id","t":"uuid","k":"fk","to":"request"},{"n":"status","t":"text","k":"col","to":null},{"n":"cost_usd","t":"numeric","k":"col","to":null},{"n":"started_at","t":"timestamptz","k":"col","to":null}],"hidden":4,"count":0,"tag":"replaces 4","note":"Each run of a request, with its cost and resumable state.","replaces":[{"name":"collection_run","rows":74},{"name":"scrape_run","rows":217},{"name":"actor_update_subscription_run","rows":61},{"name":"map run file (Render disk)","rows":null}],"all":[{"n":"run_id","t":"uuid","k":"pk","to":null},{"n":"request_id","t":"uuid","k":"fk","to":"request"},{"n":"status","t":"text","k":"","to":null},{"n":"cost_usd","t":"numeric","k":"","to":null},{"n":"started_at","t":"timestamptz","k":"","to":null},{"n":"finished_at","t":"timestamptz","k":"","to":null},{"n":"stop_reason","t":"text","k":"","to":null},{"n":"counts","t":"jsonb","k":"","to":null},{"n":"state","t":"jsonb","k":"","to":null}],"srcRefs":[]},{"id":"run_item","area":"agents","x":1482,"y":461,"w":236,"h":152,"rows":[{"n":"run_item_id","t":"uuid","k":"pk","to":null},{"n":"run_id","t":"uuid","k":"fk","to":"run"},{"n":"saved_record_id","t":"uuid","k":"fk","to":"record"},{"n":"record_type","t":"text","k":"col","to":null},{"n":"outcome","t":"text","k":"col","to":null}],"hidden":3,"count":0,"tag":"replaces 3","note":"Everything a run found, kept or left out, and the record it was saved as.","replaces":[{"name":"search_candidate","rows":14367},{"name":"staged_record","rows":7417},{"name":"discovered_domain","rows":678}],"all":[{"n":"run_item_id","t":"uuid","k":"pk","to":null},{"n":"run_id","t":"uuid","k":"fk","to":"run"},{"n":"saved_record_id","t":"uuid","k":"fk","to":"record"},{"n":"record_type","t":"text","k":"","to":null},{"n":"outcome","t":"text","k":"","to":null},{"n":"payload","t":"jsonb","k":"","to":null},{"n":"why_matched","t":"text","k":"","to":null},{"n":"page_url","t":"text","k":"","to":null}],"srcRefs":[]},{"id":"app_user","area":"accounts","x":2090,"y":34,"w":236,"h":152,"rows":[{"n":"user_id","t":"uuid","k":"pk","to":null},{"n":"role","t":"text","k":"fk","to":"role"},{"n":"invited_by","t":"uuid","k":"fk","to":"app_user"},{"n":"name","t":"text","k":"col","to":null},{"n":"email","t":"text","k":"col","to":null}],"hidden":3,"count":0,"tag":"replaces 2","note":"Everyone with an account. Invitations live here as status 'invited'.","replaces":[{"name":"compass.user_profile","rows":null},{"name":"compass.invitation","rows":null}],"all":[{"n":"user_id","t":"uuid","k":"pk","to":null},{"n":"role","t":"text","k":"fk","to":"role"},{"n":"invited_by","t":"uuid","k":"fk","to":"app_user"},{"n":"name","t":"text","k":"","to":null},{"n":"email","t":"text","k":"","to":null},{"n":"status","t":"text","k":"","to":null},{"n":"invite_expires_at","t":"timestamptz","k":"","to":null},{"n":"profile","t":"jsonb","k":"","to":null}],"srcRefs":[]},{"id":"role","area":"accounts","x":2340,"y":34,"w":236,"h":76,"rows":[{"n":"role","t":"text","k":"pk","to":null},{"n":"permissions","t":"_text","k":"col","to":null}],"hidden":0,"count":0,"tag":"replaces 3","note":"Admin and User, with their permissions.","replaces":[{"name":"compass.role","rows":null},{"name":"compass.permission","rows":null},{"name":"compass.role_permission","rows":null}],"all":[{"n":"role","t":"text","k":"pk","to":null},{"n":"permissions","t":"_text","k":"","to":null}],"srcRefs":[]},{"id":"notification","area":"accounts","x":2340,"y":124,"w":236,"h":133,"rows":[{"n":"notification_id","t":"uuid","k":"pk","to":null},{"n":"user_id","t":"uuid","k":"fk","to":"app_user"},{"n":"record_id","t":"uuid","k":"fk","to":"record"},{"n":"run_id","t":"uuid","k":"fk","to":"run"}],"hidden":2,"count":0,"tag":"replaces 1","note":"Messages to a user about a record or a run.","replaces":[{"name":"compass.notification","rows":null}],"all":[{"n":"notification_id","t":"uuid","k":"pk","to":null},{"n":"user_id","t":"uuid","k":"fk","to":"app_user"},{"n":"record_id","t":"uuid","k":"fk","to":"record"},{"n":"run_id","t":"uuid","k":"fk","to":"run"},{"n":"kind","t":"text","k":"","to":null},{"n":"read_at","t":"timestamptz","k":"","to":null}],"srcRefs":[]},{"id":"audit","area":"accounts","x":2090,"y":200,"w":236,"h":114,"rows":[{"n":"audit_id","t":"uuid","k":"pk","to":null},{"n":"user_id","t":"uuid","k":"fk","to":"app_user"},{"n":"action","t":"text","k":"col","to":null}],"hidden":3,"count":0,"tag":"replaces 1","note":"Account actions: sign-ins, invitations, deletions, restores. Never edited.","replaces":[{"name":"compass.audit_event","rows":null}],"all":[{"n":"audit_id","t":"uuid","k":"pk","to":null},{"n":"user_id","t":"uuid","k":"fk","to":"app_user"},{"n":"action","t":"text","k":"","to":null},{"n":"target","t":"text","k":"","to":null},{"n":"detail","t":"jsonb","k":"","to":null},{"n":"at","t":"timestamptz","k":"","to":null}],"srcRefs":[]},{"id":"usage","area":"accounts","x":2340,"y":271,"w":236,"h":152,"rows":[{"n":"usage_id","t":"uuid","k":"pk","to":null},{"n":"user_id","t":"uuid","k":"fk","to":"app_user"},{"n":"run_id","t":"uuid","k":"fk","to":"run"},{"n":"feature","t":"text","k":"col","to":null},{"n":"cost_usd","t":"numeric","k":"col","to":null}],"hidden":3,"count":0,"tag":"replaces 1","note":"Every paid AI call: who, which feature, which model, and the cost.","replaces":[{"name":"compass.usage_event","rows":null}],"all":[{"n":"usage_id","t":"uuid","k":"pk","to":null},{"n":"user_id","t":"uuid","k":"fk","to":"app_user"},{"n":"run_id","t":"uuid","k":"fk","to":"run"},{"n":"feature","t":"text","k":"","to":null},{"n":"cost_usd","t":"numeric","k":"","to":null},{"n":"model","t":"text","k":"","to":null},{"n":"tokens_in","t":"int4","k":"","to":null},{"n":"tokens_out","t":"int4","k":"","to":null}],"srcRefs":[]},{"id":"search_doc","area":"ask_index_and_system","x":2090,"y":513,"w":236,"h":114,"rows":[{"n":"record_id","t":"uuid","k":"pk","to":"record"},{"n":"embedding","t":"vector","k":"col","to":null},{"n":"doc_text","t":"text","k":"col","to":null}],"hidden":1,"count":0,"tag":"replaces 2","note":"Ask's index: one document per record, re-indexed when the record changes.","replaces":[{"name":"search_doc","rows":1157},{"name":"index_dirty","rows":170}],"all":[{"n":"record_id","t":"uuid","k":"pk","to":"record"},{"n":"embedding","t":"vector","k":"","to":null},{"n":"doc_text","t":"text","k":"","to":null},{"n":"indexed_at","t":"timestamptz","k":"","to":null}],"srcRefs":[]},{"id":"migration_ledger","area":"ask_index_and_system","x":2340,"y":513,"w":236,"h":114,"rows":[{"n":"number","t":"int4","k":"pk","to":null},{"n":"name","t":"text","k":"col","to":null},{"n":"sha256","t":"text","k":"col","to":null}],"hidden":2,"count":0,"tag":"replaces 2","note":"Every migration applied (standing rule 2).","replaces":[{"name":"architecture_v2_migration_ledger","rows":66},{"name":"compass.migration_snapshot","rows":null}],"all":[{"n":"number","t":"int4","k":"pk","to":null},{"n":"name","t":"text","k":"","to":null},{"n":"sha256","t":"text","k":"","to":null},{"n":"applied_at","t":"timestamptz","k":"","to":null},{"n":"applied_by","t":"text","k":"","to":null}],"srcRefs":[]}],"areas":[{"id":"reference_lists","label":"reference lists","color":"#6B6B6B","x":0,"y":0,"w":518,"h":439},{"id":"sources_and_history","label":"sources and history","color":"#B7950B","x":0,"y":479,"w":518,"h":349},{"id":"records","label":"records","color":"#1E69C9","x":608,"y":0,"w":768,"h":520},{"id":"links","label":"links","color":"#117A65","x":608,"y":560,"w":768,"h":202},{"id":"review","label":"review","color":"#C0392B","x":1466,"y":0,"w":518,"h":221},{"id":"agents","label":"agents","color":"#4A4A8A","x":1466,"y":261,"w":518,"h":368},{"id":"accounts","label":"accounts","color":"#2E4053","x":2074,"y":0,"w":518,"h":439},{"id":"ask_index_and_system","label":"ask index and system","color":"#D35400","x":2074,"y":479,"w":518,"h":164}],"edges":[{"from":"category_type","fc":"category","to":"category","tc":"code","cols":["category"]},{"from":"us_city","fc":"state_code","to":"state","tc":"state_code","cols":["state_code"]},{"from":"source","fc":"run_id","to":"run","tc":"run_id","cols":["run_id"]},{"from":"record_source","fc":"record_id","to":"record","tc":"record_id","cols":["record_id"]},{"from":"record_source","fc":"source_id","to":"source","tc":"source_id","cols":["source_id"]},{"from":"change_log","fc":"record_id","to":"record","tc":"record_id","cols":["record_id"]},{"from":"change_log","fc":"source_id","to":"source","tc":"source_id","cols":["source_id"]},{"from":"change_log","fc":"run_id","to":"run","tc":"run_id","cols":["run_id"]},{"from":"change_log","fc":"by_user_id","to":"app_user","tc":"user_id","cols":["by_user_id"]},{"from":"change_log","fc":"supersedes_change_id","to":"change_log","tc":"change_id","cols":["supersedes_change_id"]},{"from":"change_log","fc":"sector_id","to":"sector","tc":"sector_id","cols":["sector_id"]},{"from":"record","fc":"owner_user_id","to":"app_user","tc":"user_id","cols":["owner_user_id"]},{"from":"record","fc":"merged_into","to":"record","tc":"record_id","cols":["merged_into"]},{"from":"record","fc":"source_id","to":"source","tc":"source_id","cols":["source_id"]},{"from":"organization","fc":"record_id","to":"record","tc":"record_id","cols":["record_id"]},{"from":"organization","fc":"category","to":"category","tc":"code","cols":["category"]},{"from":"organization","fc":"category_type","to":"category_type","tc":"code","cols":["category_type"]},{"from":"organization","fc":"city_id","to":"us_city","tc":"city_id","cols":["city_id"]},{"from":"organization","fc":"state_code","to":"state","tc":"state_code","cols":["state_code"]},{"from":"partnership_profile","fc":"record_id","to":"record","tc":"record_id","cols":["record_id"]},{"from":"partnership_profile","fc":"source_id","to":"source","tc":"source_id","cols":["source_id"]},{"from":"person","fc":"record_id","to":"record","tc":"record_id","cols":["record_id"]},{"from":"person","fc":"city_id","to":"us_city","tc":"city_id","cols":["city_id"]},{"from":"person","fc":"state_code","to":"state","tc":"state_code","cols":["state_code"]},{"from":"event","fc":"record_id","to":"record","tc":"record_id","cols":["record_id"]},{"from":"event","fc":"city_id","to":"us_city","tc":"city_id","cols":["city_id"]},{"from":"event","fc":"state_code","to":"state","tc":"state_code","cols":["state_code"]},{"from":"hub","fc":"record_id","to":"record","tc":"record_id","cols":["record_id"]},{"from":"hub","fc":"center_city_id","to":"us_city","tc":"city_id","cols":["center_city_id"]},{"from":"hub","fc":"center_state_code","to":"state","tc":"state_code","cols":["center_state_code"]},{"from":"record_sector","fc":"record_id","to":"record","tc":"record_id","cols":["record_id"]},{"from":"record_sector","fc":"sector_id","to":"sector","tc":"sector_id","cols":["sector_id"]},{"from":"record_sector","fc":"source_id","to":"source","tc":"source_id","cols":["source_id"]},{"from":"relationship","fc":"from_record_id","to":"record","tc":"record_id","cols":["from_record_id","to_record_id"]},{"from":"relationship","fc":"source_id","to":"source","tc":"source_id","cols":["source_id"]},{"from":"relationship","fc":"sector_id","to":"sector","tc":"sector_id","cols":["sector_id"]},{"from":"review_item","fc":"record_id","to":"record","tc":"record_id","cols":["record_id","other_record_id"]},{"from":"review_item","fc":"run_id","to":"run","tc":"run_id","cols":["run_id"]},{"from":"decision","fc":"record_id","to":"record","tc":"record_id","cols":["record_id"]},{"from":"decision","fc":"review_item_id","to":"review_item","tc":"review_item_id","cols":["review_item_id"]},{"from":"decision","fc":"by_user_id","to":"app_user","tc":"user_id","cols":["by_user_id"]},{"from":"request","fc":"owner_user_id","to":"app_user","tc":"user_id","cols":["owner_user_id"]},{"from":"run","fc":"request_id","to":"request","tc":"request_id","cols":["request_id"]},{"from":"run_item","fc":"run_id","to":"run","tc":"run_id","cols":["run_id"]},{"from":"run_item","fc":"saved_record_id","to":"record","tc":"record_id","cols":["saved_record_id"]},{"from":"app_user","fc":"role","to":"role","tc":"role","cols":["role"]},{"from":"app_user","fc":"invited_by","to":"app_user","tc":"user_id","cols":["invited_by"]},{"from":"notification","fc":"user_id","to":"app_user","tc":"user_id","cols":["user_id"]},{"from":"notification","fc":"record_id","to":"record","tc":"record_id","cols":["record_id"]},{"from":"notification","fc":"run_id","to":"run","tc":"run_id","cols":["run_id"]},{"from":"audit","fc":"user_id","to":"app_user","tc":"user_id","cols":["user_id"]},{"from":"usage","fc":"user_id","to":"app_user","tc":"user_id","cols":["user_id"]},{"from":"usage","fc":"run_id","to":"run","tc":"run_id","cols":["run_id"]},{"from":"search_doc","fc":"record_id","to":"record","tc":"record_id","cols":["record_id"]}],"W":2592,"H":828,"ROW":19,"HEAD":30,"stats":{"tables":28,"edges":54}};
+const NS = "http://www.w3.org/2000/svg";
+const COLOR_FIX = { "#B7950B": "#8C6D00" };
+const areaColor = id => { const c = DATA.areas.find(a => a.id === id).color; return COLOR_FIX[c] || c; };
+const T = Object.fromEntries(DATA.tables.map(t => [t.id, t]));
+const el = (tag, attrs = {}, parent) => {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+};
+const world = document.getElementById("world");
+const stage = document.getElementById("stage");
+const panel = document.getElementById("panel");
+const { ROW, HEAD } = DATA;
+const PADW = 1400;
+el("rect", { x: -PADW, y: -PADW, width: DATA.W + 2 * PADW, height: DATA.H + 2 * PADW, fill: "url(#dots)" }, world);
+
+document.getElementById("sub").textContent =
+  `Recommended design, 2 Dec 2026: ${DATA.stats.tables} tables, ${DATA.stats.edges} links, in place of today's 54 tables, 11 account tables and 2 files on the Render disk. ` +
+  `Each table shows its keys and main columns; click one for all its columns.`;
+
+// areas
+for (const a of DATA.areas) {
+  const c = areaColor(a.id);
+  el("rect", { x: a.x, y: a.y, width: a.w, height: a.h, rx: 10, fill: c, "fill-opacity": 0.07, stroke: c, "stroke-opacity": 0.45, class: "area-box" }, world);
+  const lw = a.label.length * 8.6 + 22;
+  el("rect", { x: a.x + 12, y: a.y - 11, width: lw, height: 22, rx: 11, fill: c }, world);
+  const t = el("text", { x: a.x + 23, y: a.y + 4, class: "area-label" }, world);
+  t.textContent = a.label;
+}
+
+// row y (center) for a column in a table
+function rowY(t, col) {
+  const i = t.rows.findIndex(r => r.n === col);
+  return i < 0 ? t.y + HEAD / 2 : t.y + HEAD + 4 + i * ROW + ROW / 2;
+}
+
+// edges (drawn under the cards)
+const edgeLayer = el("g", {}, world);
+const edgeEls = [];
+for (const e of DATA.edges) {
+  const a = T[e.from], b = T[e.to];
+  const y1 = rowY(a, e.fc), y2 = rowY(b, e.tc);
+  let x1, x2, s1, s2, d;
+  if (e.from === e.to) {
+    x1 = a.x + a.w; x2 = a.x + a.w;
+    const bulge = 34 + Math.abs(y2 - y1) * 0.15;
+    d = `M${x1},${y1} C${x1 + bulge},${y1} ${x2 + bulge},${y2} ${x2 + 7},${y2}`;
+    s2 = -1;
+  } else if (b.x >= a.x + a.w - 1) {
+    x1 = a.x + a.w; x2 = b.x; s2 = 1;
+  } else if (b.x + b.w <= a.x + 1) {
+    x1 = a.x; x2 = b.x + b.w; s2 = -1;
+  } else {
+    x1 = a.x + a.w; x2 = b.x + b.w; s2 = -1;
+  }
+  if (!d) {
+    if (s2 === -1 && x1 === a.x + a.w && x2 === b.x + b.w) {
+      const bulge = 28 + Math.abs(y2 - y1) * 0.12 + Math.max(0, x1 - x2) ;
+      d = `M${x1},${y1} C${x1 + bulge},${y1} ${x2 + bulge},${y2} ${x2 + 7},${y2}`;
+    } else {
+      const dir = x2 > x1 ? 1 : -1;
+      const k = Math.max(40, Math.abs(x2 - x1) * 0.45);
+      const xe = x2 - dir * 7;
+      d = `M${x1},${y1} C${x1 + dir * k},${y1} ${xe - dir * k},${y2} ${xe},${y2}`;
+      s2 = dir;
+    }
+  }
+  const g = el("g", {}, edgeLayer);
+  const p = el("path", { d, class: "edge" }, g);
+  const ttl = el("title", {}, p);
+  ttl.textContent = `${e.from}.${e.cols.join(", ")} → ${e.to}.${e.tc}`;
+  const dot = el("circle", { cx: x1, cy: y1, r: 2.6, class: "edge-end" }, g);
+  // arrow pointing into the target side
+  const tip = s2 === 1 ? x2 : x2;
+  const back = tip - s2 * 7;
+  const arr = el("path", { d: `M${tip},${y2} L${back},${y2 - 4} L${back},${y2 + 4} Z`, class: "edge-end" }, g);
+  edgeEls.push({ e, parts: [p, dot, arr] });
+}
+
+// table cards
+const cardEls = {};
+for (const t of DATA.tables) {
+  const c = areaColor(t.area);
+  const g = el("g", { class: "tcard", tabindex: 0, role: "button", "aria-label": `Table ${t.id}` }, world);
+  g.dataset.id = t.id;
+  el("rect", { x: t.x, y: t.y, width: t.w, height: t.h, rx: 6, class: "body" }, g);
+  el("path", { d: `M${t.x},${t.y + HEAD} V${t.y + 6} a6,6 0 0 1 6,-6 H${t.x + t.w - 6} a6,6 0 0 1 6,6 V${t.y + HEAD} Z`, fill: c }, g);
+  const nm = el("text", { x: t.x + 10, y: t.y + 19.5, class: "tname" }, g);
+  nm.textContent = t.id;
+  const cnt = el("text", { x: t.x + t.w - 10, y: t.y + 19, class: "tcount", "text-anchor": "end" }, g);
+  cnt.textContent = t.tag;
+  t._name = nm; t._count = cnt;
+  t._types = [];
+  t.rows.forEach((r, i) => {
+    const y = t.y + HEAD + 4 + i * ROW;
+    if (i % 2 === 1) el("rect", { x: t.x + 1, y, width: t.w - 2, height: ROW, class: "alt" }, g);
+    if (r.k !== "col") {
+      const kb = el("text", { x: t.x + 8, y: y + 13, class: r.k === "pk" ? "kpk" : "kfk" }, g);
+      kb.textContent = r.k.toUpperCase();
+    }
+    const cn = el("text", { x: t.x + 28, y: y + 13.2, class: "cname" }, g);
+    cn.textContent = r.n;
+    const srcRef = false;
+    const ty = el("text", { x: t.x + t.w - 9, y: y + 13, class: "ctype", "text-anchor": "end" }, g);
+    ty.textContent = srcRef ? "→ " + (r.to === "source" ? "source" : "origin") : r.t;
+    t._types.push([cn, ty]);
+  });
+  if (t.hidden) {
+    const y = t.y + HEAD + 4 + t.rows.length * ROW;
+    const m = el("text", { x: t.x + 28, y: y + 13, class: "cmore" }, g);
+    m.textContent = `+ ${t.hidden} more column${t.hidden === 1 ? "" : "s"}`;
+  }
+  cardEls[t.id] = g;
+}
+
+// hide types or counts that would overlap the name once fonts are in
+function tidy() {
+  for (const t of DATA.tables) {
+    t._count.style.display = "";
+    const nEnd = t.x + 10 + t._name.getComputedTextLength();
+    if (nEnd > t.x + t.w - 10 - t._count.getComputedTextLength() - 8) t._count.style.display = "none";
+    for (const [cn, ty] of t._types) {
+      ty.style.display = "";
+      if (t.x + 28 + cn.getComputedTextLength() > t.x + t.w - 9 - ty.getComputedTextLength() - 6) ty.style.display = "none";
+    }
+  }
+}
+tidy();
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(tidy);
+
+// neighbours
+const nbr = {};
+for (const t of DATA.tables) nbr[t.id] = new Set([t.id]);
+for (const { e } of edgeEls) { nbr[e.from].add(e.to); nbr[e.to].add(e.from); }
+
+let selected = null, areaFocus = null;
+function highlight(id) {
+  const on = id ? nbr[id] : null;
+  const areaOn = areaFocus;
+  stage.classList.toggle("focus", !!(on || areaOn));
+  for (const t of DATA.tables) {
+    const lit = on ? on.has(t.id) : areaOn ? t.area === areaOn : false;
+    cardEls[t.id].classList.toggle("on", lit);
+    cardEls[t.id].classList.toggle("sel", t.id === selected);
+  }
+  for (const { e, parts } of edgeEls) {
+    const lit = on ? (e.from === id || e.to === id) : areaOn ? (T[e.from].area === areaOn || T[e.to].area === areaOn) : false;
+    const col = lit ? areaColor(T[e.from === id || !id ? e.from : e.from].area) : "";
+    for (const p of parts) {
+      p.classList.toggle("on", lit);
+      if (p.tagName === "path" && p.classList.contains("edge")) p.style.stroke = lit ? col : "";
+      else p.style.fill = lit ? col : "";
+    }
+  }
+}
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function showPanel(id) {
+  if (!id) {
+    const ap = DATA.areas.map(a => `<button class="chip" data-area="${a.id}"><i style="background:${areaColor(a.id)}"></i>${esc(a.label)}</button>`).join(" ");
+    panel.innerHTML = `<h2>How to read it</h2>
+      <p>Every organization, person, event and hub is first a row in <b>record</b>, with one id. The four tables beside it hold only what each type has of its own, under the same id.</p>
+      <p>Links, sectors, sources, history, reviews, decisions and Ask's index all point to that one id, so each needs one table instead of one per record type.</p>
+      <p>Click a table to light up only its links and see all of its columns here. Click an area name above to light up that area.</p>
+      <p class="meta">A proposal only: nothing has been changed in the database. Each step would be a numbered migration with a fresh backup, a ledger entry and both owners' approval.</p>
+      <h3>Areas</h3><div class="links">${ap}</div>`;
+    panel.querySelectorAll("[data-area]").forEach(b => b.onclick = () => toggleArea(b.dataset.area));
+    return;
+  }
+  const t = T[id];
+  const out = [...new Set(DATA.edges.filter(e => e.from === id && e.to !== id).map(e => e.to))];
+  const inc = [...new Set(DATA.edges.filter(e => e.to === id && e.from !== id).map(e => e.from))];
+  const lk = arr => arr.length ? `<div class="links">${arr.map(x => `<button data-go="${x}">${x}</button>`).join("")}</div>` : `<p class="empty">None</p>`;
+  const rows = t.all.map(c => `<tr><td>${c.k ? `<span class="badge b-${c.k}">${c.k.toUpperCase()}</span> ` : ""}${esc(c.n)}${c.to && c.k === "fk" ? `<br><span class="meta">→ ${esc(c.to)}</span>` : ""}${c.was ? `<br><span class="meta">today: ${esc(c.was)}</span>` : `<br><span class="meta">new</span>`}</td><td class="t">${esc(c.t)}</td></tr>`).join("");
+  panel.innerHTML = `<h2>${esc(t.id)}</h2>
+    <p class="meta"><span class="chip" style="cursor:default"><i style="background:${areaColor(t.area)}"></i>${esc(t.area.replace(/_/g, " "))}</span>
+    &nbsp;${t.all.length} columns</p>
+    ${t.note ? `<p>${esc(t.note)}</p>` : ""}
+    <h3>Replaces today</h3><table class="cols">${t.replaces.map(r => `<tr><td>${esc(r.name)}</td><td class="t">${r.rows == null ? "" : r.rows.toLocaleString("en-US") + " rows"}</td></tr>`).join("")}</table>
+    <h3>Points to</h3>${lk(out)}
+    ${t.srcRefs.length ? `<p class="meta">Also points to ${t.srcRefs.join(" and ")} (line not drawn).</p>` : ""}
+    <h3>Pointed to by</h3>${lk(inc)}
+    <h3>All columns</h3><table class="cols">${rows}</table>`;
+  panel.querySelectorAll("[data-go]").forEach(b => b.onclick = () => select(b.dataset.go, true));
+}
+
+function select(id, center) {
+  selected = id; areaFocus = null;
+  syncChips();
+  highlight(id);
+  showPanel(id);
+  if (id && center) centerOn(T[id]);
+}
+function toggleArea(a) {
+  areaFocus = areaFocus === a ? null : a;
+  selected = null;
+  syncChips();
+  highlight(null);
+  if (!areaFocus) showPanel(null);
+  else {
+    const A = DATA.areas.find(x => x.id === a);
+    fitBox(A.x - 40, A.y - 40, A.w + 80, A.h + 80, 1.1);
+  }
+}
+
+// legend chips
+const legend = document.getElementById("legend");
+for (const a of DATA.areas) {
+  const b = document.createElement("button");
+  b.className = "chip"; b.dataset.area = a.id; b.setAttribute("aria-pressed", "false");
+  b.innerHTML = `<i style="background:${areaColor(a.id)}"></i>${esc(a.label)} <span class="meta">${DATA.tables.filter(t => t.area === a.id).length}</span>`;
+  b.onclick = () => toggleArea(a.id);
+  legend.appendChild(b);
+}
+function syncChips() { legend.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.area === areaFocus))); }
+
+// pan / zoom
+let view = { s: 1, x: 0, y: 0 };
+function apply() { world.setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.s})`); }
+function fitBox(x, y, w, h, maxS = 1.4) {
+  const r = stage.getBoundingClientRect();
+  const s = Math.min(r.width / w, r.height / h, maxS);
+  view = { s, x: (r.width - w * s) / 2 - x * s, y: (r.height - h * s) / 2 - y * s };
+  apply();
+}
+function fitAll() { fitBox(-40, -40, DATA.W + 80, DATA.H + 80); }
+function centerOn(t) {
+  const r = stage.getBoundingClientRect();
+  const s = Math.max(view.s, 0.85);
+  view = { s, x: r.width / 2 - (t.x + t.w / 2) * s, y: r.height / 2 - (t.y + t.h / 2) * s };
+  apply();
+}
+function zoomAt(f, cx, cy) {
+  const s = Math.min(3, Math.max(0.12, view.s * f));
+  view.x = cx - (cx - view.x) * (s / view.s);
+  view.y = cy - (cy - view.y) * (s / view.s);
+  view.s = s; apply();
+}
+stage.addEventListener("wheel", ev => {
+  ev.preventDefault();
+  const r = stage.getBoundingClientRect();
+  zoomAt(Math.exp(-ev.deltaY * 0.0015), ev.clientX - r.left, ev.clientY - r.top);
+}, { passive: false });
+const pointers = new Map();
+let drag = null, moved = false, pinch = null;
+stage.addEventListener("pointerdown", ev => {
+  pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+  if (pointers.size === 1) { drag = { x: ev.clientX, y: ev.clientY, vx: view.x, vy: view.y }; moved = false; }
+  if (pointers.size === 2) {
+    const [p, q] = [...pointers.values()];
+    pinch = { d: Math.hypot(p.x - q.x, p.y - q.y), s: view.s };
+  }
+});
+stage.addEventListener("pointermove", ev => {
+  if (!pointers.has(ev.pointerId)) return;
+  pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+  if (pinch && pointers.size === 2) {
+    const [p, q] = [...pointers.values()];
+    const r = stage.getBoundingClientRect();
+    const f = (pinch.s * Math.hypot(p.x - q.x, p.y - q.y) / pinch.d) / view.s;
+    zoomAt(f, (p.x + q.x) / 2 - r.left, (p.y + q.y) / 2 - r.top);
+    moved = true; return;
+  }
+  if (!drag) return;
+  const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+  if (!moved && Math.hypot(dx, dy) < 4) return;
+  if (!moved) { moved = true; stage.setPointerCapture(ev.pointerId); stage.classList.add("dragging"); }
+  view.x = drag.vx + dx; view.y = drag.vy + dy; apply();
+});
+function endPointer(ev) {
+  pointers.delete(ev.pointerId);
+  if (pointers.size < 2) pinch = null;
+  if (pointers.size === 0) {
+    stage.classList.remove("dragging");
+    if (!moved) {
+      const card = ev.target.closest && ev.target.closest(".tcard");
+      if (card) select(card.dataset.id === selected ? null : card.dataset.id);
+      else if (selected || areaFocus) { areaFocus = null; select(null); }
+    }
+    drag = null;
+  }
+}
+stage.addEventListener("pointerup", endPointer);
+stage.addEventListener("pointercancel", ev => { pointers.delete(ev.pointerId); drag = null; pinch = null; stage.classList.remove("dragging"); });
+
+// hover preview
+world.addEventListener("pointerover", ev => {
+  if (selected || pointers.size) return;
+  const card = ev.target.closest(".tcard");
+  if (card) highlight(card.dataset.id);
+});
+world.addEventListener("pointerout", ev => {
+  if (selected || pointers.size) return;
+  const card = ev.target.closest(".tcard");
+  if (card && !card.contains(ev.relatedTarget)) highlight(null);
+});
+world.addEventListener("keydown", ev => {
+  const card = ev.target.closest(".tcard");
+  if (card && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); select(card.dataset.id, true); }
+});
+
+document.getElementById("zin").onclick = () => { const r = stage.getBoundingClientRect(); zoomAt(1.25, r.width / 2, r.height / 2); };
+document.getElementById("zout").onclick = () => { const r = stage.getBoundingClientRect(); zoomAt(0.8, r.width / 2, r.height / 2); };
+document.getElementById("fit").onclick = fitAll;
+
+// search
+const dl = document.getElementById("tablelist");
+for (const t of [...DATA.tables].sort((a, b) => a.id.localeCompare(b.id))) { const o = document.createElement("option"); o.value = t.id; dl.appendChild(o); }
+const find = document.getElementById("find");
+function doFind() {
+  const q = find.value.trim().toLowerCase();
+  if (!q) return;
+  const hit = T[q] || DATA.tables.find(t => t.id.includes(q));
+  if (hit) select(hit.id, true);
+}
+find.addEventListener("change", doFind);
+find.addEventListener("keydown", ev => { if (ev.key === "Enter") doFind(); });
+
+showPanel(null);
+fitAll();
+window.addEventListener("resize", () => { if (!selected && !areaFocus) fitAll(); });
+</script>
+
+</body></html>

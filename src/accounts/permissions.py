@@ -113,6 +113,8 @@ ROUTE_POLICY: list[Rule] = [
     *_rules("records.edit", "POST /api/browse/{kind}/{record_id}/edit"),
     # Re-review (25 Nov 2026): verify or reject a record from the Directory.
     *_rules("review.decide", "POST /api/browse/{kind}/{record_id}/verify"),
+    # Park from the Directory (14 Dec 2026): a decision, like Verify.
+    *_rules("review.decide", "POST /api/browse/{kind}/{record_id}/park"),
     *_rules("records.remove", "POST /api/browse/actors/{actor_id}/remove",
             "POST /api/browse/actors/{actor_id}/restore"),
     # Deletion with 30-day retention (Phase 6): delete, list (Pending Deletion), restore.
@@ -122,7 +124,8 @@ ROUTE_POLICY: list[Rule] = [
     # Ask Compass
     *_rules("ask.use", "GET /api/ask/stream", "POST /api/upload"),
     # Dashboard
-    *_rules("dashboard.view", "GET /api/dashboard/start", "GET /api/dashboard/directory-activity"),
+    *_rules("dashboard.view", "GET /api/dashboard/start", "GET /api/dashboard/directory-activity",
+             "GET /api/dashboard/my-spending"),
     # Everyone's spending by month: admins only (personal pages, 23 Nov 2026).
     *_rules("usage.view_all", "GET /api/dashboard/spending"),
     # Monitor and Update (Discovery and Update requests run paid agents)
@@ -154,7 +157,9 @@ ROUTE_POLICY: list[Rule] = [
     *_rules("review.view",
             "GET /api/review/candidates", "GET /api/review/candidates/{candidate_id}",
             "GET /api/review/catalog", "GET /api/review/hub-proposals",
-            "GET /api/review/sectors", "GET /api/review/subscriptions"),
+            "GET /api/review/sectors", "GET /api/review/subscriptions",
+            # A Deep Pull waiting for a decision on an organization's profile (7 Dec 2026).
+            "GET /api/discovery/actors/{actor_id}/deep-pull"),
     *_rules("review.decide",
             "PATCH /api/review/candidates/{candidate_id}",
             "POST /api/review/candidates/{candidate_id}/approve",
@@ -163,8 +168,14 @@ ROUTE_POLICY: list[Rule] = [
             "POST /api/review/candidates/{candidate_id}/reject",
             "POST /api/review/candidates/{candidate_id}/review-item-decision",
             "POST /api/review/category-decisions", "POST /api/review/sectors",
+            # Approving or rejecting a proposed hub, new database (11 Dec 2026).
+            "POST /api/review/hub-proposals/{proposed_hub_id}/decision",
+            # Rejecting a Deep Pull in Review: nothing of it is written (7 Dec 2026).
+            "POST /api/discovery/actor-checks/{check_id}/reject",
             "POST /api/map/{job_id}/review", "POST /api/map/{job_id}/save",
-            "POST /api/map/{job_id}/save-check"),
+            "POST /api/map/{job_id}/save-check",
+            # The card's Edit sector after Verify (11 Dec 2026); the writer also needs records.edit.
+            "POST /api/map/{job_id}/saved-sector"),
     # Data Feed
     *_rules("datafeed.import",
             "GET /api/datafeed/catalog", "GET /api/datafeed/example-import.xlsx",

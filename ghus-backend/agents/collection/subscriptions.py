@@ -63,7 +63,8 @@ DISCOVERY_OPTION_KEYS = {
     "actor": ("pull_depth",),
     "event": ("date_from", "date_to", "event_types"),
     # brief: the person's own description, kept whole (people_brief.py).
-    "person": ("institution", "role", "brief"),
+    # criteria: every other criterion it states, read once, for scoring (14 Dec 2026).
+    "person": ("institution", "role", "brief", "criteria"),
 }
 MAX_BRIEF_CHARS = 2000
 # The event types a new request may choose (GHUS, 2026-10-26).
@@ -173,6 +174,15 @@ class Subscription:
                 raise SubscriptionError(f"{key} must be at most {MAX_OPTION_CHARS} characters")
         if len(str(options.get("brief") or "")) > MAX_BRIEF_CHARS:
             raise SubscriptionError(f"the description must be at most {MAX_BRIEF_CHARS} characters")
+        criteria = options.get("criteria")
+        if criteria is not None:
+            from agents.collection.people_brief import CRITERIA_KEYS, MAX_CRITERIA
+
+            if (not isinstance(criteria, dict) or set(criteria) - set(CRITERIA_KEYS)
+                    or any(not isinstance(v, list) or len(v) > MAX_CRITERIA
+                           or any(not isinstance(i, str) or len(i) > MAX_OPTION_CHARS
+                                  for i in v) for v in criteria.values())):
+                raise SubscriptionError("the request's criteria are not in the expected shape")
         types = options.get("event_types") or []
         if not isinstance(types, list) or len(types) > MAX_EVENT_TYPES \
                 or any(t not in EVENT_TYPES + RETIRED_EVENT_TYPES for t in types):

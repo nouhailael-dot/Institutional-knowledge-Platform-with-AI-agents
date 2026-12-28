@@ -85,3 +85,28 @@ def test_the_model_sees_only_checked_values_and_cannot_add_names():
     assert [k["name"] for k in kept] == ["Mohammed VI Polytechnic University"]
     assert "Fake Partner" not in seen["user"]  # recent_activity is not a relation box
     assert "untrusted" in seen["system"]
+
+
+# 14 Dec 2026 (agent optimization 8.4): structured parts become links without a model call.
+
+def test_structured_funders_and_partners_become_links_without_a_model_call():
+    from agents.collection import related_actors
+
+    findings = [
+        {"field": "funding_signal", "proposed": {"source_url": "https://x.org/news", "value": {
+            "entries": [{"funder": "National Science Foundation", "amount": "$1 million",
+                         "role": "received"},
+                        {"funder": "Gives Away Fund", "role": "distributed"}]}}},
+        {"field": "international_connection", "proposed": {"source_url": "https://x.org/a",
+                                                           "value": {"entries": [
+            {"partner": "Mohammed VI Polytechnic University", "country": "Morocco"}]}}},
+    ]
+
+    class NoCall:
+        def extract_with_tool(self, **kwargs):
+            raise AssertionError("no model call for structured parts")
+
+    links = related_actors.extract(NoCall(), actor_name="Example Lab", findings=findings)
+    got = {(link["name"], link["relationship_type"]) for link in links}
+    assert got == {("National Science Foundation", "funded_by"),
+                   ("Mohammed VI Polytechnic University", "collaborates_with")}

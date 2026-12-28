@@ -480,6 +480,36 @@ def _promotion_route(session, decision: Mapping[str, Any], staged: StagedRecord)
     )
 
 
+def directory_route(session, entity_type: str, source_table: str,
+                    source_id: str) -> tuple[str, str | None]:
+    """What the final check calls a staged record about to be stored straight in the
+    Directory: ("same", id), ("possible", id) or ("new", None). Read-only.
+
+    8 Dec 2026, the one duplicate rule: a Data Feed import used to trust the
+    preview's "existing" and skip this check; now the backend asks the rule itself
+    when it stores the record, whatever the preview said.
+    """
+    source = _load_source(session, source_table, source_id)
+    payload = _staged(source, entity_type, {}).normalized_payload
+    if entity_type == "actor":
+        route = route_actor(payload, load_actor_resolver_class()(session),
+                            load_actor_candidates(session))
+    elif entity_type == "event":
+        route = route_event(payload, load_event_candidates(session))
+    else:
+        route = route_person(
+            payload, load_person_candidates(session), allow_create=True,
+            affiliation_candidates=load_person_affiliation_candidates(session),
+            actor_resolver=load_actor_resolver_class()(session),
+        )
+    target = str(route.target_entity_id) if route.target_entity_id else None
+    if route.zone == "create":
+        return "new", None
+    if route.zone in ("absorb", "skip") and target:
+        return "same", target
+    return "possible", target
+
+
 def _insert_proposed_hub(session, decision: Mapping[str, Any]) -> str | None:
     proposed = decision.get("proposed_hub")
     if not proposed:

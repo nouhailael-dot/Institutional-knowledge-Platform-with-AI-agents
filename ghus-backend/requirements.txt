@@ -18,6 +18,7 @@ voyageai>=0.3
 pandas>=2.3,<3.0
 sentence-transformers>=5.0
 openpyxl>=3.1
+pypdf==6.19.0          # PDF text, through the shared page_reader (16 Dec 2026); as requirements-deploy.txt
 
 # Scraping
 requests>=2.31

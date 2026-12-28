@@ -18,6 +18,21 @@ load_dotenv()  # reads .env in the project root into os.environ
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
 CONNECT_TIMEOUT_SECONDS = 10
+# The new database (built from 3 Dec 2026) keeps its tables in their own schema,
+# `directory`. DATABASE_SCHEMA=directory makes every connection look there first,
+# so `FROM organization` finds directory.organization, and an old table name fails
+# loudly instead of reading the old data. Unset: the old database, as before.
+DATABASE_SCHEMA = (os.environ.get("DATABASE_SCHEMA") or "").strip()
+
+
+def search_path_option() -> str:
+    """The connection option that puts DATABASE_SCHEMA first ("" when unset).
+    `extensions` holds pgvector (Ask's vector type and distance) on Supabase."""
+    if not DATABASE_SCHEMA:
+        return ""
+    if not DATABASE_SCHEMA.replace("_", "").isalnum():
+        raise RuntimeError("DATABASE_SCHEMA must be a plain schema name.")
+    return f"-c search_path={DATABASE_SCHEMA},extensions,public"
 
 
 def psycopg_database_url(value: str | None) -> str:
@@ -108,12 +123,36 @@ def _connect(*, read_only: bool = False) -> psycopg.Connection:
     """Open PostgreSQL, riding out transient DNS, pooler and network failures."""
     conninfo = psycopg_database_url(DATABASE_URL)
     kwargs = {"connect_timeout": CONNECT_TIMEOUT_SECONDS}
+    options = [search_path_option()]
     if read_only:
-        kwargs["options"] = "-c statement_timeout=8000"
+        options.append("-c statement_timeout=8000")
+    if any(options):
+        kwargs["options"] = " ".join(o for o in options if o)
     conn = connect_resilient(conninfo, **kwargs)
+    apply_session_settings(conn, timeout_ms=8000 if read_only else None)
     if read_only:
         conn.read_only = True
     return conn
+
+
+def apply_session_settings(conn, *, timeout_ms: int | None = None) -> None:
+    """Put DATABASE_SCHEMA first and, when given, a statement time limit, on an open
+    connection. Every connection the platform opens goes through this, including
+    the ones that use their own URL (Browse, the Data Feed).
+
+    The Supabase pooler does not always pass connection options on (checked 4 Dec
+    2026: the 8-second limit arrived as 2 minutes), so they are set on the session."""
+    settings = []
+    if DATABASE_SCHEMA:
+        search_path_option()                      # checks the name
+        settings.append(f"SET search_path = {DATABASE_SCHEMA}, extensions, public")
+    if timeout_ms:
+        settings.append(f"SET statement_timeout = {int(timeout_ms)}")
+    if settings:
+        with conn.cursor() as cur:
+            for statement in settings:
+                cur.execute(statement)
+        conn.commit()
 
 
 def get_connection() -> psycopg.Connection:

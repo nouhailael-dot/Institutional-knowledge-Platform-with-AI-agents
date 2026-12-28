@@ -20,6 +20,7 @@ Nothing here writes. A request is read from ``actor_update_subscription``
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -129,11 +130,60 @@ def requested_kinds(request) -> tuple[str, ...]:
     return tuple(kinds)
 
 
+COMPANY_SUFFIXES = ("technology", "manufacturing facility", "products", "pilot plant")
+
+
 def _kind_query(actor_type: str, theme: str, geo: str) -> str:
     """'research center healthcare AI Massachusetts', never the kind said twice."""
     said = set(theme.casefold().split())
     words = actor_type if not set(actor_type.casefold().split()) <= said else ""
     return " ".join(f"{words} {theme} {geo}".split())
+
+
+# Words of a request's title that say how or where to search, or what kind of
+# organization, not what it works on (15 Dec 2026).
+_TITLE_FILLER = re.compile(
+    r"^(please\s+)?(find|search|look\s+for|list|show|identify|map|track)(\s+(me|us|all|any|the))*\s+"
+    r"|\b(that|which|who)\s+(are\s+)?(work|works|working|focus|focuses|focused|specializ\w*)\s+(on|in)\b"
+    r"|\b(working|focused|focusing|specializing|active|involved|engaged)\s+(on|in|with)\b"
+    r"|\b(organi[sz]ations?|groups?|entities|actors?|players?|programs?)\b"
+    r"|\b(based|located|headquartered)\s+in\b",
+    re.I)
+
+
+_REGION_WORDS = (r"north\s*east|mid[-\s]?atlantic|south\s*east|mid\s*west|great lakes|south[-\s]central|"
+                 r"gulf coast|gulf|mountain west|west coast|pacific northwest|pacific|new england|"
+                 r"south\s*west|north\s*west")
+
+
+def terms_from_title(title: str, states=(), limit: int = 8) -> list[str]:
+    """What a one-line request works on, from its own words (15 Dec 2026).
+
+    "University research centers and institutes in Texas working on agricultural water
+    management, irrigation efficiency and water reuse for farming" was searched as
+    "university water Texas": the form takes search terms only from a brief's later
+    lines, so a one-line request reached the search with none, and the run brought
+    back any water organization in Texas. The kinds of organization and the places are
+    dropped here (the search adds them itself); the topics are kept as written."""
+    text = f" {title or ''} "
+    for pattern, _words in _REQUESTED_KINDS:
+        text = re.sub(pattern, " ", text, flags=re.I)
+    places = [STATE_NAMES.get(code, code) for code in states or ()] + list(states or ())
+    for place in sorted({p for p in places if p}, key=len, reverse=True):
+        text = re.sub(rf"\b(in|across|within|throughout|of)?\s*(the\s+state\s+of\s+)?{re.escape(place)}\b",
+                      " ", text, flags=re.I)
+    text = re.sub(r"\b(in|across)\s+(the\s+)?(united states|u\.s\.a?\.?|usa|us)\b", " ", text, flags=re.I)
+    text = re.sub(r"\b((in|across|within|throughout)\s+)?(the\s+)?(" + _REGION_WORDS + r")(\s+(region|states))?\b",
+                  " ", text, flags=re.I)
+    terms: list[str] = []
+    for part in re.split(r"[,;:•]|\s+[-–—]\s+|\s+and\s+|\s+or\s+|\s+&\s+", text, flags=re.I):
+        part = _TITLE_FILLER.sub(" ", part)
+        part = " ".join(part.split())
+        part = re.sub(r"^(of|on|for|in|about|with|the|a|an|to)\s+", "", part, flags=re.I)
+        part = re.sub(r"\s+(of|on|for|in|the|to|and|or)$", "", part, flags=re.I).strip()
+        if re.search(r"[a-z]{3,}", part, re.I) and part.casefold() not in {t.casefold() for t in terms}:
+            terms.append(part)
+    return terms[:limit]
 
 
 class DiscoveryRequestError(ValueError):
@@ -158,6 +208,10 @@ class DiscoveryRequest:
     event_types: tuple[str, ...] = ()
     institution: str | None = None
     role: str | None = None
+    # 14 Dec 2026 (agent optimization 2.1, 4.3): a People request's whole description
+    # and every criterion read from it, for scoring - (key, items) pairs.
+    brief: str | None = None
+    criteria: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def __post_init__(self) -> None:
         if self.entity not in ("actor", "event", "person"):
@@ -214,7 +268,41 @@ class DiscoveryRequest:
             event_types=tuple(str(t) for t in options.get("event_types") or ()),
             institution=" ".join(str(options.get("institution") or "").split()) or None,
             role=" ".join(str(options.get("role") or "").split()) or None,
+            brief=" ".join(str(options.get("brief") or "").split()) or None,
+            criteria=tuple(
+                (str(key), tuple(str(item) for item in items if str(item).strip()))
+                for key, items in dict(options.get("criteria") or {}).items()
+                if isinstance(items, list)),
         )
+
+    def scoring_context(self) -> dict[str, object]:
+        """What was asked, in full, for the page scorer (agent optimization 4.2, 4.3):
+        the scorer judges each page against all of it, not only the searched themes."""
+        # The topics searched for: the form's terms, else the title's own (15 Dec 2026).
+        topics = list(self.focus_terms) or (terms_from_title(self.title, self.states)
+                                            if self.entity == "actor" else [])
+        context: dict[str, object] = {"title": self.title,
+                                      "topics": topics,
+                                      "sectors": list(self.sector_codes)}
+        if self.states:
+            context["places"] = list(self.states)
+        if self.city:
+            context["city"] = self.city
+        if self.entity != "person":
+            # 15 Dec 2026: every request is judged against all it states - its own
+            # description and criteria too, not only a People request's.
+            context.update({**{key: list(items) for key, items in self.criteria},
+                            **({"description": self.brief} if self.brief else {})})
+        if self.entity == "event":
+            context.update({
+                "date_from": self.date_from.isoformat() if self.date_from else None,
+                "date_to": self.date_to.isoformat() if self.date_to else None,
+                "event_types": list(self.event_types)})
+        if self.entity == "person":
+            context.update({"role": self.role, "institution": self.institution,
+                            **{key: list(items) for key, items in self.criteria},
+                            **({"description": self.brief} if self.brief else {})})
+        return {k: v for k, v in context.items() if v not in (None, "", [], ())}
 
     def quality_scope(self) -> Scope:
         return Scope(
@@ -237,6 +325,16 @@ class DiscoveryRequest:
 
         if self.focus_terms:
             return list(self.focus_terms)
+        names = {str(s.get("code") or "").upper(): str(s.get("name") or "") for s in sectors}
+        if self.entity == "actor":
+            # A one-line request's own words, when the form sent no terms (15 Dec 2026);
+            # a word that only names its sector ("Energy actors") leaves the sector's name.
+            sector_words = {w for code in self.sector_codes
+                            for w in re.findall(r"[a-z]+", f"{code} {names.get(code, '')}".casefold())}
+            from_title = [t for t in terms_from_title(self.title, self.states)
+                          if not set(re.findall(r"[a-z]+", t.casefold())) <= sector_words]
+            if from_title:
+                return from_title
         names = {str(s.get("code") or "").upper(): str(s.get("name") or "") for s in sectors}
         return [
             names.get(code, code).lower() for code in self.sector_codes if names.get(code, code)
@@ -289,22 +387,37 @@ def request_actor_queries(
     # kind only; otherwise every kind is, as before.
     asked = requested_kinds(request)
     types = list(asked) if asked else [t for t in actor_types if str(t).strip()]
-    suffixes = ("programs", "industry partnership", "funding award", "pilot project")
+    # Words that steer a search toward the asked kind's own pages. For companies and
+    # startups, what they make and run (16 Dec 2026: "funding award" and "programs" brought
+    # news of government grants, not companies).
+    suffixes = (COMPANY_SUFFIXES if asked and asked[0] in ("company", "startup")
+                else ("programs", "industry partnership", "funding award", "pilot project"))
     if not themes or not types:
         raise DiscoveryRequestError("a request produced no searchable theme")
 
-    grid = [
-        (themes[i % len(themes)], types[(i + rotation_seed) % len(types)],
-         geos[(i + rotation_seed) % len(geos)])
-        for i in range(len(themes) * len(types) * len(geos))
-    ]
+    # Every kind with every place, both turning at each step so a cap trims depth,
+    # never a whole state.
+    pairs: list[tuple[int, int]] = []
+    r = 0
+    while len(pairs) < len(types) * len(geos) and r < 4 * len(types) * len(geos) + 4:
+        pair = ((r + rotation_seed) % len(types),
+                (r + r // (len(types) * len(geos)) + rotation_seed) % len(geos))
+        if pair not in pairs:
+            pairs.append(pair)
+        r += 1
+    pairs += [(k, g) for k in range(len(types)) for g in range(len(geos)) if (k, g) not in pairs]
+
+    def walk(topics):
+        # Every topic in turn, each with every kind and place before any repeats
+        # (15 Dec 2026: with three topics and three kinds the old walk repeated the
+        # same three pairs, so nine searches became three).
+        return [(topic, types[pairs[(p + t) % len(pairs)][0]], geos[pairs[(p + t) % len(pairs)][1]])
+                for p in range(len(pairs)) for t, topic in enumerate(topics)]
+
+    grid = walk(themes)
     # Then the topics' synonyms, in the room the request's own words leave.
     synonyms = theme_synonyms(themes)
-    grid += [
-        (synonyms[i % len(synonyms)], types[(i + rotation_seed) % len(types)],
-         geos[(i + rotation_seed) % len(geos)])
-        for i in range(len(synonyms) * len(types) * len(geos))
-    ] if synonyms else []
+    grid += walk(synonyms) if synonyms else []
     use_case_budget = max(1, max_queries // 4)
     grid_budget = max_queries - use_case_budget
 
@@ -332,7 +445,12 @@ def request_actor_queries(
         geo = geos[(index + rotation_seed) % len(geos)]
         if asked:
             # The asked kind, said once: "critical minerals research center funding award AZ".
-            query = _kind_query(asked[0], theme, f"{suffixes[(index + rotation_seed) % count]} {geo}")
+            suffix = suffixes[(index + rotation_seed) % count]
+            if set(suffix.casefold().split()) & set(theme.casefold().split()):
+                # Never a word twice: "cell manufacturing manufacturing facility".
+                suffix = next((s for s in suffixes
+                               if not set(s.casefold().split()) & set(theme.casefold().split())), "")
+            query = _kind_query(asked[0], theme, f"{suffix} {geo}")
         else:
             template = _USE_CASE_TEMPLATES[(index + rotation_seed) % count]
             query = " ".join(template.format(theme=theme, geo=geo).split())

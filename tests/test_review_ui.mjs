@@ -44,6 +44,9 @@ import {
   reviewRunLabel,
   reviewStatusLabel,
   runChip,
+  hubDecisionBody,
+  hubDecisionProblem,
+  hubDraft,
   hubProposalPlace,
   whyMatchedFact,
   thresholdLabel,
@@ -903,10 +906,12 @@ test('a hub proposal says it is only a proposal, with its margin', () => {
   assert.equal(thresholdLabel(null, 10), MISSING.notYetChecked);
   assert.equal(thresholdLabel(7, null), '7');
 
-  // The tab is read-only: it fetches and never writes.
-  const calls = component.match(/\/api\/review\/hub-proposals[^`]*/g) || [];
-  assert.equal(calls.length, 1);
-  assert.doesNotMatch(component, /hub-proposals`?,\s*\{\s*method/);
+  // Detection never creates a hub: the list is read, and the only write is a person's
+  // decision on one proposal (11 Dec 2026), after a confirmation.
+  const calls = component.match(/\/api\/review\/hub-proposals[^`"]*/g) || [];
+  assert.deepEqual(calls, ['/api/review/hub-proposals', '/api/review/hub-proposals/${proposal.proposed_hub_id}/decision']);
+  assert.doesNotMatch(component, /hub-proposals"\s*,\s*\{\s*method/);
+  assert.match(component, /askConfirm\(question, \{ok: approve \? "Approve Hub" : "Reject Hub"\}\)/);
   assert.match(component, /SENTENCES\.noHubCreated/);
 });
 
@@ -1025,6 +1030,22 @@ test('a fact conflict is a choice between the value on the map and the one found
     ['In the Directory now', '$1M grant.', '01/02/2026', 'GHUS'],
     ['Found by the update', '$2M grant.', '10/18/2026', 'Agent']]);
   assert.ok(labels.fact_conflict && labels.pending_update);
+});
+
+test('an event Complete and Update could not settle shows the value on the record and the quote found', async () => {
+  const {factChangeRows, isFactReview, decisionOptions: options} = await import('../frontend/review.js');
+  const candidate = {status: 'pending_review', entity_type: 'event', agent_metadata: {
+    source_table: 'review_item', review_kind: 'fact_conflict', complete_and_update: true, fact_change: {
+      field_key: 'end_date', current: {value: '2026-09-25', set_by: 'record'},
+      proposed: {value: '2026-09-30', source_url: 'https://summit.example/2026', quote: '14 - 30 September'},
+      note: 'the pages disagree. Value 1 of 2 found for this field: using one closes the others.'}}};
+  assert.equal(isFactReview(candidate), true);
+  assert.deepEqual(options('event', candidate).slice(0, 2).map(x => x.value), ['new', 'reject']);
+  const {rows, note} = factChangeRows(candidate);
+  assert.deepEqual(rows.map(r => [r.label, r.value, r.set_by, r.quote]), [
+    ['In the Directory now', '09/25/2026', 'The record', null],
+    ['Found by Complete and Update', '09/30/2026', 'Agent', '14 - 30 September']]);
+  assert.match(note, /Value 1 of 2/);
 });
 
 test('a proposed link and a hub proposal are each a choice between two answers', async () => {
@@ -1409,8 +1430,47 @@ test('a verified actor is offered a Deep Pull for exactly the sector it was veri
   assert.equal(deepResultLine({cost_usd: 0.031}, {review_items: 1, results: [
     {written: true, actual: 'new'}, {written: true, actual: 'not_found'},
     {written: true, actual: 'conflict'}, {written: false}]}),
-  'Deep Pull done: 2 items found on its pages, 1 not stated (recorded as Not Found), '
+  'Deep Pull verified: 2 items written to the Directory, 1 not stated (recorded as Not Found), '
     + '1 waiting in Review Results, 1 could not be written. Cost $0.03.');
+});
+
+test('every organization in the Directory is offered a Deep Pull at the end of its profile', async () => {
+  const {deepPullOffer, deepConfirmText} = await import('../frontend/review.js');
+  const profile = {entity_type: 'actor', status: 'pending_review', display_name: 'Acme Water',
+    agent_metadata: {source_table: 'actor_update', review_kind: 'actor_profile',
+      entity_id: 'a1', topic_code: null, sector_codes: ['WATER', 'ENERGY']}};
+  // Its update's sector when it has no topic of its own; the backend checks the gate.
+  assert.deepEqual(deepPullOffer(profile),
+    {key: 'a1:WATER', actor_id: 'a1', topic: 'WATER', name: 'Acme Water'});
+  assert.deepEqual(deepPullOffer({...profile, agent_metadata: {source_table: 'review_item',
+    review_kind: 'category_doubt', entity_id: 'a2', topic_code: 'AGRI'}}),
+  {key: 'a2:AGRI', actor_id: 'a2', topic: 'AGRI', name: 'Acme Water'});
+  // A new organization: only once verified into the Directory.
+  const found = {entity_type: 'actor', display_name: 'New Lab',
+    agent_metadata: {source_table: 'search_candidate', entity_id: 'cand-9'}};
+  assert.match(deepPullOffer(found).blocked, /Verify this one first/);
+  assert.equal(deepPullOffer(found).actor_id, undefined);
+  assert.equal(deepPullOffer({...found, canonical_entity_id: 'a3'}).actor_id, 'a3');
+  // Never for an event or a person.
+  assert.equal(deepPullOffer({...profile, entity_type: 'event'}), null);
+  assert.equal(deepPullOffer(null), null);
+  // The question says what it reads, that it searches, what waits and what it costs.
+  const text = deepConfirmText('Acme Water', {topic: {name: 'Water'}, schema_size: 6,
+    fields: ['collaborations', 'scale'], cost: {cap_usd: 1.5, typical_usd: 0.4}});
+  assert.match(text, /^Run a Deep Pull for Acme Water in Water\?/);
+  assert.match(text, /2 selected Deep items/);
+  assert.match(text, /searches the web/);
+  assert.match(text, /The other 4 Deep items wait for the next Deep Pull\./);
+  assert.match(text, /About \$0\.40; never more than \$1\.50\./);
+  assert.doesNotMatch(text, /\n\n\n/);
+  assert.match(text, /Nothing is written yet/);
+  const component = fs.readFileSync(new URL('../frontend/review.js', import.meta.url), 'utf8');
+  // Last on the profile: after Audit & Details, before the decision footer.
+  assert.doesNotMatch(component, /actor-checks\/\$\{checked\.check_id\}\/apply/);
+  const audit = component.indexOf('<!-- 6 AUDIT & DETAILS -->');
+  const deep = component.indexOf('<!-- DEEP PULL');
+  const footer = component.indexOf('<footer class="review-footer">');
+  assert.ok(audit > 0 && deep > audit && footer > deep);
 });
 
 test('bulk category confirmation lists only pending, categorized, non-aggregate category reviews',()=>{
@@ -1665,4 +1725,85 @@ test('a combined box is shown as one box per fact, without repeating the sectors
   assert.equal(formatFactValue(rows[0].value), 'United States');
   assert.equal(formatFactValue(rows[2].value), 'Menlo Park');
   assert.equal(rows[3].state, 'Not Found');
+});
+
+test('a Deep Pull waits as one record, box by box, for Verify, Edit or Reject', async () => {
+  const {deepCheckRows, deepEdits, deepEditText, deepResultLine} = await import('../frontend/review.js');
+  const check = {check_id: 'c'.repeat(32), cost_usd: 0.42, findings: [
+    {field: 'collaborations', outcome: 'new',
+      proposed: {value: 'Partner of the Water Tech Alliance', source_url: 'https://acme.example/partners'}},
+    {field: 'scale', outcome: 'not_found', proposed: null},
+    {field: 'funding', outcome: 'conflict', previous: {value: '$1 million'},
+      proposed: {value: '$2 million', source_url: 'https://news.example/acme'}},
+    {field: 'events', outcome: 'unchanged', previous: {value: 'Water Week'}, proposed: null},
+  ]};
+  const rows = deepCheckRows(check);
+  assert.deepEqual(rows.map(r => [r.key, r.missing, r.source]), [
+    ['collaborations', false, 'https://acme.example/partners'],
+    ['scale', true, null],
+    ['funding', false, 'https://news.example/acme'],
+    ['events', false, null]]);
+  assert.match(rows[2].note, /In the Directory now: \$1 Million/i);
+  assert.match(rows[3].note, /Already in the Directory/);
+  assert.equal(rows.some(r => r.edited), false);
+  // Only what the reviewer changed is sent: a filled box, an emptied one, a new value.
+  const texts = {collaborations: 'Partner of the Water Tech Alliance', scale: '120 researchers',
+    funding: '', events: 'Water Week'};
+  assert.deepEqual(deepEdits(check, texts), {scale: '120 researchers', funding: null});
+  const edited = deepCheckRows(check, texts);
+  assert.deepEqual(edited.filter(r => r.edited).map(r => r.key), ['scale', 'funding']);
+  assert.equal(deepEditText(['A', 'B']), 'A\nB');
+  assert.deepEqual(deepEdits({findings: [{field: 'x', outcome: 'new', proposed: {value: ['A', 'B']}}]},
+    {x: 'A\n\nC '}), {x: ['A', 'C']});
+  assert.equal(deepResultLine(check, {results: [{written: true, actual: 'new'},
+    {written: true, actual: 'edited'}]}),
+  'Deep Pull verified: 2 items written to the Directory, 1 as you edited it. Cost $0.42.');
+  // On the new database a verified Deep Pull is kept with its run (no field for it yet).
+  assert.equal(deepResultLine(check, {kept: 'No field yet.', results: [{written: true, actual: 'new'}]}),
+    'Deep Pull verified: 1 item kept with its run. Cost $0.42.');
+  const component = fs.readFileSync(new URL('../frontend/review.js', import.meta.url), 'utf8');
+  assert.match(component, /check\.kept \? "kept" : "written to the Directory"/);
+  assert.match(component, /actor-checks\/\$\{check\.check_id\}\/apply/);
+  assert.match(component, /actor-checks\/\$\{deepHere\.check\.check_id\}\/reject/);
+  assert.match(component, /\/deep-pull`\)/);
+});
+
+test('a card that edits nothing is never blocked by an empty name (new database, 10 Dec 2026)', () => {
+  // A link, hub or new-value card on the new database: no field is editable.
+  assert.deepEqual(validateReviewDraft({entity_type: 'actor', editable_fields: []}, {}), {});
+  // A card whose name can be edited still needs one.
+  assert.deepEqual(validateReviewDraft({entity_type: 'actor', editable_fields: ['name']}, {name: ' '}),
+    {name: 'Required.'});
+});
+
+test('a proposed hub is approved with its name, radius and ticked members, or rejected with a reason (11 Dec 2026)', () => {
+  const proposal = {proposed_hub_id: 'h1', name: 'Fresno Water Hub', radius_miles: 200,
+    members: [{actor_id: 'a'}, {actor_id: 'b'}]};
+  const draft = hubDraft(proposal);
+  assert.deepEqual(draft, {name: 'Fresno Water Hub', radius: '200', members: ['a', 'b'], reason: ''});
+  assert.equal(hubDecisionProblem(draft, true), '');
+  assert.deepEqual(hubDecisionBody({...draft, members: ['b'], name: ' Valley Water Hub '}, true),
+    {approve: true, confirmed: true, name: 'Valley Water Hub', radius_miles: 200, members: ['b']});
+  assert.equal(hubDecisionProblem({...draft, name: ' '}, true), 'A hub needs a name.');
+  for (const radius of ['', '0', '250', 'far']) {
+    assert.equal(hubDecisionProblem({...draft, radius}, true), 'The radius is more than 0 and at most 200 miles.');
+  }
+  // Rejecting needs a reason; nothing else is sent.
+  assert.equal(hubDecisionProblem(draft, false), 'Say why this hub is not approved.');
+  assert.deepEqual(hubDecisionBody({...draft, reason: ' Two hubs already cover Fresno '}, false),
+    {approve: false, confirmed: true, reason: 'Two hubs already cover Fresno'});
+  const component = fs.readFileSync(new URL('../frontend/review.js', import.meta.url), 'utf8');
+  assert.match(component, /\/api\/review\/hub-proposals\/\$\{proposal\.proposed_hub_id\}\/decision/);
+});
+
+test('a held card on the new database shows its own boxes, and Not Yet Checked when it was never read (11 Dec 2026)', () => {
+  const card = (meta) => ({reviewed_payload: {actor_category: 'research_center'},
+    agent_metadata: {from_columns: true, facts: [{fact_type: 'light_pull', layer: 1, fact_key: 'main_funders',
+      collection_state: 'found', value: 'NSF; USDA'}], ...meta}});
+  const rows = lightFactRows(card({}));
+  assert.equal(rows.find(r => r.key === 'main_funders').value, 'NSF; USDA');
+  assert.equal(rows.find(r => r.key === 'recent_activity').state, MISSING.notYetChecked);
+  // Its pages were read (Light Pull): an empty box was looked for and not found.
+  const read = lightFactRows(card({light_pull_read: {read_at: '2026-12-11T10:00:00'}}));
+  assert.equal(read.find(r => r.key === 'recent_activity').state, MISSING.notFound);
 });

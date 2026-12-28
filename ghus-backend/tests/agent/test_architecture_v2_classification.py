@@ -144,7 +144,7 @@ def test_classifier_calls_kind_then_category_then_hard_rules_then_restricted_typ
     type_enum = client.calls[2]["input_schema"]["properties"]["category_type"]["enum"]
     assert type_enum == [
         "independent_institute", "nonprofit_operated", "corporate_operated",
-        "government_affiliated", "not_applicable",
+        "government_affiliated", "not_applicable", "unknown",
     ]
     assert result.actor_category == "research_center"
     assert result.category_type == "independent_institute"
@@ -482,3 +482,95 @@ def test_validated_additive_package_is_not_part_of_phase5_manifest_entry():
     assert '"id": "019"' in source
     assert "agents/sql/370_v2_actor_classification.sql" in source
     assert "additive_apply_2026-09-28" not in source
+
+
+# 14 Dec 2026 (agent optimization, Phase 1): the classifier's prompts and schemas agree.
+
+def test_record_kind_answers_are_the_shared_entity_kinds_plus_uncertain():
+    from agents.common.entity_kinds import ENTITY_KINDS
+
+    client = _client(_category("research_center"), _type("independent_institute"))
+    classify_actor_category_type(client, name="Example Institute",
+                                 self_description="We are an independent research institute.")
+    kinds = client.calls[0]["input_schema"]["properties"]["record_kind"]["enum"]
+    assert kinds == [*ENTITY_KINDS, "uncertain"]
+
+
+def test_category_prompt_no_longer_asks_for_an_impossible_not_applicable_category():
+    client = _client(_category("research_center"), _type("independent_institute"))
+    classify_actor_category_type(client, name="Example Institute",
+                                 self_description="We are an independent research institute.")
+    system = client.calls[1]["system"]
+    assert "choose the closest category, set doubt to true" in system
+    assert "Not Applicable is a category TYPE, never a category" in system
+    assert "not_applicable" not in client.calls[1]["input_schema"]["properties"][
+        "actor_category"]["enum"]
+
+
+@pytest.mark.parametrize("kind", ["group", "place", "other"])
+def test_non_organisation_kinds_are_routed_out(kind):
+    client = SequenceToolClient([{"record_kind": kind, "evidence": "A list of companies."}])
+    with pytest.raises(NonActorRecord):
+        classify_actor_category_type(client, name="Top 10 water startups",
+                                     self_description="A list.")
+
+
+def test_uncertain_kind_is_classified_and_sent_to_review_not_dropped():
+    client = SequenceToolClient([
+        {"record_kind": "uncertain", "evidence": "It may be a programme or an institute."},
+        _category("research_center"), _type("independent_institute")])
+    result = classify_actor_category_type(client, name="Example Initiative",
+                                          self_description="An initiative on water.")
+    assert result.category_needs_review is True
+    assert "Record kind uncertain" in result.category_note
+
+
+def test_programme_of_a_type_ghus_does_not_keep_goes_to_review():
+    client = SequenceToolClient([
+        {"record_kind": "program", "evidence": "A five-year research programme."},
+        _category("research_center"), _type("independent_institute")])
+    result = classify_actor_category_type(client, name="Example Programme",
+                                          self_description="A research programme.")
+    assert result.category_needs_review is True
+    assert "Eligibility:" in result.category_note
+
+
+def test_programme_kept_as_an_accelerator_passes_without_review():
+    client = SequenceToolClient([
+        {"record_kind": "program", "evidence": "An accelerator programme."},
+        _category("innovation_platform"), _type("accelerator")])
+    result = classify_actor_category_type(client, name="Example Accelerator",
+                                          self_description="We run an accelerator.")
+    assert result.category_needs_review is False
+
+
+def test_unknown_type_is_stored_empty_with_review_never_as_not_applicable():
+    client = _client(_category("research_center"), _type("unknown"))
+    result = classify_actor_category_type(client, name="Example Institute",
+                                          self_description="An institute.")
+    assert result.category_type == ""
+    assert result.as_payload()["category_type"] is None
+    assert result.category_needs_review is True
+    assert "not evidenced" in result.category_note
+    # and it round-trips through promotion's validation
+    assert classification_from_payload(result.as_payload()).category_type == ""
+
+
+def test_empty_type_without_review_is_still_refused():
+    with pytest.raises(ActorClassificationError):
+        validate_actor_classification(ActorClassification(
+            "research_center", "", None, False, ClassificationEvidence(main_job="Research.")))
+
+
+def test_existing_category_conflict_is_flagged_for_review_without_changing_it():
+    client = SequenceToolClient([{
+        "category_type": "independent_institute", "doubt": False,
+        "category_note": "The pages describe a company selling sensors.",
+        "category_conflict": True}])
+    result = classify_type_for_existing_category(
+        client, name="Example Institute", self_description="We sell sensors.",
+        actor_category="research_center")
+    assert result.actor_category == "research_center"
+    assert result.category_needs_review is True
+    assert result.category_note.startswith("Category conflict:")
+    assert "category_conflict" in client.calls[0]["input_schema"]["properties"]

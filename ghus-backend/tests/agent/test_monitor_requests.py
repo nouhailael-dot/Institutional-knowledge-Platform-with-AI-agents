@@ -25,7 +25,7 @@ def test_a_people_description_is_read_into_themes_role_and_a_name():
                       client=client)
     assert read == {"title": "Groundwater researchers in Arizona",
                     "themes": ["groundwater recharge", "water reuse agriculture"],
-                    "role": "professor", "institution": None}
+                    "role": "professor", "institution": None, "criteria": {}}
     with pytest.raises(BriefError):
         read_brief("hi", client=client)
     with pytest.raises(BriefError):
@@ -49,6 +49,36 @@ def test_only_a_people_draft_without_themes_is_read_and_what_was_set_wins():
     assert apply_brief(event, client=client) is event
     named = {**fields, "focus_terms": ["grid storage"]}
     assert apply_brief(named, client=client) is named
+
+
+def test_every_other_criterion_of_a_people_description_is_kept_for_scoring():
+    client = FixtureToolClient({
+        "title": "Water reuse engineers", "themes": ["water reuse", "desalination"],
+        "role": "engineer", "institution": None,
+        "other_topics": ["brine management"], "roles": ["engineer", "professor"],
+        "institutions": ["national laboratories"], "places": ["Arizona", "Nevada"],
+        "requirements": ["field projects"], "preferences": ["industry experience"],
+        "exclusions": ["pure modelling", " "]})
+    read = read_brief("Engineers or professors on water reuse, desalination and brine "
+                      "management in Arizona or Nevada, ideally from national labs, with "
+                      "field projects; industry experience a plus; not pure modelling.",
+                      client=client)
+    assert read["themes"] == ["water reuse", "desalination"]
+    assert read["criteria"] == {
+        "other_topics": ["brine management"], "roles": ["engineer", "professor"],
+        "institutions": ["national laboratories"], "places": ["Arizona", "Nevada"],
+        "requirements": ["field projects"], "preferences": ["industry experience"],
+        "exclusions": ["pure modelling"]}
+    fields = {"discovery_entity": "person", "title": "", "focus_terms": [],
+              "discovery_options": {"brief": "x" * 20}}
+    assert apply_brief(fields, client=client)["discovery_options"]["criteria"] == read["criteria"]
+
+
+def test_a_role_only_people_description_is_read():
+    client = FixtureToolClient({"title": "Deans of engineering", "themes": [],
+                                "role": "dean of engineering", "institution": None})
+    read = read_brief("Deans of engineering at universities in the Southwest.", client=client)
+    assert read["themes"] == [] and read["role"] == "dean of engineering"
 
 
 # ----------------------------------------------------------- Daily and the form

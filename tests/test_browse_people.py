@@ -37,9 +37,10 @@ class PeopleTests(unittest.TestCase):
 
     def test_contact_details_are_never_read(self):
         sql = inspect.getsource(browse.load_people)
-        self.assertNotIn("email", sql)
-        self.assertNotIn("tel_num", sql)
-        self.assertIn("<> 'rejected'", sql)
+        for word in ("email", "phone", "tel_num", "p.*"):
+            self.assertNotIn(word, sql.split('sql = f"""')[1].split('"""')[0])  # the query
+        self.assertIn("_live('r')", sql)                         # no rejected person
+
 
 
 if __name__ == "__main__":

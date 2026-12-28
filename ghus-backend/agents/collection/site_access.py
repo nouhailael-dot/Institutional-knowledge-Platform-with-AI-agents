@@ -66,6 +66,8 @@ SOURCE_TYPES = {
     "government": "a government website",
     "third_party": "another credible website",
     "registry": "a public register (Wikidata, ROR, NSF, USAspending, IRS filings, SEC)",
+    # 7 Dec 2026: its own site refused the agent; the Internet Archive's latest copy.
+    "archived": "an archived copy of its own website (Internet Archive)",
 }
 
 # Words that name a kind of organisation, not this one.

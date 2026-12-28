@@ -67,7 +67,7 @@ test('Directory Edit saves through the backend writer; Delete: every type with a
   assert.doesNotMatch(page, /Saving isn't connected yet/);
   // Shown to everyone who may edit (data-needs hides it from the others, 12 Nov 2026).
   // The record page's actions (28 Nov 2026 design): shown while no panel is open.
-  assert.match(page, /const idle=!editing&&!deleting&&!deciding;/);
+  assert.match(page, /const idle=!editing&&!deleting&&!deciding&&!parking;/);
   assert.match(page, /\$\{idle&&!removed&&html`<div class="mactions">/);
   assert.match(page, /<button class="example" type="button" data-needs="records\.edit" onClick=\$\{\(\)=>\{setSaved\(null\);setEditing\(true\);\}\}>Edit<\/button>/);
   // With accounts every record type can be deleted (records.delete_permanent, 30 days to restore);
@@ -79,7 +79,10 @@ test('Directory Edit saves through the backend writer; Delete: every type with a
   // Only changed boxes are sent; read-only boxes never are.
   assert.match(page, /editable\.filter\(\(\[k\]\)=>draft\[k\]!==start\[k\]\)/);
   // Every tab keeps the saved values on screen and reads its list again.
-  assert.equal((page.match(/onSaved=\$\{v=>\{setSel\(x=>\(\{\.\.\.x,\.\.\.v\}\)\);setVersion\(n=>n\+1\);\}\}/g) || []).length, 4);
+  assert.equal((page.match(/onSaved=\$\{v=>\{setSel\(x=>\(\{\.\.\.x,\.\.\.v\}\)\);setVersion\(n=>n\+1\);\}\}/g) || []).length, 3);
+  // An organization also takes the place the database saved (region from the state; 14 Dec 2026).
+  assert.equal((page.match(/onSaved=\$\{\(v,d\)=>\{setSel\(x=>\(\{\.\.\.x,\.\.\.v,\.\.\.\(\(d&&d\.saved\)\|\|\{\}\)\}\)\);setVersion\(n=>n\+1\);\}\}/g) || []).length, 1);
+  assert.match(page, /onSaved&&onSaved\(values,outcome\);/);
 });
 
 test('people have a GHUS Notes box in Edit and on their profile (migration 625)', () => {

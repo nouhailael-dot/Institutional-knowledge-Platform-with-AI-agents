@@ -349,6 +349,9 @@ def state_code(value: Any) -> str:
     raw = str(value or "").strip()
     if not raw:
         return ""
+    from writer import washington_dc
+    if washington_dc(raw):
+        return "DC"          # Washington DC however written: the district DC (migration 017)
     if raw.upper() in STATE_NAMES:
         return raw.upper()
     return _NAME_TO_STATE.get(raw.casefold(), "")
@@ -399,7 +402,8 @@ def catalog_payload() -> dict[str, Any]:
             for code, label, states in REGIONS
         ],
         "states": [
-            {"code": code, "name": name} for code, name in sorted(STATE_NAMES.items())
+            # The 50 states to choose from; Washington DC (the district) is not offered (migration 017).
+            {"code": code, "name": name} for code, name in sorted(STATE_NAMES.items()) if code != "DC"
         ],
         "link_types": [
             {"code": code, "label": label, "is_parent": is_parent}

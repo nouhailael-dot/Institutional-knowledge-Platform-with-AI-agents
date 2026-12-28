@@ -27,7 +27,7 @@ from uuid import UUID, uuid4
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))          # make `src` importable no matter the CWD
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -49,7 +49,7 @@ from src.map_agent.discovery_brief import propose_discovery
 from src.map_agent.export import to_pptx, to_xlsx
 from src.map_agent.pipeline import build_map
 from src.map_agent.people_research import research_people
-from src.map_agent.planner import map_chat
+from src.map_agent.planner import map_chat, readable_reply
 from src.map_agent.verify import summarize, verify
 from src.map_agent.run_store import RunStore, RunContext, MapStopped
 from src.map_agent.search_backend import availability as research_availability
@@ -71,6 +71,12 @@ logger = logging.getLogger(__name__)
 
 @lru_cache(maxsize=1)
 def map_store():
+    """The maps: in the new database (request / run / run_item, 8 Dec 2026) when the
+    platform runs on it, else the local SQLite file."""
+    from src.db import DATABASE_SCHEMA
+    if DATABASE_SCHEMA == "directory":
+        from src.map_agent.pg_run_store import PgRunStore
+        return PgRunStore()
     return RunStore()
 
 
@@ -90,8 +96,18 @@ def _local_review_demo_enabled() -> bool:
     return True
 
 
+def on_new_database() -> bool:
+    from src.db import DATABASE_SCHEMA
+    return DATABASE_SCHEMA == "directory"
+
+
 @lru_cache(maxsize=1)
 def review_store():
+    if on_new_database():
+        # Review's cards are review_item rows in the new database (9 Dec 2026): no
+        # SQLite copy, nothing to synchronize, decisions through the writer.
+        from src.review.directory_review import DirectoryReviewStore
+        return DirectoryReviewStore()
     from src.trial import trial_start
     store = ReviewStore(enable_test_canonical=_local_review_demo_enabled())
     # The hosted trial's clean start: each sync sets aside what came before it.
@@ -108,8 +124,8 @@ def review_source_store():
 
 def review_postgres_source():
     """Optional original-platform discovery source, always opened read-only."""
-    if os.environ.get("REVIEW_DEMO_MODE", "").strip() == "1":
-        return None
+    if os.environ.get("REVIEW_DEMO_MODE", "").strip() == "1" or on_new_database():
+        return None                 # the new database's store reads its own cards
     return PostgresReviewSource.from_environment()
 
 
@@ -146,9 +162,30 @@ async def lifespan(app):
             logger.exception("Could not start reading the request lists")
     # Records deleted more than 30 days ago: the daily cleanup (GHUS_PURGE_MODE, off by default).
     scheduler = _start_purge_scheduler()
+    # Monitor requests whose next run has come (GHUS_REQUEST_SCHEDULE_MODE, off by default).
+    requests_scheduler = _start_request_scheduler()
     yield
     if scheduler is not None:
         scheduler.stop()
+    if requests_scheduler is not None:
+        requests_scheduler.stop()
+
+
+def _start_request_scheduler():
+    from backend.request_scheduler import RequestScheduler, schedule_mode
+    if schedule_mode() == "off":
+        return None
+    try:
+        bridge = discovery_bridge()
+        if not bridge.configured:
+            logger.warning("Scheduled Monitor runs are on, but Monitor requests are not configured here.")
+            return None
+        scheduler = RequestScheduler(bridge=bridge)
+        scheduler.start()
+        return scheduler
+    except Exception:  # noqa: BLE001 - the server runs without them; the log says so
+        logger.exception("Could not start the scheduled Monitor runs")
+        return None
 
 
 def _start_purge_scheduler():
@@ -432,9 +469,15 @@ def ask_stream(question: str = Query(..., min_length=1),
     except personal.OwnershipUnavailable:
         own_maps = lambda _id: False  # noqa: E731
 
+    from src import usage_ledger
+    from src.identity import current_user_id
+    new_database = usage_ledger.on_new_database()
+    asker_id = current_user_id()          # on the new database: the account (or local test account)
+
     def on_usage(model, usage):
-        """The answer's token usage, priced like the maps' calls (accounts Phase 5)."""
-        if asker is None:
+        """The answer's token usage, priced like the maps' calls (accounts Phase 5); on the
+        new database one row in usage per call (decision 8, 8 Dec 2026)."""
+        if asker is None and not new_database:
             return
         import uuid
 
@@ -447,6 +490,12 @@ def ask_stream(question: str = Query(..., min_length=1),
             cost = usage_cost(model, data) / 1_000_000 if priced else None
         except Exception:  # noqa: BLE001 - unpriced tool use: tokens kept, cost unknown
             cost, priced = None, False
+        if new_database:
+            usage_ledger.record("Ask", user_id=asker_id, cost_usd=cost,
+                                cost_basis="usage_priced" if priced else "unknown",
+                                input_tokens=tokens_in, output_tokens=tokens_out,
+                                detail={"model": model}, reference=uuid.uuid4().hex)
+            return
         activity.record_usage("ask", uuid.uuid4().hex, cost_usd=cost,
                               cost_basis="usage_priced" if priced else "unknown",
                               input_tokens=tokens_in, output_tokens=tokens_out,
@@ -642,48 +691,53 @@ personal.candidate_run = lambda candidate_id: (
     review_store().source_run_of(candidate_id) if hasattr(review_store(), "source_run_of") else None)
 
 
+# ------------------------------------------------- The Directory's buttons (new database)
+# 8 Dec 2026: every button goes to the one writer of the new database (writer/, AGENTS.md
+# rule 1) through src/directory_writes, which turns the page's fields into the new
+# columns and names the signed-in account. Delete keeps a record 30 days (GHUS policy,
+# 17 Nov 2026), listed under Pending Deletion, then the purge job removes it.
+from src import directory_writes as dw  # noqa: E402
+from writer import WriterError  # noqa: E402
+
+
+def _writer_call(call, *args, **kwargs) -> dict:
+    try:
+        return call(*args, **kwargs)
+    except WriterError as exc:
+        raise HTTPException(status_code=dw.http_status(exc), detail=str(exc)) from exc
+
+
+def _lists_read_again() -> None:
+    for cached in (_actors, _hubs, _events, _people):
+        cached.cache_clear()
+
+
 class DirectoryDecision(BaseModel):
     reason: str = ""
     confirm: bool = False
 
 
-def _directory_decision(kind: str, actor_id: str, payload: DirectoryDecision):
-    reviewer = current_user()
+@app.post("/api/browse/actors/{actor_id}/remove")
+def directory_remove(actor_id: str, payload: DirectoryDecision):
     reason = " ".join(payload.reason.split())
-    if kind == "remove_from_directory" and not reason:
+    if not reason:
         raise HTTPException(status_code=400, detail="Give a reason: it is kept with the record.")
     if payload.confirm is not True:
         raise HTTPException(status_code=400, detail="Confirm the removal first.")
-    bridge = review_admission_bridge()
-    if not bridge.configured:
-        raise HTTPException(status_code=503, detail=(
-            "Deleting isn't set up on this computer: Review's decision writer is not configured."))
-    try:
-        outcome = bridge.apply({
-            "decision_kind": kind, "entity_type": "actor", "entity_id": actor_id,
-            "reviewer": reviewer, "reason": reason[:500],
-            "idempotency_key": f"directory:{kind}:{actor_id}:{int(time.time())}"})
-    except AdmissionBridgeError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    activity.note(reason=reason[:500], result=outcome.get("status"))
-    activity.notify_owner("actor", actor_id, key=f"directory:{kind}:{actor_id}:{int(time.time())}",
-                          link="browse",
-                          title=f"'{outcome.get('name') or 'An organization'}' was "
-                                f"{'removed from' if kind == 'remove_from_directory' else 'restored to'} "
-                                "the Directory",
-                          body=f"By {reviewer}." + (f" Reason: {reason[:200]}" if reason else ""))
-    _actors.cache_clear()
+    outcome = _writer_call(dw.remove, actor_id, reason[:500])
+    activity.note(reason=reason[:500], result=outcome["status"])
+    _lists_read_again()
     return outcome
-
-
-@app.post("/api/browse/actors/{actor_id}/remove")
-def directory_remove(actor_id: str, payload: DirectoryDecision):
-    return _directory_decision("remove_from_directory", actor_id, payload)
 
 
 @app.post("/api/browse/actors/{actor_id}/restore")
 def directory_restore(actor_id: str, payload: DirectoryDecision):
-    return _directory_decision("restore_to_directory", actor_id, payload)
+    if payload.confirm is not True:
+        raise HTTPException(status_code=400, detail="Confirm the removal first.")
+    outcome = _writer_call(dw.restore, actor_id)
+    activity.note(result=outcome["status"])
+    _lists_read_again()
+    return outcome
 
 
 class DirectoryEdit(BaseModel):
@@ -691,43 +745,17 @@ class DirectoryEdit(BaseModel):
     ghus_notes: str | None = None
 
 
-_DIRECTORY_EDIT_KINDS = {"actors": "actor", "events": "event", "people": "person", "hubs": "hub"}
-
-
 @app.post("/api/browse/{kind}/{record_id}/edit")
 def directory_edit(kind: str, record_id: str, payload: DirectoryEdit):
-    """Save an edit made in the Ecosystem Directory (10 Nov 2026).
-
-    The platform never writes the record itself: the backend's approved writer
-    (decisions.record_directory_edit, through the admission process) checks
-    every field and writes them in one transaction, with the person's name.
-    """
-    entity_type = _DIRECTORY_EDIT_KINDS.get(kind)
-    if entity_type is None:
+    """Save an edit made in the Ecosystem Directory: only the fields that changed, each
+    one logged by the database with the account that changed it."""
+    if kind not in dw.KINDS:
         raise HTTPException(status_code=404, detail="Unknown record type.")
     if not payload.changes and payload.ghus_notes is None:
         raise HTTPException(status_code=400, detail="Nothing to save: no field was changed.")
-    bridge = review_admission_bridge()
-    if not bridge.configured:
-        raise HTTPException(status_code=503, detail=(
-            "Saving isn't set up on this computer: Review's decision writer is not configured."))
-    try:
-        outcome = bridge.apply({
-            "decision_kind": "edit_directory_record", "entity_type": entity_type,
-            "entity_id": record_id, "changes": payload.changes,
-            "ghus_notes": payload.ghus_notes, "reviewer": current_user(),
-            "idempotency_key": f"directory:edit:{record_id}:{time.time_ns()}"})
-    except AdmissionBridgeError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    # The lists are read again; an organization's name also shows on hubs and people.
-    activity.note(changed=outcome.get("changed"), result=outcome.get("status"))
-    if outcome.get("status") == "applied":
-        activity.notify_owner(entity_type, record_id, link="browse",
-                              key=f"edit:{entity_type}:{record_id}:{time.time_ns()}",
-                              title="A record you brought in was edited",
-                              body=f"{current_user()} changed: {', '.join(outcome.get('changed') or []) or 'details'}.")
-    for cached in (_actors, _hubs, _events, _people):
-        cached.cache_clear()
+    outcome = _writer_call(dw.edit, kind, record_id, payload.changes, payload.ghus_notes)
+    activity.note(changed=outcome.get("changed"), result=outcome["status"])
+    _lists_read_again()
     return outcome
 
 
@@ -737,132 +765,74 @@ class DirectoryVerification(BaseModel):
     confirm: bool = False
 
 
-_VERIFY_KINDS = {"actors": "actor", "events": "event", "people": "person"}
+_VERIFY_KINDS = {"actors", "events", "people"}
 
 
 @app.post("/api/browse/{kind}/{record_id}/verify")
 def directory_verify(kind: str, record_id: str, payload: DirectoryVerification):
-    """Verify or reject a record from the Ecosystem Directory (re-review, 25 Nov 2026).
-
-    Every verified organization, event and person was parked so the team goes
-    through each one again. The backend's approved writer
-    (decisions.record_directory_verification) appends the decision to the
-    record's verification history; a rejection needs a reason.
-    """
-    entity_type = _VERIFY_KINDS.get(kind)
-    if entity_type is None:
+    """Verify or reject a record from the Ecosystem Directory; a rejection needs a reason."""
+    if kind not in _VERIFY_KINDS:
         raise HTTPException(status_code=404, detail="Only organizations, events and people are verified here.")
     reason = " ".join(payload.rejection_reason.split())
     if not payload.verified and not reason:
         raise HTTPException(status_code=400, detail="Give a reason to reject: it is kept with the record.")
     if payload.confirm is not True:
         raise HTTPException(status_code=400, detail="Confirm the decision first.")
-    bridge = review_admission_bridge()
-    if not bridge.configured:
-        raise HTTPException(status_code=503, detail=(
-            "Verifying isn't set up on this computer: Review's decision writer is not configured."))
-    try:
-        outcome = bridge.apply({
-            "decision_kind": "verify_directory_record", "entity_type": entity_type,
-            "entity_id": record_id, "verified": payload.verified,
-            "rejection_reason": reason[:500] or None, "reviewer": current_user(),
-            "idempotency_key": f"directory:verify:{record_id}:{time.time_ns()}"})
-    except AdmissionBridgeError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    activity.note(result=outcome.get("status"), decision=outcome.get("current_status"),
-                  reason=reason[:500] or None)
-    for cached in (_actors, _events, _people):
-        cached.cache_clear()
+    outcome = _writer_call(dw.verify, record_id, verified=payload.verified, reason=reason[:500])
+    activity.note(result=outcome["status"], decision=outcome["current_status"], reason=reason[:500] or None)
+    _lists_read_again()
     return outcome
 
 
-# ------------------------------------------------- Delete, keep 30 days, restore (Phase 6)
-# GHUS policy (17 Nov 2026): a deleted record disappears from active use at once,
-# waits 30 days under Pending Deletion (Dashboard; restorable), then the
-# scheduled cleanup removes it permanently. The backend's approved writer does
-# every step (decisions.delete_record / restore_record / purge_record).
+class DirectoryPark(BaseModel):
+    reason: str = Field(default="", max_length=500)
+    confirm: bool = False
+
+
+@app.post("/api/browse/{kind}/{record_id}/park")
+def directory_park(kind: str, record_id: str, payload: DirectoryPark):
+    """Park a record from the Ecosystem Directory (14 Dec 2026): kept, marked Parked, for a
+    later decision. The reason is optional and kept with the decision."""
+    if kind not in _VERIFY_KINDS:
+        raise HTTPException(status_code=404, detail="Only organizations, events and people are parked here.")
+    if payload.confirm is not True:
+        raise HTTPException(status_code=400, detail="Confirm the decision first.")
+    reason = " ".join(payload.reason.split())[:500]
+    outcome = _writer_call(dw.park, record_id, reason)
+    activity.note(result=outcome["status"], decision="parked", reason=reason or None)
+    _lists_read_again()
+    return outcome
+
+
 class RecordDeletion(BaseModel):
     reason: str = Field(default="", max_length=500)
     confirm: bool = False
 
 
-def _signed_in_account():
-    from src.identity import current_account
-    me = current_account()
-    if me is None:
-        raise HTTPException(status_code=409, detail="Deleting needs individual accounts (who deleted is recorded).")
-    return me
-
-
-def _deletion_label(entity_type: str, name: str | None) -> str:
-    if entity_type == "person" or not name:
-        return {"person": "A person", "event": "An event", "hub": "A hub"}.get(entity_type, "An organization")
-    return f"'{name}'"
-
-
-def _deletion_call(decision: dict) -> dict:
-    bridge = review_admission_bridge()
-    if not bridge.configured:
-        raise HTTPException(status_code=503, detail=(
-            "Deleting isn't set up on this computer: Review's decision writer is not configured."))
-    try:
-        outcome = bridge.apply(decision)
-    except AdmissionBridgeError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    from backend.accounts_routes import accounts_store
-    accounts_store().forget_hidden()
-    for cached in (_actors, _hubs, _events, _people):
-        cached.cache_clear()
-    return outcome
-
-
 @app.post("/api/browse/{kind}/{record_id}/delete")
 def directory_delete(kind: str, record_id: str, payload: RecordDeletion):
     """Delete a record: hidden at once, restorable for 30 days, then removed for good."""
-    entity_type = _DIRECTORY_EDIT_KINDS.get(kind)
-    if entity_type is None:
+    if kind not in dw.KINDS:
         raise HTTPException(status_code=404, detail="Unknown record type.")
     if payload.confirm is not True:
         raise HTTPException(status_code=400, detail="Confirm the deletion first.")
-    me = _signed_in_account()
-    outcome = _deletion_call({
-        "decision_kind": "delete_record", "entity_type": entity_type, "entity_id": record_id,
-        "reason": " ".join(payload.reason.split())[:500], "user_id": me.user_id, "reviewer": me.full_name,
-        "idempotency_key": f"delete:{entity_type}:{record_id}:{time.time_ns()}"})
-    # The audit history is permanent: a person's name stays out of it (and out of the
-    # owner's notification), so nothing personal outlives the permanent deletion.
-    shown = _deletion_label(entity_type, outcome.get("name"))
-    activity.note(record_name=None if entity_type == "person" else outcome.get("name"),
-                  deletion_id=outcome.get("deletion_id"), purge_after=outcome.get("purge_after"),
+    outcome = _writer_call(dw.delete, kind, record_id, " ".join(payload.reason.split())[:500])
+    # A person's name stays out of the permanent audit history.
+    activity.note(record_name=None if kind == "people" else outcome.get("name"),
+                  deletion_id=outcome["deletion_id"], purge_after=outcome.get("purge_after"),
                   reason=payload.reason.strip() or None)
-    activity.notify_owner(entity_type, record_id, link="deletions", key=f"deleted:{outcome.get('deletion_id')}",
-                          title=f"{shown} you brought in was deleted",
-                          body=f"By {me.full_name}. It can be restored from Pending Deletion "
-                               "(on the Dashboard) for 30 days." + (f" Reason: {payload.reason.strip()[:200]}" if payload.reason.strip() else ""))
+    _lists_read_again()
     return outcome
-
-
-def _deletion_view(d: dict) -> dict:
-    snapshot = d.get("snapshot") or {}
-    row = snapshot.get("row") or {}
-    keep = ("website", "city", "location_city", "country", "description", "title", "event_type", "location",
-            "start_date", "primary_city", "state", "status")
-    return {**{k: d[k] for k in ("deletion_id", "entity_type", "entity_id", "name", "reason", "deleted_at",
-                                 "purge_after", "deleted_by", "days_remaining", "owner")},
-            "details": {k: row[k] for k in keep if row.get(k)}, "links": snapshot.get("links") or {}}
 
 
 @app.get("/api/review/deleted")
 def review_deleted():
-    """Deleted records waiting for permanent removal (Pending Deletion: the Dashboard card and
-    page). Separate from Review Results: a deletion is not a rejection."""
-    from backend.accounts_routes import accounts_store
-    if not _accounts_on():
-        return {"deleted": [], "retention_days": 30}
-    # Each person's own deletions, admins included (personal pages, 23 Nov 2026).
-    me = _signed_in_account()
-    return {"deleted": [_deletion_view(d) for d in accounts_store().deletions()
-                        if d.get("deleted_by_user_id") == me.user_id], "retention_days": 30}
+    """The signed-in person's deleted records waiting for permanent removal (Pending Deletion)."""
+    from src.identity import current_user_id
+    user_id = current_user_id()
+    if not user_id:
+        return {"deleted": [], "retention_days": dw.buttons.KEEP_DELETED_DAYS}
+    return {"deleted": dw.deletions(user_id), "retention_days": dw.buttons.KEEP_DELETED_DAYS}
 
 
 class RestoreRequest(BaseModel):
@@ -871,24 +841,13 @@ class RestoreRequest(BaseModel):
 
 @app.post("/api/review/deleted/{deletion_id}/restore")
 def review_restore_deleted(deletion_id: str, payload: RestoreRequest):
-    """Bring a deleted record back within its 30 days: status, owner, links and history as they were."""
+    """Bring a deleted record back within its 30 days, as it was."""
     if payload.confirm is not True:
         raise HTTPException(status_code=400, detail="Confirm the restore first.")
-    try:
-        deletion_id = str(UUID(deletion_id))
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail="Unknown deletion.") from exc
-    me = _signed_in_account()
-    outcome = _deletion_call({"decision_kind": "restore_record", "deletion_id": deletion_id,
-                              "user_id": me.user_id, "reviewer": me.full_name,
-                              "idempotency_key": f"restore:{deletion_id}"})
-    entity_type = outcome.get("entity_type") or "actor"
-    activity.note(record_type=entity_type, record_id=outcome.get("entity_id"),
-                  record_name=None if entity_type == "person" else outcome.get("name"))
-    activity.notify_owner(entity_type, outcome.get("entity_id"), link="browse",
-                          key=f"restored:{deletion_id}",
-                          title=f"{_deletion_label(entity_type, outcome.get('name'))} you brought in was restored",
-                          body=f"By {me.full_name}.")
+    outcome = _writer_call(dw.restore_deleted, deletion_id)
+    activity.note(record_type=outcome["entity_type"], record_id=outcome["entity_id"],
+                  record_name=None if outcome["entity_type"] == "person" else outcome.get("name"))
+    _lists_read_again()
     return outcome
 
 
@@ -951,16 +910,77 @@ def map_record(job_id):
         raise HTTPException(status_code=404, detail="Unknown map session.")
 
 
+_MAP_SECTORS: tuple[float, list[dict]] | None = None
+
+
+def _map_sectors() -> list[dict]:
+    """The approved sector list for the cards' sector dropdown, kept a minute."""
+    global _MAP_SECTORS
+    now = time.monotonic()
+    if _MAP_SECTORS and now - _MAP_SECTORS[0] < 60:
+        return _MAP_SECTORS[1]
+    try:
+        sectors = map_writes.sectors()
+    except Exception:
+        logger.warning("Could not read the sector list for the map cards", exc_info=True)
+        return []
+    _MAP_SECTORS = (now, sectors)
+    return sectors
+
+
+def _clear_map_sectors() -> None:
+    global _MAP_SECTORS
+    _MAP_SECTORS = None
+
+
+def sector_picks(entities: dict, request: str, sectors: list[dict]) -> None:
+    """Each card not yet saved gets `_sector_pick` (11 Dec 2026): the sector the platform
+    suggests, shown on the card for the person to confirm or change at Verify. When no
+    listed sector fits, the sector the research named is offered as a new sector, with
+    the one-line definition the research drafted (empty when it drafted none). Only the
+    card's own sector is suggested (14 Dec 2026): when the research named none, nothing
+    is suggested; the map's other cards or its request are not a guess worth showing."""
+    for cards in (entities or {}).values():
+        for e in cards or []:
+            if (e.get("_db_save") or {}).get("outcome") not in (None, "not_saved"):
+                e.pop("_sector_pick", None)
+                continue
+            named = " ".join(str(e.get("sector") or "").split()).split(";")[0].strip()
+            drafted = " ".join(str(e.get("sector_definition") or "").split())
+            listed = {s["label"].casefold() for s in sectors}
+            unknown = not named or named.casefold() in ("not found", "none", "n/a", "unknown")
+            if drafted and not unknown and named.casefold() not in listed:
+                # The research found no listed sector for its main work and drafted one.
+                e["_sector_pick"] = {"sector": "", "new": {"name": named[:60], "definition": drafted[:400]}}
+                continue
+            pick = map_save._named_sector(e.get("sector"), sectors, first=True) if sectors else ""
+            if pick or unknown:
+                e["_sector_pick"] = {"sector": pick}
+            else:
+                e["_sector_pick"] = {"sector": "", "new": {"name": named[:60], "definition": drafted[:400]}}
+
+
 def public_map(job_id):
     record = map_record(job_id)
-    actors = ((record["result"] or {}).get("entities") or {}).get("actor", [])
+    entities = (record["result"] or {}).get("entities") or {}
+    actors = entities.get("actor", [])
     for actor in actors:
         if actor.get("actor_type") in LEGACY_CATEGORIES:
             actor["actor_type"] = LEGACY_CATEGORIES[actor["actor_type"]]
         actor.setdefault("category_type", NOT_CLASSIFIED)
     mark_possible_duplicates(actors)
-    return {k: record[k] for k in ("id", "status", "stage", "description", "result", "error",
-                                   "cost", "messages", "plan", "created", "updated")}
+    out = {k: record[k] for k in ("id", "status", "stage", "description", "result", "error",
+                                  "cost", "messages", "plan", "created", "updated")}
+    # A plan written as code in a map saved before 14 Dec is shown as its summary (15 Dec 2026).
+    out["messages"] = [{**m, "content": readable_reply(m.get("content") or "")}
+                       if m.get("role") == "assistant" else m for m in out["messages"] or []]
+    if entities:
+        sectors = _map_sectors()
+        sector_picks(entities, record.get("description") or "", sectors)
+        # The cards' sector dropdown: approved sectors with their definitions.
+        out["result"] = {**out["result"], "sector_list": [
+            {"name": s["label"], "definition": s.get("definition") or ""} for s in sectors]}
+    return out
 
 
 @app.post("/api/map/session")
@@ -1011,11 +1031,12 @@ def dashboard_directory_activity(days: int = Query(30, ge=1, le=366)):
     sign-in exists nobody is known, so the list is empty and says so.
     """
     from src.dashboard import directory_activity
-    who = current_user()
-    if who == NO_SIGN_IN_YET:
+    from src.identity import current_user_id
+    me = current_user_id()
+    if not me:
         return {"activity": [], "signed_in": False}
     try:
-        return {"activity": directory_activity(who, days=days), "signed_in": True}
+        return {"activity": directory_activity(me, days=days), "signed_in": True}
     except Exception:
         logger.exception("Dashboard directory activity failed")
         raise HTTPException(503, "The Directory activity could not be read right now.")
@@ -1035,17 +1056,25 @@ def dashboard_start():
 @app.get("/api/dashboard/spending")
 def dashboard_spending():
     """Every month's request spending and the maps run on this computer. For the admin."""
-    from src.dashboard import spending_by_month
+    from src.dashboard import NOT_COUNTED_YET, spending_by_month
     try:
         months = spending_by_month()
     except Exception:
         logger.exception("Dashboard spending failed")
         raise HTTPException(503, "Spending could not be read right now.")
-    maps: dict[str, float] = {}
-    for m in map_store().recent():
-        month = time.strftime("%Y-%m", time.localtime(m["created"]))
-        maps[month] = round(maps.get(month, 0.0) + float(m.get("spent_usd") or 0), 4)
-    return {"months": months, "maps_on_this_computer": maps}
+    return {"months": months, "not_counted": list(NOT_COUNTED_YET)}
+
+
+@app.get("/api/dashboard/my-spending")
+def dashboard_my_spending():
+    """The signed-in person's spending this month, every AI call (decision 8, 8 Dec 2026)."""
+    from src.dashboard import my_spending
+    from src.identity import current_user_id
+    try:
+        return {"signed_in": bool(current_user_id()), **my_spending(current_user_id())}
+    except Exception:
+        logger.exception("Dashboard spending failed")
+        raise HTTPException(503, "Spending could not be read right now.")
 
 
 def require_research():
@@ -1337,6 +1366,12 @@ class SavePick(BaseModel):
     website: str | None = None
     kind: Literal["actor", "person", "event"] = "actor"
     sector: str = ""
+    # A sector not on the list, added by the person on the card (11 Dec 2026): `sector`
+    # is its name, this its one-line definition. Saving adds it to the list, approved.
+    new_sector_definition: str | None = None
+    # The person confirmed the sector on the card (14 Dec 2026): an empty `sector` then
+    # means "no sector for now", never a sector the server picks.
+    sector_confirmed: bool = False
 
 
 class SaveRequest(BaseModel):
@@ -1345,16 +1380,17 @@ class SaveRequest(BaseModel):
     attest: bool = False
 
 
-def _save_picks(job_id: str, records: list[SavePick], service=None):
+def _save_picks(job_id: str, records: list[SavePick]):
     """The verified cards a save names, as (kind, entity, sector). A card sent with no
-    sector gets one without a question (one-click Verify, 23 Nov 2026)."""
+    sector gets one without a question (one-click Verify, 23 Nov 2026), from the new
+    database's sector list."""
     if not records:
         raise HTTPException(status_code=400, detail="Verify at least one result first.")
     if len(records) > 50:
         raise HTTPException(status_code=400, detail="Save at most 50 results at a time.")
     record = map_record(job_id)
     entities = ((record["result"] or {}).get("entities") or {})
-    sectors = ((service.vocabularies() if service else {}).get("sectors") or [])
+    sectors = map_writes.sectors()
     picks = []
     for pick in records:
         found = [e for e in entities.get(pick.kind) or []
@@ -1362,62 +1398,127 @@ def _save_picks(job_id: str, records: list[SavePick], service=None):
                  and (e.get("website") or "") == (pick.website or "")]
         if len(found) != 1:
             raise HTTPException(status_code=404, detail=f"{pick.name} is no longer in this map.")
-        sector = pick.sector.strip() or map_save.auto_sector(
-            found[0], entities, record.get("description") or "", sectors)
-        picks.append((pick.kind, found[0], sector))
+        if pick.new_sector_definition is not None:
+            if not pick.sector.strip():
+                raise HTTPException(status_code=400, detail=f"Give the new sector for {pick.name} a name.")
+            sector = pick.sector.strip()
+        else:
+            sector = pick.sector.strip() or ("" if pick.sector_confirmed else map_save.auto_sector(
+                found[0], entities, record.get("description") or "", sectors))
+        # Every other sector the card was found under goes with it, and a card merged
+        # from copies keeps each copy's primary sector as a primary (8 Dec 2026).
+        others = [s for s in map_save.named_sectors(found[0].get("sector"), sectors) if s != sector]
+        extra = {"_other_sectors": others} if others else {}
+        if found[0].get("_primary_sectors"):
+            extra["_primary_sectors"] = map_save.named_sectors(
+                "; ".join(found[0]["_primary_sectors"]), sectors)
+        entity = {**found[0], **extra} if extra else found[0]
+        if pick.new_sector_definition is not None:
+            picks.append((pick.kind, entity, sector, pick.new_sector_definition))
+        else:
+            picks.append((pick.kind, entity, sector))
     return picks
 
 
-def _save_service():
-    from backend.datafeed_routes import datafeed_service
-    service = datafeed_service()
-    if not service.bridge.configured:
-        raise HTTPException(status_code=503, detail=(
-            "Saving to the database isn't set up on this computer yet: "
-            "DATAFEED_DATABASE_URL is missing from .env."))
-    return service
+# 8 Dec 2026: on the new database a map's verified cards are saved by the writer
+# (src/map_writes -> writer/save), no longer through the Data Feed and the backend's
+# staging and admission.
+from src import map_writes  # noqa: E402
 
 
 @app.post("/api/map/{job_id}/save-check")
 def map_save_check(job_id: str, payload: SaveRequest):
     """Free and writes nothing: what saving each verified card would do."""
-    service = _save_service()
-    picks = _save_picks(job_id, payload.records, service)
-    try:
-        return {"records": map_save.check(service, picks)}
-    except DataFeedError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+    picks = _save_picks(job_id, payload.records)
+    return {"records": map_writes.check(picks)}
 
 
 @app.post("/api/map/{job_id}/save")
 def map_save_verified(job_id: str, payload: SaveRequest):
-    """Verify -> the database, through the Data Feed and the backend's admission
-    (28 Oct 2026). New organizations are added Verified; the rest wait in Review
-    Results. Who verified is the current user (no typed name; accounts will fill it)."""
-    uploader = current_user()
+    """Verify -> the new database, one transaction per card in the writer. New records
+    are added Verified; a record already there has its empty fields filled and the map's
+    sector added; a possible duplicate waits in Review. Who saved is the signed-in account."""
     if payload.attest is not True:
         raise HTTPException(status_code=400, detail="Confirm that you're authorized GHUS staff and checked the sources.")
     record = map_record(job_id)
-    service = _save_service()
-    picks = _save_picks(job_id, payload.records, service)
+    picks = _save_picks(job_id, payload.records)
     try:
-        results = map_save.save(service, picks, uploader=uploader,
-                                map_name=record["description"] or "untitled map")
-    except DataFeedError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        results = map_writes.save(picks, map_id=job_id, map_name=record["description"] or "untitled map")
+    except WriterError as exc:
+        raise HTTPException(status_code=dw.http_status(exc), detail=str(exc)) from exc
+    if any(len(p) > 3 for p in picks):
+        _clear_map_sectors()                    # a new sector is on the list now
     _directory_changed()
+    uploader = current_user()
     when = time.time()
     def change(result, workflow):
         for pick, outcome in zip(payload.records, results):
             review.mark_saved(result, workflow, pick.name, pick.website, pick.kind,
                               {"outcome": outcome["outcome"], "reason": outcome["reason"],
-                               "by": uploader, "at": when})
+                               "by": uploader, "at": when,
+                               **({"record_id": outcome["record_id"]} if outcome.get("record_id") else {}),
+                               **{k: outcome[k] for k in ("saved_as", "sector") if k in outcome}})
         return result, workflow
     try:
         map_store().edit_result(job_id, change)
     except MapStopped as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     return {**public_map(job_id), "saved": results}
+
+
+class SavedSector(BaseModel):
+    name: str
+    website: str | None = None
+    kind: Literal["actor", "person", "event"] = "actor"
+    sector: str = ""
+    new_sector_definition: str | None = None     # a new sector typed on the card's Edit
+
+
+_SAVED_KIND = {"actor": "actors", "event": "events", "person": "people"}
+
+
+@app.post("/api/map/{job_id}/saved-sector")
+def map_saved_sector(job_id: str, payload: SavedSector):
+    """Change the sector of a record this map just added (11 Dec 2026): the card's Edit
+    after Verify. Through the Directory's own Edit (the writer, logged with the account);
+    only a sector on the list, and only for a record the map added, never one that was
+    already in the Directory."""
+    record = map_record(job_id)
+    entities = ((record["result"] or {}).get("entities") or {})
+    found = [e for e in entities.get(payload.kind) or []
+             if (e.get("full_name") if payload.kind == "person" else e.get("name")) == payload.name
+             and (e.get("website") or "") == (payload.website or "")]
+    if len(found) != 1:
+        raise HTTPException(status_code=404, detail=f"{payload.name} is no longer in this map.")
+    saved = found[0].get("_db_save") or {}
+    if saved.get("outcome") != "directory" or saved.get("saved_as") != "new" or not saved.get("record_id"):
+        raise HTTPException(status_code=400, detail="Only a record this map added can have its sector "
+                                                    "changed here; change others under Edit in the Directory.")
+    from writer.save import set_sector
+    done = _writer_call(dw._run, set_sector, saved["record_id"],
+                        payload.sector.strip() or None, payload.new_sector_definition)
+    if done.get("sector_new"):
+        _clear_map_sectors()                    # a new sector is on the list now
+    _lists_read_again()
+    _directory_changed()
+    note = " ".join(n for n in (
+        f"New sector added to the list: {done['sector_new']}." if done.get("sector_new") else "",
+        map_writes.close_sector_note(done["sector_typed"], done["sector"]) if done.get("sector_typed") else "",
+        f"{done['sector_removed']} was removed from the sector list: nothing else uses it."
+        if done.get("sector_removed") else "") if n)
+    if done.get("sector_removed"):
+        _clear_map_sectors()                    # a sector left the list
+    def change(result, workflow):
+        return review.mark_saved(result, workflow, payload.name, payload.website, payload.kind,
+                                 {**saved, "sector": done["sector"],
+                                  "reason": note or ("" if re.search(r"New sector added|is close to|was removed from the sector list",
+                                                                     saved.get("reason") or "")
+                                                     else saved.get("reason") or "")})
+    try:
+        map_store().edit_result(job_id, change)
+    except MapStopped as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return public_map(job_id)
 
 
 class BudgetExtensionRequest(BaseModel):
@@ -1608,6 +1709,8 @@ def _sync_review_candidates(*, force: bool = False):
     that a stale or forced refresh runs in the background and Review answers at
     once from its local copy (see review_sync_running()).
     """
+    if on_new_database():
+        return []
     target = review_store()
     store_key = str(target.path.resolve())
     now = time.monotonic()
@@ -1623,6 +1726,8 @@ def _sync_review_candidates(*, force: bool = False):
 
 def _sync_review_candidates_now(*, force: bool = False):
     global _review_sync_last, _review_sync_warnings, _review_sync_store_key
+    if on_new_database():
+        return []
     target = review_store()
     store_key = str(target.path.resolve())
     now = time.monotonic()
@@ -1709,6 +1814,22 @@ def _raise_review_error(exc: Exception):
     ) from exc
 
 
+def _new_review(call, *args, **kwargs):
+    """A Review button on the new database: the writer's refusals as the page reads them."""
+    from writer import WriterError as _WriterError
+    try:
+        outcome = call(review_store(), *args, **kwargs)
+        _directory_changed()                    # a decision can add or change a record
+        return outcome
+    except _WriterError as exc:
+        from src.directory_writes import http_status
+        raise HTTPException(status_code=http_status(exc), detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _raise_review_error(exc)
+
+
 class ReviewUpdateRequest(BaseModel):
     fields: dict
 
@@ -1788,7 +1909,7 @@ def review_subscriptions():
     subscription is a GHUS request, and until the scheduler contract is built
     the Review screen only reports what exists.
     """
-    source = review_postgres_source()
+    source = None if on_new_database() else review_postgres_source()
     if source is None:
         return {"subscriptions": [], "configured": False}
     try:
@@ -1818,6 +1939,11 @@ def _fallback_sectors() -> list[dict]:
 def review_sectors():
     """The sector dropdown's options: the database list, so sectors added in
     Review appear at once. Falls back to the configured list without one."""
+    if on_new_database():
+        from src.review import directory_review
+        sectors = directory_review.sectors()
+        register_sector_codes(s["code"] for s in sectors)
+        return {"sectors": sectors, "can_create": False}
     source = review_postgres_source()
     sectors = []
     if source is not None:
@@ -1834,6 +1960,9 @@ def review_sectors():
 def review_create_sector(body: SectorCreate):
     """Add a sector a real actor needs. Written by the GHUS backend (the
     approved canonical writer), never by this app."""
+    if on_new_database():
+        raise HTTPException(status_code=503, detail=(
+            "On the new database a sector is added to the sector list by an admin, not from Review."))
     bridge = review_admission_bridge()
     if not bridge.configured:
         raise HTTPException(status_code=503, detail=(
@@ -1847,9 +1976,31 @@ def review_create_sector(body: SectorCreate):
     return outcome
 
 
+class HubDecisionRequest(BaseModel):
+    approve: bool
+    confirmed: bool = False
+    name: str | None = Field(default=None, max_length=200)
+    radius_miles: float | None = None
+    members: list[str] = Field(default_factory=list, max_length=500)
+    reason: str | None = Field(default=None, max_length=500)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+@app.post("/api/review/hub-proposals/{proposed_hub_id}/decision")
+def review_hub_decision(proposed_hub_id: str, payload: HubDecisionRequest):
+    """Approve a proposed hub (its name, radius and the members ticked) or reject it.
+    New database only: on the old platform hub proposals were read-only."""
+    if not on_new_database():
+        raise HTTPException(status_code=409, detail="Hub proposals are decided on the new database only.")
+    from src.review import directory_review
+    return _new_review(directory_review.decide_hub, proposed_hub_id, **payload.model_dump())
+
+
 @app.get("/api/review/hub-proposals")
 def review_hub_proposals():
     """Open Phase 7 hub proposals. Read-only: detection never creates a hub."""
+    if on_new_database():
+        return {"proposals": review_store().hub_proposals(), "configured": True}
     source = review_postgres_source()
     if source is None:
         return {"proposals": [], "configured": False}
@@ -1886,7 +2037,7 @@ def review_candidates(status: str = Query("pending_review"),
         # The database is being read in the background: the page asks again.
         result["syncing"] = review_sync_running()
         result["demo_banner"] = _demo_banner()
-        result["admission_configured"] = review_admission_bridge().configured
+        result["admission_configured"] = on_new_database() or review_admission_bridge().configured
         result["candidates"] = [_list_view(c) for c in result.get("candidates") or []]
         return result
     except Exception as exc:
@@ -1938,7 +2089,7 @@ def _flag_deleted_matches(item: dict) -> dict:
     knows before choosing; the backend refuses a merge into it until it is restored.
     Never breaks the page: without accounts, or if deletions cannot be read, nothing is added."""
     matches = (item or {}).get("top_matches") or []
-    if not matches or not _accounts_on():
+    if not matches or not _accounts_on() or on_new_database():   # the new store says it itself
         return item
     try:
         from backend.accounts_routes import accounts_store
@@ -1959,6 +2110,9 @@ def _flag_deleted_matches(item: dict) -> dict:
 
 @app.patch("/api/review/candidates/{candidate_id}")
 def review_candidate_update(candidate_id: str, payload: ReviewUpdateRequest):
+    if on_new_database():
+        from src.review import directory_review
+        return _new_review(directory_review.update, candidate_id, payload.fields)
     try:
         return review_store().update(candidate_id, payload.fields)
     except Exception as exc:
@@ -1968,6 +2122,11 @@ def review_candidate_update(candidate_id: str, payload: ReviewUpdateRequest):
 @app.post("/api/review/candidates/{candidate_id}/approve")
 def review_candidate_approve(candidate_id: str, payload: ReviewDecisionRequest):
     activity.note(decision="approve")
+    if on_new_database():
+        from src.review import directory_review
+        return _new_review(directory_review.decide, candidate_id, decision_kind="new",
+                           notes=payload.notes, edited_payload=payload.edited_payload,
+                           confirmed=payload.confirmed)
     try:
         return review_store().approve(
             candidate_id, reviewer=current_user(),
@@ -1981,6 +2140,11 @@ def review_candidate_approve(candidate_id: str, payload: ReviewDecisionRequest):
 @app.post("/api/review/candidates/{candidate_id}/reject")
 def review_candidate_reject(candidate_id: str, payload: ReviewRejectionRequest):
     activity.note(decision="reject", reason=payload.rejection_reason)
+    if on_new_database():
+        from src.review import directory_review
+        return _new_review(directory_review.decide, candidate_id, decision_kind="reject",
+                           rejection_reason=payload.rejection_reason, notes=payload.notes,
+                           confirmed=payload.confirmed)
     try:
         return review_store().reject(
             candidate_id, reviewer=current_user(),
@@ -2022,6 +2186,10 @@ def _attribute_review(store, candidate_id: str, decision_kind: str, outcome: dic
 
 @app.post("/api/review/candidates/{candidate_id}/decision")
 def review_candidate_decision(candidate_id: str, payload: ReviewAdmissionRequest):
+    if on_new_database():
+        from src.review import directory_review
+        activity.note(decision=payload.decision_kind)
+        return _new_review(directory_review.decide, candidate_id, **payload.model_dump(exclude={"reviewer"}))
     store = review_store()
     try:
         decision = store.admission_request(
@@ -2040,6 +2208,12 @@ def review_candidate_decision(candidate_id: str, payload: ReviewAdmissionRequest
             confirmed=payload.confirmed,
             ghus_notes=payload.ghus_notes,
         )
+        if decision.get("new_database"):
+            # Through the writer (writer.review): the card, the record and the decision
+            # in one transaction. Owner notifications come with the accounts move.
+            store.apply(decision)
+            _directory_changed()
+            return store.get(candidate_id)
         if decision.get("local_only"):
             # An actor update's card: what it wrote is already on the map.
             # The acknowledgement is kept in Review's own log; nothing is sent.
@@ -2079,6 +2253,10 @@ def review_candidate_change(candidate_id: str, review_item_id: str, payload: Rev
     confirm or refuse a proposed link or hub. Applied by the backend's approved
     writer: the current-fact pointer moves, both facts stay in the history.
     """
+    if on_new_database():
+        # An organization's update profile does not exist on the new database: each
+        # change is its own card (New value), decided with the card's own buttons.
+        raise HTTPException(status_code=404, detail="Unknown change.")
     store = review_store()
     try:
         UUID(review_item_id)
@@ -2160,6 +2338,17 @@ def _own_requests(payload):
     dict: the cached list is shared and never changed."""
     if not isinstance(payload, dict):
         return payload
+    if on_new_database():
+        # Each request and check names its owner on the new database (request.owner_user_id).
+        from src.identity import current_user_id
+        me = current_user_id()
+
+        def mine(rows):
+            return [r for r in rows or [] if not me or r.get("owner_user_id") in (None, me)]
+        out = {**payload, "requests": mine(payload.get("requests"))}
+        if "one_time" in payload:
+            out["one_time"] = mine(payload.get("one_time"))
+        return out
     out = {**payload, "requests": personal.keep(payload.get("requests") or [], "request",
                                                 key="subscription_id")}
     if "one_time" in payload:
@@ -2179,7 +2368,8 @@ def discovery_preview(draft: DiscoveryDraft):
 
 @app.post("/api/discovery/requests")
 def discovery_create(draft: DiscoveryDraft):
-    answer = _discovery_call(discovery_bridge().create, _as_requester(draft))
+    answer = _discovery_call(lambda body: discovery_bridge().create(body, **_request_owner()),
+                             _as_requester(draft))
     created = activity.subscription_id(answer)
     activity.claim("request", created, "requested")
     activity.note(entity_type="request", entity_id=created, request_kind="discovery")
@@ -2195,7 +2385,8 @@ def discovery_run_now(subscription_id: str):
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="unknown request") from exc
     # One run at a time per person (12 Nov 2026): who pressed it is the sign-in.
-    answer = _discovery_call(lambda sid: discovery_bridge().run_now(sid, user=current_user()),
+    answer = _discovery_call(lambda sid: discovery_bridge().run_now(sid, user=current_user(),
+                                                                      **_request_owner()),
                              subscription_id)
     # Its cost goes to whoever pressed it (accounts Phase 5; nothing without accounts).
     activity.record_usage("run_now", f"{subscription_id}:{time.time_ns()}", trigger="run_now",
@@ -2214,7 +2405,8 @@ def discovery_end_date(subscription_id: str, change: EndDateChange):
         UUID(subscription_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="unknown request") from exc
-    return _discovery_call(discovery_bridge().set_end_date, subscription_id, change.end_date)
+    return _discovery_call(lambda sid, end: discovery_bridge().set_end_date(
+        sid, end, **_request_owner()), subscription_id, change.end_date)
 
 
 # ------------------------------------------------------- specific actor updates
@@ -2245,6 +2437,10 @@ def discovery_actor_search(q: str = Query("", max_length=120),
 
     ``everyone`` includes actors with no website, which an update cannot read.
     """
+    if on_new_database():
+        from src.discovery.directory_search import search_organizations
+        return search_organizations(q, sector=sector, category=category, state=state,
+                                    updatable_only=not everyone, limit=limit)
     source = review_postgres_source()
     if source is None:
         raise HTTPException(status_code=503, detail="Organization search is not available on this instance.")
@@ -2275,7 +2471,17 @@ def discovery_actor_plan(actor_id: str, payload: ActorUpdateRequest):
 def discovery_actor_check(actor_id: str, payload: ActorUpdateRequest):
     """Read the actor's own pages once (capped) and compare. Writes nothing."""
     answer = _actor_update_call(actor_id, "check", payload)
-    if isinstance(answer, dict) and answer.get("check_id"):
+    if isinstance(answer, dict) and answer.get("check_id") and on_new_database():
+        # Decision 8: every AI call in usage; applying the check links this row to its run.
+        from src import usage_ledger
+        from src.identity import current_user_id
+        cost = answer.get("cost_usd")
+        usage_ledger.record("Record check", user_id=current_user_id(),
+                            cost_usd=float(cost) if cost is not None else None,
+                            cost_basis="check_result" if cost is not None else "unknown",
+                            reference=answer["check_id"], model=answer.get("model"),
+                            detail={"record_id": actor_id, "name": answer.get("actor", {}).get("name")})
+    elif isinstance(answer, dict) and answer.get("check_id"):
         cost = answer.get("cost_usd")
         activity.record_usage("actor_check", answer["check_id"],
                               cost_usd=float(cost) if cost is not None else None,
@@ -2284,12 +2490,51 @@ def discovery_actor_check(actor_id: str, payload: ActorUpdateRequest):
     return answer
 
 
+class CheckDecision(BaseModel):
+    """A Deep Pull decided in Review as one record (7 Dec 2026): who decided, and
+    the boxes they edited ({box: text, a list of lines, or null to leave it out})."""
+    reviewer: str | None = Field(default=None, max_length=254)
+    edits: dict[str, str | list[str] | None] | None = Field(default=None, max_length=20)
+    reason: str = Field(default="", max_length=1000)
+
+
 @app.post("/api/discovery/actor-checks/{check_id}/apply")
-def discovery_actor_apply(check_id: str):
+def discovery_actor_apply(check_id: str, decision: CheckDecision | None = Body(default=None)):
     """Write what a check found, through the backend's approved fact writer."""
     if not re.fullmatch(r"[0-9a-f]{32}", check_id or ""):
         raise HTTPException(status_code=404, detail="unknown check")
-    return _discovery_call(discovery_bridge().apply_update, check_id)
+    mine = {}
+    if on_new_database():
+        # The cards it raises go to the Review page of whoever writes it.
+        from src.identity import current_user_id
+        mine = {"owner": current_user_id()}
+    if decision is None or not (decision.edits or decision.reviewer):
+        return _discovery_call(lambda: discovery_bridge().apply_update(check_id, **mine))
+    if decision.edits and not (decision.reviewer or "").strip():
+        raise HTTPException(status_code=422, detail="An edited Deep Pull needs the reviewer.")
+    return _discovery_call(lambda: discovery_bridge().apply_update(
+        check_id, decision.edits, (decision.reviewer or "").strip() or None, **mine))
+
+
+@app.post("/api/discovery/actor-checks/{check_id}/reject")
+def discovery_actor_reject(check_id: str, decision: CheckDecision):
+    """Reject a Deep Pull in Review: nothing of it is written."""
+    if not re.fullmatch(r"[0-9a-f]{32}", check_id or ""):
+        raise HTTPException(status_code=404, detail="unknown check")
+    if not (decision.reviewer or "").strip():
+        raise HTTPException(status_code=422, detail="A rejection needs the reviewer.")
+    return _discovery_call(discovery_bridge().reject_update, check_id,
+                           decision.reviewer.strip(), decision.reason)
+
+
+@app.get("/api/discovery/actors/{actor_id}/deep-pull")
+def discovery_actor_deep_pending(actor_id: str):
+    """The organization's Deep Pull waiting for a decision in Review, if any."""
+    try:
+        UUID(actor_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="unknown organization") from exc
+    return _discovery_call(discovery_bridge().pending_deep_pull, actor_id)
 
 
 # ------------------------------------------------------- actor update requests
@@ -2343,11 +2588,21 @@ def discovery_update_request_plan(draft: UpdateRequestDraft):
 
 @app.post("/api/discovery/update-requests")
 def discovery_update_request_create(draft: UpdateRequestDraft):
-    answer = _discovery_call(discovery_bridge().create_update_request, _as_requester(draft))
+    answer = _discovery_call(lambda body: discovery_bridge().create_update_request(
+        body, **_request_owner()), _as_requester(draft))
     created = activity.subscription_id(answer)
     activity.claim("request", created, "requested")
     activity.note(entity_type="request", entity_id=created, request_kind="actor_update")
     return answer
+
+
+def _request_owner() -> dict:
+    """On the new database a request names the account that asked (request.owner_user_id):
+    only that person sees and changes it. Nothing on the old tables."""
+    if not on_new_database():
+        return {}
+    from src.identity import current_user_id
+    return {"owner": current_user_id()}
 
 
 def _as_requester(draft) -> dict:
@@ -2368,14 +2623,16 @@ def discovery_update_request_change(subscription_id: str, action: str):
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="unknown request") from exc
     if action == "run":
-        answer = _discovery_call(lambda sid: discovery_bridge().run_now(sid, user=current_user()),
+        answer = _discovery_call(lambda sid: discovery_bridge().run_now(sid, user=current_user(),
+                                                                      **_request_owner()),
                                  subscription_id)
         activity.record_usage("run_now", f"{subscription_id}:{time.time_ns()}", trigger="run_now",
                               detail={"subscription_id": subscription_id})
         return answer
     if action not in ("pause", "resume", "cancel"):
         raise HTTPException(status_code=404, detail="unknown action")
-    return _discovery_call(discovery_bridge().change_update_request, subscription_id, action)
+    return _discovery_call(lambda sid, act: discovery_bridge().change_update_request(
+        sid, act, **_request_owner()), subscription_id, action)
 
 
 @app.post("/api/discovery/requests/{subscription_id}/{action}")
@@ -2386,12 +2643,17 @@ def discovery_change(subscription_id: str, action: str):
         UUID(subscription_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="unknown request") from exc
-    return _discovery_call(discovery_bridge().change, subscription_id, action)
+    return _discovery_call(lambda sid, act: discovery_bridge().change(
+        sid, act, **_request_owner()), subscription_id, action)
 
 
 @app.post("/api/review/candidates/{candidate_id}/review-item-decision")
 def review_item_decision(candidate_id: str, payload: ReviewItemDecisionRequest):
     """Resolve a V2 location or relationship review item through GHUS."""
+    if on_new_database():
+        from src.review import directory_review
+        return _new_review(directory_review.decide_item, candidate_id,
+                           **payload.model_dump(exclude={"reviewer"}))
     store = review_store()
     try:
         request = store.review_item_decision_request(
@@ -2409,6 +2671,11 @@ def review_category_decisions(payload: ReviewCategoryRequest):
     # The items are named in the body: each must be this person's (personal pages).
     if not all(personal.may_open_candidate(cid) for cid in payload.candidate_ids):
         raise HTTPException(status_code=404, detail="Not found.")
+    if on_new_database():
+        from src.review import directory_review
+        return _new_review(directory_review.confirm_categories, payload.candidate_ids,
+                           categories=payload.categories, notes=payload.notes,
+                           confirmed=payload.confirmed)
     store = review_store()
     try:
         request = store.category_decision_request(

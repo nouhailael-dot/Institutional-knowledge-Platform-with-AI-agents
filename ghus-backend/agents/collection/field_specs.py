@@ -137,7 +137,9 @@ SPECS: tuple[FieldSpec, ...] = (
         "international_connection", "International / Africa / Morocco Connection",
         "A named partner, office, programme, project or member outside the United States "
         "that a page states this organisation has - Africa and Morocco first. Name the "
-        "country and the partner or programme.",
+        "country, the partner, the relationship type (partnership, office, project, "
+        "programme, member, grant made abroad), the programme or project name when there "
+        "is one, one sentence on what it does, and its dates when stated.",
         excludes="international students, a global client list without names, a "
                  "translated website, or the word 'global' in its slogan.",
         example='"Partnership with the University of Nairobi on drip irrigation trials (Kenya)."',
@@ -155,6 +157,118 @@ SPECS: tuple[FieldSpec, ...] = (
         example='"Signed a research agreement with UM6P on phosphate-based fertilizers (2025)."',
         page_hints=("partners", "international", "africa", "morocco", "news"),
         searches=('{name} UM6P OR "Mohammed VI Polytechnic" OR "OCP Group" OR OCP Morocco',),
+    ),
+    # 16 Dec 2026 (GHUS): every approved field of an organization is read, not a short
+    # list. Each is asked in the approved definition's words (``approved_criteria``);
+    # these are the built-in words used only where the document gives none.
+    FieldSpec(
+        "current_activities", "Current Activities",
+        "What it is actively doing on the topic: each named project, initiative, programme "
+        "or service, with its name, kind, a one-sentence description, partners, funder when "
+        "stated, and start and end dates (end 'ongoing' when it runs now). Projects "
+        "completed in the last three years are kept. It is the one field for projects in "
+        "every category.",
+        excludes="mission statements, plans not yet started, or unnamed 'projects'.",
+        example='"WaterSense Pilot (project): tests soil-moisture irrigation control on 40 '
+                'farms; partners: USDA ARS; start 2024; end ongoing."',
+        page_hints=("projects", "programs", "programmes", "initiatives", "research",
+                    "services", "what-we-do"),
+        searches=('{name} {topic} project OR program OR initiative',),
+        entries=True,
+    ),
+    FieldSpec(
+        "primary_technical_focus", "Technical Focus",
+        "The technical or scientific subjects it works on, in a few precise words, narrower "
+        "than its sector. For a research centre, its research focus on the topic.",
+        excludes="slogans, the sector name alone, or a list of everything it does.",
+        example='"membrane desalination of brackish groundwater"',
+        page_hints=_ABOUT + ("research", "focus-areas", "expertise", "what-we-do"),
+        # 16 Dec 2026 (Ismail): searched further when its own pages do not say it; about
+        # $0.02 per empty field, worth it for a field GHUS matches on. Off-site answers
+        # still need a quote on a page that names the organization.
+        searches=('{name} research focus OR technology {topic}',),
+    ),
+    FieldSpec(
+        "technical_approach", "Technical Approach",
+        "How it does its technical work: the methods, technologies, equipment, facilities "
+        "and platforms its pages name, in one or two sentences.",
+        excludes="marketing claims ('cutting-edge', 'AI-powered' without saying what it "
+                 "does) or goals.",
+        page_hints=("technology", "capabilities", "facilities", "methods", "research",
+                    "how-it-works"),
+        # 16 Dec 2026 (Ismail): searched further when its own pages do not say it; about
+        # $0.02 per empty field, worth it for a field GHUS matches on. Off-site answers
+        # still need a quote on a page that names the organization.
+        searches=('{name} technology OR methods OR facilities',),
+    ),
+    FieldSpec(
+        "alternate_names", "Other Names",
+        "Every other name that refers to this organisation and only to it: its acronym, "
+        "short names it uses for itself, former names, its legal name when different.",
+        excludes="its parent's name, names of its programmes or products, or spelling "
+                 "variants of its name.",
+        page_hints=_ABOUT,
+        # 16 Dec 2026 (Ismail): searched further when its own pages do not say it; about
+        # $0.02 per empty field, worth it for a field GHUS matches on. Off-site answers
+        # still need a quote on a page that names the organization.
+        searches=('"{name}" acronym OR "formerly" OR "also known as"',),
+    ),
+    FieldSpec(
+        "additional_sectors", "Other Sectors",
+        "Up to two more sectors it substantially works in (a programme, product line or "
+        "department in it), most important first, never its primary sector. GHUS's own sectors "
+        "first; a field none of them covers may be suggested as a new sector with a one-line "
+        "definition, for GHUS review to add to the list.",
+        excludes="a field it mentions once or touches through a single project.",
+        page_hints=_ABOUT + ("what-we-do", "programs", "research"),
+        # 16 Dec 2026 (Ismail): searched further when its own pages do not say it; about
+        # $0.02 per empty field, worth it for a field GHUS matches on. Off-site answers
+        # still need a quote on a page that names the organization.
+        searches=('{name} divisions OR programs OR business segments',),
+    ),
+    # 16 Dec 2026 (Nouhaila): the field list comes from the agreed fields file
+    # (writer.boxes.agreed_boxes), so every agreed field read from pages has a spec. The
+    # file's definition is what the model reads (``approved_criteria``); these words are
+    # used only where the file gives none.
+    FieldSpec(
+        "description", "Description",
+        "What the organization is and its overall purpose, in 2 to 3 factual sentences in "
+        "the third person, taken from its own account of itself.",
+        excludes="slogans, praise, or a description of its parent or a partner.",
+        page_hints=_ABOUT,
+        sought=False,
+    ),
+    FieldSpec(
+        "parent_name", "Parent Organization",
+        "The organization this one formally belongs to: it is a unit, division, department, "
+        "centre or subsidiary of it. Its name as that organization writes it.",
+        excludes="funders, partners, members, or the organization that only operates it.",
+        page_hints=_ABOUT + ("leadership", "governance", "contact"),
+        sought=False,
+    ),
+    FieldSpec(
+        "operated_by", "Operated By",
+        "The organization that runs this one day to day under a contract or agreement, when "
+        "it differs from the owner or sponsor.",
+        excludes="its owner or parent, funders or partners.",
+        page_hints=_ABOUT + ("governance", "management", "operations"),
+        sought=False,
+    ),
+    FieldSpec(
+        "financial_scale", "Financial Scale",
+        "Financial figures from a tax filing register (IRS Form 990) or an annual report: "
+        "revenue, total assets, annual grantmaking, each with its filing or report year.",
+        excludes="estimates, or figures of another organization.",
+        page_hints=("annual-report", "financials", "990", "transparency"),
+        registries=("propublica",),
+    ),
+    FieldSpec(
+        "tax_exempt_status", "Tax-Exempt Status",
+        "Its US tax-exemption type as a register states it, for example 501(c)(3) or "
+        "501(c)(6), and its NTEE code when given.",
+        excludes="a guess from its category.",
+        page_hints=("about", "donate", "financials", "990"),
+        registries=("propublica",),
     ),
     # --------------------------------------------------------- university_academic
     FieldSpec(
@@ -564,7 +678,8 @@ SPECS: tuple[FieldSpec, ...] = (
     FieldSpec(
         "member_types", "Member Types",
         "The kinds of members it has (utilities, companies, universities, individuals...), "
-        "with the number of members when stated.",
+        "with the number of members when stated and the date of that count, as the page "
+        "gives it.",
         example='"About 450 members: water utilities, engineering firms and equipment makers."',
         essential_for=("association_network",),
         page_hints=("members", "membership", "join", "member-directory"),
@@ -572,7 +687,11 @@ SPECS: tuple[FieldSpec, ...] = (
     ),
     FieldSpec(
         "current_initiative_working_group", "Current Initiative or Working Group",
-        "A named current initiative, committee or working group, and what it does.",
+        "A named initiative, committee or working group active now: its kind, its name "
+        "and what it does, and under it each standard or guideline it produced, by name "
+        "with the association's role - Authored, Adopted, Endorsed or Referenced "
+        "(Authored only when the page says so).",
+        excludes="past initiatives.",
         page_hints=("initiatives", "committees", "working-groups", "programs", "councils"),
         searches=('{name} working group OR committee OR initiative',),
     ),

@@ -1,9 +1,9 @@
 """Routing bridge between staged agent records and canonical entities.
 
-The existing frozen combiner is actor-specific. Event routing therefore uses a
-separate deterministic natural-key match: normalized title plus start date. The
-score is 1.0 for exact natural-key matches and 0.0 otherwise so the route shape
-stays uniform without applying an actor model to events.
+Every identity decision here applies the one duplicate rule
+(``agents.common.same_record``, 8 Dec 2026), the same rule Explore and Map,
+Monitor and Update and the Data Feed use. The frozen name model stays the last
+layer for organizations: it can send a record to Review, never merge it.
 """
 
 from __future__ import annotations
@@ -15,11 +15,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
-from urllib.parse import urlparse
 
 from sqlalchemy import text
 
-from agents.common.config import load_sources_config
+from agents.common import same_record
+from agents.common.same_record import acronym_of, is_acronym_pair  # noqa: F401 - re-exported
 
 logger = logging.getLogger(__name__)
 
@@ -46,20 +46,6 @@ def load_actor_thresholds(project_root: Path | None = None) -> Thresholds:
     return Thresholds(high=float(cfg["high_threshold"]), low=float(cfg["low_threshold"]))
 
 
-def load_event_review_threshold(project_root: Path | None = None) -> float:
-    root = project_root or Path(__file__).resolve().parents[2]
-    cfg = load_sources_config(root)
-    try:
-        threshold = float(dict(cfg["routing"])["event_fuzzy_review_threshold"])
-    except (KeyError, TypeError, ValueError) as exc:
-        raise RuntimeError(
-            "agents/config/sources.yaml must define routing.event_fuzzy_review_threshold"
-        ) from exc
-    if threshold <= 0.0 or threshold > 1.0:
-        raise RuntimeError("routing.event_fuzzy_review_threshold must be > 0 and <= 1")
-    return threshold
-
-
 def load_actor_resolver_class():
     """Return the existing actor resolver class without reimplementing actor ER."""
     from src.ML.entity_resolution.resolve_or_create import EntityResolver
@@ -80,67 +66,55 @@ def route_actor(
     resolver,
     mapped_candidates: Iterable[dict[str, object]] | None = None,
 ) -> RouteDecision:
-    """Apply the V2 mapped-first actor routing rule.
+    """Apply the one duplicate rule, mapped-first (``agents.common.same_record``).
 
-    Exact website-domain, canonical-name, or alternate-name matches append to
-    the held record. The frozen resolver remains useful for identifying close
-    candidates, but its score can never authorize an automatic merge.
+    One record in the Directory that is the same (same front page, same name or
+    other name, the same words reordered): this record is appended to it. Several,
+    or one that may be the same: a person decides. The frozen name model is the
+    last layer: it finds close candidates but can never authorize a merge.
     """
     name = str(record.get("name") or "").strip()
     if not name:
         raise ValueError("actor record has no name")
 
     mapped_candidates = list(mapped_candidates or [])
-    exact = _exact_actor_matches(record, mapped_candidates)
-    if len(exact) == 1 and exact[0]["_match_rule"] == "same_site_other_unit":
-        # 6 Nov 2026: one site, two organisations (a university and its centre
-        # at /centers/water): never absorbed into each other; a person decides.
-        actor_id = _actor_candidate_id(exact[0])
-        return RouteDecision(
-            zone="review", score=0.9, target_entity_id=actor_id, candidate_ids=[actor_id],
-            metadata={"review_kind": "possible_duplicate", "match_rule": "same_site_other_unit",
-                      "matched_name": str(exact[0].get("name") or ""),
-                      "route_policy": "v2_exact_only"})
-    if len(exact) == 1:
-        candidate = exact[0]
-        actor_id = _actor_candidate_id(candidate)
+    # The one duplicate rule (agents.common.same_record, 8 Dec 2026): the same rule
+    # Explore and Map, Monitor and Update and the Data Feed use.
+    match = same_record.best_match("actor", record, mapped_candidates)
+    if match.outcome == same_record.SAME:
+        actor_id = _actor_candidate_id(match.target)
         return RouteDecision(
             zone="absorb",
             score=1.0,
             target_entity_id=actor_id,
             candidate_ids=[actor_id],
             metadata={
-                "match_rule": str(candidate["_match_rule"]),
-                "matched_name": str(candidate.get("name") or ""),
-                "matched_record_status": candidate.get("record_status"),
+                "match_rule": _legacy_rule(match.verdict),
+                "same_record_rule": match.verdict.rule,
+                "match_reason": match.verdict.reason,
+                "matched_name": str(match.target.get("name") or ""),
+                "matched_record_status": match.target.get("record_status"),
                 "route_policy": "v2_exact_only",
             },
         )
-    if len(exact) > 1:
-        candidate_ids = sorted({_actor_candidate_id(candidate) for candidate in exact})
+    if match.outcome == same_record.POSSIBLE:
+        # Another unit on the same site, an acronym, a similar name, the same name in
+        # another state, or several records at once: never merged by guess.
+        several = match.verdict.rule == "several_same"
+        candidate_ids = sorted({_actor_candidate_id(c) for c in (match.target, *match.others)})
         return RouteDecision(
             zone="review",
-            score=1.0,
-            target_entity_id=candidate_ids[0],
+            score=1.0 if several else 0.9,
+            target_entity_id=_actor_candidate_id(match.target),
             candidate_ids=candidate_ids,
             metadata={
                 "review_kind": "possible_duplicate",
-                "match_rule": "conflicting_exact_identity",
+                "match_rule": "conflicting_exact_identity" if several else match.verdict.rule,
+                "match_reason": match.verdict.reason,
+                "matched_name": str(match.target.get("name") or ""),
                 "route_policy": "v2_exact_only",
             },
         )
-
-    acronyms = _acronym_matches(record, mapped_candidates)
-    if acronyms:
-        # "NREL" and "National Renewable Energy Laboratory": the same organisation
-        # most likely, but an acronym is never enough to merge (6 Nov 2026).
-        candidate_ids = sorted({_actor_candidate_id(c) for c in acronyms})
-        return RouteDecision(
-            zone="review", score=0.9, target_entity_id=candidate_ids[0],
-            candidate_ids=candidate_ids,
-            metadata={"review_kind": "possible_duplicate", "match_rule": "acronym",
-                      "matched_name": str(acronyms[0].get("name") or ""),
-                      "route_policy": "v2_exact_only"})
 
     candidates = resolver._candidates(name)
     thresholds = Thresholds(high=float(resolver.HIGH), low=float(resolver.LOW))
@@ -198,6 +172,8 @@ def load_actor_candidates(session) -> list[dict[str, object]]:
                 "COALESCE(to_jsonb(a)->'alt_names',to_jsonb(a)->'alternate_names',"
                 "'[]'::jsonb) AS alternate_names, "
                 "COALESCE(to_jsonb(a)->>'website_domain','') AS website_domain, "
+                "COALESCE(to_jsonb(a)->>'state_code','') AS state_code, "
+                "COALESCE(to_jsonb(a)->>'country','') AS country, "
                 "COALESCE(to_jsonb(a)->>'status', rv.decision, to_jsonb(a)->>'record_status', "
                 "to_jsonb(a)->>'verification_status') AS record_status "
                 "FROM actor a " + legacy_decision +
@@ -212,115 +188,21 @@ def load_actor_candidates(session) -> list[dict[str, object]]:
     return [dict(row) for row in rows]
 
 
+def _legacy_rule(verdict) -> str:
+    """The match_rule names the absorb guards and Review already use."""
+    return "website_domain" if verdict.rule == "same_website" else "name_or_alternate_name"
+
+
 def _exact_actor_matches(
     record: dict[str, object], candidates: Iterable[dict[str, object]]
 ) -> list[dict[str, object]]:
-    record_names = _actor_identity_names(record)
-    record_domain = _actor_domain(record)
-    record_path = _actor_path(record)
+    """The held records the one duplicate rule calls the same as ``record``."""
     matches: list[dict[str, object]] = []
     for candidate in candidates:
-        rule = ""
-        candidate_domain = _actor_domain(candidate)
-        same_name = bool(record_names.intersection(_actor_identity_names(candidate)))
-        if record_domain and candidate_domain and record_domain == candidate_domain:
-            # The same site under two different paths, with two different names, is
-            # two organisations of one institution - a unit and its parent.
-            other_unit = (not same_name and record_path != _actor_path(candidate)
-                          and any(_UNIT_PATH.search(p) for p in (record_path,
-                                                                  _actor_path(candidate))))
-            rule = "same_site_other_unit" if other_unit else "website_domain"
-        elif same_name:
-            rule = "name_or_alternate_name"
-        if rule:
-            matches.append({**candidate, "_match_rule": rule})
+        verdict = same_record.organization(record, candidate, held=True)
+        if verdict.outcome == same_record.SAME:
+            matches.append({**candidate, "_match_rule": _legacy_rule(verdict)})
     return matches
-
-
-def _actor_identity_names(record: dict[str, object]) -> set[str]:
-    from agents.discovery.normalize import normalize_key_text
-
-    raw_names: list[object] = [record.get("name")]
-    alternates = record.get("alternate_names") or record.get("alt_names") or []
-    if isinstance(alternates, str):
-        try:
-            parsed = json.loads(alternates)
-            alternates = parsed if isinstance(parsed, list) else [alternates]
-        except json.JSONDecodeError:
-            alternates = [alternates]
-    if isinstance(alternates, Iterable):
-        raw_names.extend(alternates)
-    return {
-        normalize_key_text(str(value))
-        for value in raw_names
-        if value is not None and str(value).strip()
-    }
-
-
-def _actor_path(record: dict[str, object]) -> str:
-    """The website's path ("centers/water"), empty for a site's home page."""
-    value = str(record.get("website") or "").strip()
-    if not value:
-        return ""
-    parsed = urlparse(value if "://" in value else f"https://{value}")
-    path = (parsed.path or "").strip("/").casefold()
-    return re.sub(r"(^|/)(index|home|default)(\.\w+)?$", "", path).strip("/")
-
-
-# A path that names a unit of the site's institution (not an "about" page of it).
-_UNIT_PATH = re.compile(r"(^|/)(centers?|centres?|institutes?|labs?|laborator(y|ies)|"
-                        r"departments?|schools?|colleges?|programs?|initiatives?)(/|$)", re.I)
-
-_ACRONYM_STOP = frozenset({"of", "the", "and", "for", "at", "in", "on", "&", "a", "an"})
-
-
-def acronym_of(name: str) -> str:
-    """The initials of a multi-word name: "National Renewable Energy Laboratory" -> NREL."""
-    words = [w for w in re.findall(r"[A-Za-z][A-Za-z'\-]*", str(name or ""))
-             if w.casefold() not in _ACRONYM_STOP]
-    return "".join(w[0] for w in words).upper() if len(words) >= 2 else ""
-
-
-def is_acronym_pair(a: str, b: str) -> bool:
-    """One name is the other's acronym (2-8 capitals, written as such), or the other
-    states it in brackets: "USGS" and "U.S. Geological Survey (USGS)"."""
-    for short, long in ((a, b), (b, a)):
-        letters = re.sub(r"[^A-Za-z]", "", str(short or ""))
-        if not (2 <= len(letters) <= 8 and letters.isupper() and " " not in str(short).strip()):
-            continue
-        stated = re.findall(r"\(([A-Z][A-Za-z&.]{1,9})\)", str(long or ""))
-        bare = re.sub(r"\([^)]*\)", " ", str(long or ""))
-        if letters == acronym_of(bare) or letters in {re.sub(r"[^A-Za-z]", "", s)
-                                                       for s in stated}:
-            return True
-    return False
-
-
-def _acronym_matches(record: dict[str, object], candidates) -> list[dict[str, object]]:
-    names = [str(record.get("name") or "")]
-    alternates = record.get("alternate_names") or record.get("alt_names") or []
-    names += [str(a) for a in alternates] if isinstance(alternates, list) else []
-    found = []
-    for candidate in candidates:
-        other = [str(candidate.get("name") or "")]
-        alt = candidate.get("alternate_names") or []
-        if isinstance(alt, str):
-            try:
-                alt = json.loads(alt)
-            except json.JSONDecodeError:
-                alt = [alt]
-        other += [str(a) for a in alt] if isinstance(alt, list) else []
-        if any(is_acronym_pair(n, o) for n in names if n for o in other if o):
-            found.append(candidate)
-    return found
-
-
-def _actor_domain(record: dict[str, object]) -> str:
-    value = str(record.get("website_domain") or record.get("website") or "").strip()
-    if not value:
-        return ""
-    parsed = urlparse(value if "://" in value else f"https://{value}")
-    return (parsed.hostname or "").casefold().strip(".").removeprefix("www.")
 
 
 def _actor_candidate_id(candidate: dict[str, object]) -> str:
@@ -332,7 +214,10 @@ def _actor_candidate_id(candidate: dict[str, object]) -> str:
 
 def load_event_candidates(session) -> list[dict[str, object]]:
     rows = (
-        session.execute(text("SELECT event_id::text AS event_id, name, next_date FROM event"))
+        session.execute(text(
+            "SELECT e.event_id::text AS event_id, e.name, e.next_date, "
+            "to_jsonb(e)->>'start_date' AS start_date, to_jsonb(e)->>'end_date' AS end_date, "
+            "to_jsonb(e)->>'website' AS website FROM event e"))
         .mappings()
         .all()
     )
@@ -405,15 +290,17 @@ def route_person(
             },
         )
 
-    from agents.discovery.normalize import normalize_key_text
-
-    name_key = normalize_key_text(name)
+    # The one duplicate rule's keys (agents.common.same_record, 8 Dec 2026): a name
+    # without titles, a middle initial aside; an organization without "The", "Inc"
+    # or a bracket.
+    name_key = same_record.person_key(name)
     name_matches = [
         candidate
         for candidate in candidates
-        if normalize_key_text(str(candidate.get("full_name") or "")) == name_key
+        if same_record.same_person_name(
+            same_record.person_key(str(candidate.get("full_name") or "")), name_key)
     ]
-    affiliation_key = normalize_key_text(str(record.get("affiliation") or ""))
+    affiliation_key = same_record.org_key(str(record.get("affiliation") or ""))
     if not affiliation_key:
         candidate_ids = sorted({_person_candidate_id(candidate) for candidate in name_matches})
         return RouteDecision(
@@ -438,7 +325,7 @@ def route_person(
     key_matches = [
         candidate
         for candidate in name_matches
-        if normalize_key_text(str(candidate.get("affiliation") or "")) == affiliation_key
+        if same_record.org_key(str(candidate.get("affiliation") or "")) == affiliation_key
     ]
     if key_matches:
         matched_person_ids = {
@@ -566,7 +453,7 @@ def route_person(
         actor_matches = [
             candidate
             for candidate in actor_pool
-            if normalize_key_text(
+            if same_record.org_key(
                 str(candidate.get("affiliation") or candidate.get("name") or "")
             )
             == affiliation_key
@@ -661,66 +548,45 @@ def route_event(
     candidates: Iterable[dict[str, object]],
     *,
     thresholds: Thresholds | None = None,
-    event_review_threshold: float | None = None,
-    project_root: Path | None = None,
 ) -> RouteDecision:
     thresholds = thresholds or load_actor_thresholds()
-    fuzzy_threshold = (
-        event_review_threshold
-        if event_review_threshold is not None
-        else load_event_review_threshold(project_root)
-    )
     blocked = normalized_token_block(record, candidates)
-    record_key = str(record.get("natural_key") or "").strip()
     candidate_ids = [_candidate_id(candidate) for candidate in blocked]
     record_title = str(record.get("name") or record.get("title") or "")
     record_date = _date_part(record.get("start_date") or record.get("next_date"))
 
-    for candidate in blocked:
-        if record_key and record_key == _candidate_natural_key(candidate):
-            score = 1.0
-            return RouteDecision(
-                zone=zone_for_score(score, thresholds),
-                score=score,
-                target_entity_id=_candidate_id(candidate),
-                candidate_ids=candidate_ids,
-            )
-
-    fuzzy_matches: list[tuple[float, dict[str, object]]] = []
-    for candidate in blocked:
-        candidate_date = _date_part(candidate.get("start_date") or candidate.get("next_date"))
-        if not record_date or not candidate_date:
-            continue
-        candidate_title = str(candidate.get("name") or candidate.get("title") or "")
-        similarity = _title_similarity(record_title, candidate_title)
-        if record_date != candidate_date:
-            # 6 Nov 2026: one edition with its dates read a day or a week apart is
-            # still the same edition (same year, nearly the same name): a person
-            # decides. Another year is another edition.
-            if record_date[:4] != candidate_date[:4] or similarity < 0.9:
-                continue
-        if similarity >= fuzzy_threshold:
-            logger.info(
-                "event fuzzy review match staged_title=%r candidate_title=%r similarity=%.4f threshold=%.4f",
-                record_title,
-                candidate_title,
-                similarity,
-                fuzzy_threshold,
-            )
-            fuzzy_matches.append((similarity, candidate))
-
-    if fuzzy_matches:
-        score, candidate = max(fuzzy_matches, key=lambda item: item[0])
-        candidate_title = str(candidate.get("name") or candidate.get("title") or "")
+    # The one duplicate rule (agents.common.same_record, 8 Dec 2026): the same series
+    # and the same dates is this event; dates a few days apart, or a similar name,
+    # wait for a person; another year is another edition, created on its own.
+    match = same_record.best_match("event", record, blocked)
+    if match.outcome == same_record.SAME:
+        score = 1.0
+        return RouteDecision(
+            zone=zone_for_score(score, thresholds),
+            score=score,
+            target_entity_id=_candidate_id(match.target),
+            candidate_ids=candidate_ids,
+            metadata={"match_rule": match.verdict.rule, "match_reason": match.verdict.reason},
+        )
+    if match.outcome == same_record.POSSIBLE:
+        candidate_title = str(match.target.get("name") or match.target.get("title") or "")
+        score = _title_similarity(record_title, candidate_title)
+        logger.info(
+            "event review match staged_title=%r candidate_title=%r rule=%s",
+            record_title, candidate_title, match.verdict.rule,
+        )
         return RouteDecision(
             zone="review",
             score=score,
-            target_entity_id=_candidate_id(candidate),
+            target_entity_id=_candidate_id(match.target),
             candidate_ids=candidate_ids,
             metadata={
                 "staged_title": record_title,
                 "candidate_title": candidate_title,
-                "shared_start_date": record_date,
+                "shared_start_date": record_date or _date_part(
+                    match.target.get("start_date") or match.target.get("next_date")),
+                "match_rule": match.verdict.rule,
+                "match_reason": match.verdict.reason,
             },
         )
 

@@ -95,9 +95,14 @@ def test_actor_record_schema_tracks_extractable_canonical_model_fields_exactly()
     )
     record_schema = schema["properties"]["record"]
 
+    from agents.discovery.legacy_fields import NEVER_FROM_DISCOVERY
+
     assert set(ACTOR_RECORD_FIELDS) == model_fields
-    assert set(record_schema["properties"]) == model_fields
-    assert set(record_schema["required"]) == model_fields
+    # 14 Dec 2026: discovery never fills a TRL or a funding summary, so the model is not
+    # asked for them; the record still carries every column (they stay empty).
+    asked = model_fields - set(NEVER_FROM_DISCOVERY)
+    assert set(record_schema["properties"]) == asked
+    assert set(record_schema["required"]) == asked
     assert "city" not in record_schema["properties"]
     assert "location_city" in record_schema["properties"]
 

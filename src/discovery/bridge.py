@@ -34,6 +34,28 @@ from urllib.parse import urlsplit
 from typing import Any, Callable
 
 ACTIONS = ("pause", "resume", "cancel")
+# On the new database (schema ``directory``) each backend command has its counterpart that
+# reads and writes the new tables (9 Dec 2026). Commands not listed have none yet.
+NEW_DATABASE_COMMANDS = {
+    "agents.collection.actor_updates": "agents.collection.directory_updates",
+    "agents.collection.discovery_requests": "agents.collection.directory_requests",
+}
+
+def _owner(owner: str | None) -> list[str]:
+    """``--owner``: on the new database, the account a request or a check belongs to (only
+    that person sees and changes it). Nothing on the old tables, which keep their own."""
+    if not owner or not on_new_database():
+        return []
+    if not _UUID.match(str(owner)):
+        raise DiscoveryBridgeError("unknown account", rejected=True)
+    return ["--owner", str(owner)]
+
+
+def on_new_database() -> bool:
+    from src.db import DATABASE_SCHEMA
+    return DATABASE_SCHEMA == "directory"
+
+
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _CHECK_ID = re.compile(r"^[0-9a-f]{32}$")
 _KEYS = re.compile(r"^[a-z0-9_]+(,[a-z0-9_]+)*$")
@@ -307,6 +329,10 @@ class DiscoveryBridge:
         self._owner: dict[str, str] = {}
         self._memory = memory_headroom_mb
         self._launched: dict[str, tuple[float, Any]] = {}
+        # The scheduled runs' process (backend/request_scheduler.py): one at a time.
+        self._due_process: Any = None
+        # New database: the account that pressed Run now, for each request it started.
+        self._started_by: dict[str, str] = {}
         # The app caches the two lists (cache_lists=True); tests read them fresh.
         self._lists = ({"requests": _ListCache(lambda: self._call(["list"], retries=1)),
                         # Sectors, regions and kinds: they change with a deployment.
@@ -379,25 +405,28 @@ class DiscoveryBridge:
 
     # --------------------------------------------------------------- writes
     @_invalidates_lists
-    def create(self, draft: dict[str, Any]) -> dict[str, Any]:
-        return self._call(["create", "--json", json.dumps(draft), "--live"])
+    def create(self, draft: dict[str, Any], *, owner: str | None = None) -> dict[str, Any]:
+        return self._call(["create", "--json", json.dumps(draft), *_owner(owner), "--live"])
 
     @_invalidates_lists
-    def change(self, subscription_id: str, action: str) -> dict[str, Any]:
+    def change(self, subscription_id: str, action: str, *,
+               owner: str | None = None) -> dict[str, Any]:
         if action not in ACTIONS:
             raise DiscoveryBridgeError(f"unknown action {action!r}", rejected=True)
-        return self._call([action, subscription_id, "--live"])
+        return self._call([action, subscription_id, *_owner(owner), "--live"])
 
     @_invalidates_lists
-    def set_end_date(self, subscription_id: str, end_date: str) -> dict[str, Any]:
+    def set_end_date(self, subscription_id: str, end_date: str, *,
+                     owner: str | None = None) -> dict[str, Any]:
         """Extend or shorten a recurring request; the saved schedule stands until this succeeds."""
         if not _UUID.match(subscription_id or ""):
             raise DiscoveryBridgeError("unknown request", rejected=True)
         return self._call(["end-date", subscription_id, "--json",
-                           json.dumps({"end_date": end_date}), "--live"])
+                           json.dumps({"end_date": end_date}), *_owner(owner), "--live"])
 
     @_invalidates_lists
-    def run_now(self, subscription_id: str, user: str | None = None) -> dict[str, Any]:
+    def run_now(self, subscription_id: str, user: str | None = None, *,
+                owner: str | None = None) -> dict[str, Any]:
         """Start a live run of one request, in the background.
 
         A person pressing "Run now" is the explicit dispatch a live run needs.
@@ -408,6 +437,9 @@ class DiscoveryBridge:
             raise DiscoveryBridgeError("Discovery requests are not configured.")
         if not _UUID.match(subscription_id or ""):
             raise DiscoveryBridgeError("unknown request", rejected=True)
+        if owner and on_new_database():
+            # The run is started by this account; the runner records it (run.started_by).
+            self._started_by[subscription_id] = _owner(owner)[1]
         _require_contact()
         state = self._run_state(subscription_id)
         refusal = run_refusal({**state, "runner_busy": False} if state else state)
@@ -512,14 +544,23 @@ class DiscoveryBridge:
         flags = 0
         if os.name == "nt":
             flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        if on_new_database():
+            # 10 Dec 2026: the new database's runner (directory_request_runner).
+            who = self._started_by.pop(subscription_id, None)
+            command = [self.python_executable, "-m", "agents.collection.directory_request_runner",
+                       "--live", "--request-id", subscription_id,
+                       *(["--started-by", who] if who else []),
+                       *([] if self.local_database else ["--allow-shared-database"])]
+        else:
+            command = [self.python_executable, "-m", "agents.collection.subscription_runner",
+                       "--live", "--request-id", subscription_id, "--light-pull",
+                       "--report-out", str(runs / f"{stem}-summary.md"),
+                       # The team database is shared (29 Oct 2026); reading kept
+                       # organizations' own pages there was authorised on 4 Nov 2026.
+                       *([] if self.local_database else ["--allow-shared-database"])]
         try:
             process = self._start_process(
-                [self.python_executable, "-m", "agents.collection.subscription_runner",
-                 "--live", "--request-id", subscription_id, "--light-pull",
-                 "--report-out", str(runs / f"{stem}-summary.md"),
-                 # The team database is shared (29 Oct 2026); reading kept
-                 # organizations' own pages there was authorised on 4 Nov 2026.
-                 *([] if self.local_database else ["--allow-shared-database"])],
+                command,
                 cwd=self.project_root, env=env, stdout=log, stderr=log,
                 stdin=subprocess.DEVNULL, creationflags=flags,
             )
@@ -531,11 +572,64 @@ class DiscoveryBridge:
         self._launched[subscription_id] = (self._last_launch, process)
         return {"started": True, "subscription_id": subscription_id}
 
+    def run_due(self, *, live: bool, timeout: float = 600) -> dict[str, Any]:
+        """The scheduled runs (11 Dec 2026): every request whose next run has come, run by
+        the same runner, from the same folder and on the same database as Run now. Its
+        runs are marked Scheduled; a request already running is refused by the runner,
+        and each run stays within its request's own spending limit.
+
+        ``live=False`` only reports what is due (and nothing is searched or written).
+        ``live=True`` starts the runner in the background and returns at once; while
+        the previous scheduled run is still going, nothing new is started."""
+        if not self.configured:
+            return {"ok": False, "live": live, "error": "Monitor requests are not configured on this server."}
+        runs = self.project_root / "agents" / "runs"
+        runs.mkdir(parents=True, exist_ok=True)
+        env = os.environ.copy()
+        env["DATABASE_URL"] = str(self.database_url)
+        shared = [] if self.local_database else ["--allow-shared-database"]
+        if on_new_database():
+            command = [self.python_executable, "-m", "agents.collection.directory_request_runner", "--due",
+                       *(["--live", *shared] if live else [])]
+        else:
+            command = [self.python_executable, "-m", "agents.collection.subscription_runner",
+                       *(["--live", "--light-pull", *shared] if live else []),
+                       "--report-out", str(runs / "discovery-requests-scheduled-summary.md")]
+        if not live:
+            try:
+                done = self._run_command(command, cwd=self.project_root, env=env, text=True,
+                                         capture_output=True, check=False, timeout=timeout)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                return {"ok": False, "live": False, "error": f"{type(exc).__name__}: {exc}"[:400]}
+            try:
+                return json.loads(done.stdout or "")
+            except json.JSONDecodeError:
+                tail = [line for line in str(done.stdout or "").splitlines() if line.strip()]
+                return {"ok": done.returncode == 0, "live": False, "report": tail[-20:]}
+        previous = self._due_process
+        if previous is not None and previous.poll() is None:
+            return {"ok": True, "live": True, "skipped": "The previous scheduled run is still going."}
+        log = open(runs / "discovery-requests-scheduled.log", "a", encoding="utf-8")  # noqa: SIM115
+        flags = (subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW) if os.name == "nt" else 0
+        try:
+            self._due_process = self._start_process(command, cwd=self.project_root, env=env, stdout=log,
+                                                    stderr=log, stdin=subprocess.DEVNULL, creationflags=flags)
+        except OSError as exc:
+            return {"ok": False, "live": True, "error": f"The scheduled runs could not be started: {exc}"[:400]}
+        finally:
+            log.close()
+        if self._lists is not None:
+            self._lists["requests"].invalidate()
+            self._lists["updates"].invalidate()
+        return {"ok": True, "live": True, "started": True}
+
     def _read_run_state(self, subscription_id: str) -> dict[str, Any] | None:
         """The request's status and whether a run is already going (read-only).
 
         None when it cannot be read: the runner then decides, as before.
         """
+        if on_new_database():
+            return self._read_new_run_state(subscription_id)
         try:
             from src.db import connect_resilient, psycopg_database_url
 
@@ -558,6 +652,37 @@ class DiscoveryBridge:
         return {"exists": row is not None, "status": row[0] if row else None,
                 "end_date": row[1] if row else None, "runner_busy": bool(busy),
                 "request_busy": bool(mine), "runs_going": int(going or 0) + (1 if busy else 0)}
+
+    def _read_new_run_state(self, subscription_id: str) -> dict[str, Any] | None:
+        """The same answer from the new database: the request row and its Running runs
+        (a run still Running after three hours stopped answering and does not count)."""
+        try:
+            from src.db import connect_resilient, psycopg_database_url
+
+            with connect_resilient(psycopg_database_url(str(self.database_url)),
+                                   connect_timeout=10) as conn:
+                row = conn.execute(
+                    "SELECT q.status, q.end_date::text, q.end_date < current_date, "
+                    "q.scope->>'ended', EXISTS (SELECT 1 FROM directory.run u WHERE "
+                    "u.request_id = q.request_id AND u.status = 'Running' "
+                    "AND u.started_at > now() - interval '3 hours') FROM directory.request q "
+                    "WHERE q.request_id::text = %s AND q.kind = 'Update request'",
+                    (subscription_id,)).fetchone()
+                going = conn.execute(
+                    "SELECT count(*) FROM directory.run u JOIN directory.request q "
+                    "ON q.request_id = u.request_id WHERE q.kind = 'Update request' "
+                    "AND u.status = 'Running' AND u.started_at > now() - interval '3 hours'"
+                ).fetchone()[0]
+        except Exception:  # noqa: BLE001 - an unreadable state never blocks a run
+            return None
+        if row is None:
+            return {"exists": False}
+        status, end_date, past, ended, busy = row
+        word = ("cancelled" if status == "Ended" and ended == "cancelled" else
+                "expired" if status == "Ended" or past else
+                "paused" if status == "Paused" else "active")
+        return {"exists": True, "status": word, "end_date": end_date, "runner_busy": False,
+                "request_busy": bool(busy), "runs_going": int(going or 0)}
 
     # Actor updates: plan (free), check (one capped read, writes nothing),
     # apply (writes what the check found through the backend's fact writer).
@@ -589,29 +714,55 @@ class DiscoveryBridge:
                           module="agents.collection.actor_updates")
 
     @_invalidates_lists
-    def create_update_request(self, draft: dict[str, Any]) -> dict[str, Any]:
-        return self._call(["request-create", "--json", json.dumps(draft), "--live"],
+    def create_update_request(self, draft: dict[str, Any], *,
+                              owner: str | None = None) -> dict[str, Any]:
+        return self._call(["request-create", "--json", json.dumps(draft), *_owner(owner),
+                           "--live"],
                           module="agents.collection.actor_updates",
                           extra_env={"ACTOR_UPDATE_WRITES_ENABLED": "true"})
 
     @_invalidates_lists
-    def change_update_request(self, subscription_id: str, action: str) -> dict[str, Any]:
+    def change_update_request(self, subscription_id: str, action: str, *,
+                              owner: str | None = None) -> dict[str, Any]:
         if action not in ACTIONS:
             raise DiscoveryBridgeError(f"unknown action {action!r}", rejected=True)
         if not _UUID.match(subscription_id or ""):
             raise DiscoveryBridgeError("unknown request", rejected=True)
         return self._call(["request-status", "--id", subscription_id, "--action", action,
-                           "--live"], module="agents.collection.actor_updates",
+                           *_owner(owner), "--live"], module="agents.collection.actor_updates",
                           extra_env={"ACTOR_UPDATE_WRITES_ENABLED": "true"})
 
     @_invalidates_lists
-    def apply_update(self, check_id: str) -> dict[str, Any]:
-        """A person pressing "Write to the map": the explicit dispatch a write needs."""
+    def apply_update(self, check_id: str, edits: dict[str, Any] | None = None,
+                     reviewer: str | None = None, *, owner: str | None = None) -> dict[str, Any]:
+        """A person pressing "Write to the map" (or verifying a Deep Pull in Review,
+        with their edits): the explicit dispatch a write needs. ``owner``: on the new
+        database, the account whose Review page gets the cards."""
         if not _CHECK_ID.match(check_id or ""):
             raise DiscoveryBridgeError("unknown check", rejected=True)
-        return self._call(["apply", "--check-id", check_id],
-                          module="agents.collection.actor_updates", timeout=600,
+        arguments = ["apply", "--check-id", check_id]
+        if edits:
+            arguments += ["--edits-json", json.dumps(edits)]
+        if reviewer:
+            arguments += ["--reviewer", reviewer]
+        arguments += _owner(owner)
+        return self._call(arguments, module="agents.collection.actor_updates", timeout=600,
                           extra_env={"ACTOR_UPDATE_WRITES_ENABLED": "true"})
+
+    def reject_update(self, check_id: str, reviewer: str, reason: str = "") -> dict[str, Any]:
+        """A Deep Pull rejected in Review: nothing of it is written (7 Dec 2026)."""
+        if not _CHECK_ID.match(check_id or ""):
+            raise DiscoveryBridgeError("unknown check", rejected=True)
+        return self._call(["reject", "--check-id", check_id, "--reviewer", reviewer,
+                           "--reason", reason], module="agents.collection.actor_updates")
+
+    def pending_deep_pull(self, actor_id: str) -> dict[str, Any]:
+        """The organization's Deep Pull still waiting for a decision, if any. Reads only
+        the check files: no page, no model, no database row."""
+        if not _UUID.match(actor_id or ""):
+            raise DiscoveryBridgeError("unknown organization", rejected=True)
+        return self._call(["deep-pending", "--actor-id", actor_id],
+                          module="agents.collection.actor_updates", retries=1)
 
     # ------------------------------------------------------------- plumbing
     def _call(self, arguments: list[str], *, module: str = "agents.collection.discovery_requests",
@@ -619,7 +770,10 @@ class DiscoveryBridge:
               retries: int = 0) -> dict[str, Any]:
         """Run one backend command. ``retries`` is for read-only commands only (options,
         the request lists): on 2026-11-03 one crashed mid-start under load ("no readable
-        answer") and the whole Monitor page switched itself off; a second try answered."""
+        answer") and the whole Monitor page switched itself off; a second try answered.
+        On the new database the command's counterpart runs instead (``NEW_DATABASE_COMMANDS``)."""
+        if on_new_database():
+            module = NEW_DATABASE_COMMANDS.get(module, module)
         for attempt in range(retries + 1):
             try:
                 return self._call_once(arguments, module=module, timeout=timeout, extra_env=extra_env)
