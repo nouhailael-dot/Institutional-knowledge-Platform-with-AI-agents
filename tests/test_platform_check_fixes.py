@@ -13,6 +13,14 @@ def test_the_server_starts_without_loading_the_embedding_library():
     assert subprocess.run([sys.executable, "-c", code], cwd=ROOT, timeout=120).returncode == 0
 
 
+def test_the_embedding_client_loads_without_the_libraries_compass_never_uses():
+    code = ("import os, sys; os.environ['VOYAGE_API_KEY'] = 'stand-in'; from src import embed; "
+            "embed._get_client(); heavy = ('transformers', 'sentence_transformers', 'torch'); "
+            # Neither loaded, nor left blocked for the code that does need them.
+            "sys.exit(any(name in sys.modules for name in heavy))")
+    assert subprocess.run([sys.executable, "-c", code], cwd=ROOT, timeout=120).returncode == 0
+
+
 def test_the_local_launcher_uses_a_python_that_exists(tmp_path):
     from scripts.run_new_database_local import _backend_python
     assert _backend_python(tmp_path) == sys.executable

@@ -40,8 +40,8 @@ SWITCHED_OFF = ("DATAFEED_DATABASE_URL", "REVIEW_ADMISSION_DATABASE_URL",
 
 
 def _the_one_active_account(url: str) -> str:
-    import psycopg
-    with psycopg.connect(url, connect_timeout=15) as conn:
+    from src.db import connect_resilient     # retried: one slow connection stopped the start
+    with connect_resilient(url, connect_timeout=15) as conn:
         rows = conn.execute("SELECT user_id::text FROM directory.app_user "
                             "WHERE status = 'Active' ORDER BY created_at").fetchall()
     if len(rows) != 1:

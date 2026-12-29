@@ -16,6 +16,8 @@ cosine distances meaningless.
 
 import hashlib
 import os
+import sys
+import threading
 
 from src.assemble import assemble_all
 from src.db import get_connection
@@ -24,6 +26,26 @@ MODEL = "voyage-3"          # 1024-dim output, matches search_doc.embedding
 BATCH = 128                 # Voyage accepts up to 128 texts per request
 
 _client = None
+_loading = threading.Lock()
+
+
+def _voyageai():
+    """The voyageai package, without two libraries it can use but Compass never does.
+
+    Its text splitter loads transformers and sentence_transformers when they are installed
+    (they are, for entity resolution): ~45 s on a PC, before the server starts or on the
+    first question. Hidden while it loads, as if not installed, it takes ~5 s; other code
+    can still import them afterwards (29 Dec 2026)."""
+    with _loading:
+        hidden = [n for n in ("transformers", "sentence_transformers") if n not in sys.modules]
+        for name in hidden:
+            sys.modules[name] = None
+        try:
+            import voyageai
+        finally:
+            for name in hidden:
+                sys.modules.pop(name, None)
+    return voyageai
 
 
 def _get_client():
@@ -31,9 +53,7 @@ def _get_client():
     if _client is None:
         if not os.environ.get("VOYAGE_API_KEY"):
             raise RuntimeError("VOYAGE_API_KEY is not set. Add it to .env.")
-        # Imported here: it loads large libraries, which kept the server ~45 s from starting.
-        import voyageai
-        _client = voyageai.Client()  # reads VOYAGE_API_KEY from env
+        _client = _voyageai().Client()  # reads VOYAGE_API_KEY from env
     return _client
 
 
@@ -135,7 +155,6 @@ def refresh_text(*, apply: bool = False) -> dict:
 
 
 if __name__ == "__main__":
-    import sys
     if "--text-only" in sys.argv:
         print(refresh_text(apply="--apply" in sys.argv))
         raise SystemExit(0)
