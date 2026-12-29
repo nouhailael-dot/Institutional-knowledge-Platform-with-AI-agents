@@ -275,6 +275,12 @@ def wipe(live, new) -> int:
                                "UNION ALL SELECT person_id FROM person UNION ALL SELECT hub_id FROM hub")]
     if not ids:
         raise RuntimeError("The live database returned no ids: nothing to match the sample by, nothing removed.")
+    return remove_records(new, ids)
+
+
+def remove_records(new, ids: list) -> int:
+    """These test records for good, with what points to them and their history. Also used
+    by load_batches.py --replace-test-data (29 Dec 2026)."""
     new.execute("SET LOCAL session_replication_role = replica")
     new.execute("DELETE FROM directory.relationship WHERE from_record_id = ANY(%s) OR to_record_id = ANY(%s)",
                 (ids, ids))
