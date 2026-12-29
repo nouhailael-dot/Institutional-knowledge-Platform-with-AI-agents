@@ -1978,7 +1978,7 @@ function formatSync(lastSync) {
   const row = (lastSync || []).find(item => item.source === "postgresql");
   return row?.last_success_at
     ? usDateTime(row.last_success_at)
-    : "Not yet synchronized";
+    : "";
 }
 
 function formatDate(seconds) {
@@ -3103,14 +3103,16 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
       <div class="review-counts" aria-label="Review Results counts">
         ${REVIEW_COUNT_STATUSES.map(status => html`
           <button key=${status} class=${"review-count " + status + (filters.status === status ? " active" : "")}
-            aria-pressed=${filters.status === status} onClick=${() => setFilter("status", status)}>
+            aria-pressed=${filters.status === status}
+            onClick=${() => { setView("queue"); setFilter("status", status); }}>
             <span class="review-count-icon" dangerouslySetInnerHTML=${{__html: REVIEW_COUNT_ICONS[status]}}></span>
             <span class="review-count-text"><strong>${counts[status] || 0}</strong>
               <b>${reviewStatusLabel(status)}</b><small>${REVIEW_COUNT_CAPTIONS[status]}</small></span>
           </button>`)}
       </div>
       <div class="review-sync">
-        <span class="review-updated">Last updated ${formatSync(data.last_sync)}</span>
+        ${/* Read straight from the database since the new one: no copy to date (29 Dec 2026). */ ""}
+        ${formatSync(data.last_sync) && html`<span class="review-updated">Last updated ${formatSync(data.last_sync)}</span>`}
       </div>
       ${writerDown && html`<div class="review-notice" role="alert">
         <strong>${SENTENCES.failClosed}</strong> ${SENTENCES.writerUnavailable}

@@ -6,7 +6,7 @@
 // and confirming hands the records to the GHUS backend, which stages them for
 // Review. Nothing is added to the map, or verified, without a GHUS decision.
 
-import {lightPullBoxes, formatFactValue} from "./review.js?v=20261216a";
+import {lightPullBoxes, formatFactValue} from "./review.js?v=20261229a";
 import {createDateInput, usDate, usDateTime} from "./dates.js?v=20261110b";
 
 export const RECORD_TYPES = [
@@ -357,6 +357,13 @@ export function withdrawLine(item = {}) {
     + `Results ${n === 1 ? "is" : "are"} taken off Review Results and this import leaves Import History. `
     + "Nothing was stored in the Directory from it, and the same file can then be uploaded again. "
     + "The withdrawal is kept in the history of decisions.";
+}
+
+/** The rows worth a line after storing: each once, and only with something to say. */
+export function rowNotes(done = {}) {
+  const seen = new Set();
+  return [...(done.held_for_review || []), ...(done.not_stored || [])]
+    .filter(row => row.reason && !seen.has(row.row_number) && seen.add(row.row_number));
 }
 
 /** What happened when the records were sent. */
@@ -1057,8 +1064,8 @@ export function createDataFeedPage({html, useState, useEffect, Fragment = global
               <ul>${done.organizations_missing.map(name => html`<li key=${name}><strong>${name}</strong>
                 <button class="btn ghost" onClick=${() => findOrganization(name)}>Find it with a request</button></li>`)}</ul>
             </div>`}
-            ${[...(done.held_for_review || []), ...(done.not_stored || [])].length > 0 && html`<ul class="df-notes">
-              ${[...(done.held_for_review || []), ...(done.not_stored || [])].map(h => html`<li key=${h.row_number}>
+            ${rowNotes(done).length > 0 && html`<ul class="df-notes">
+              ${rowNotes(done).map(h => html`<li key=${h.row_number}>
                 Row ${h.row_number}: ${h.reason}</li>`)}</ul>`}
             <div class="discovery-actions">
               ${done.admission !== "directory" && html`<button class="btn"

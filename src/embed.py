@@ -17,8 +17,6 @@ cosine distances meaningless.
 import hashlib
 import os
 
-import voyageai
-
 from src.assemble import assemble_all
 from src.db import get_connection
 
@@ -28,11 +26,13 @@ BATCH = 128                 # Voyage accepts up to 128 texts per request
 _client = None
 
 
-def _get_client() -> voyageai.Client:
+def _get_client():
     global _client
     if _client is None:
         if not os.environ.get("VOYAGE_API_KEY"):
             raise RuntimeError("VOYAGE_API_KEY is not set. Add it to .env.")
+        # Imported here: it loads large libraries, which kept the server ~45 s from starting.
+        import voyageai
         _client = voyageai.Client()  # reads VOYAGE_API_KEY from env
     return _client
 

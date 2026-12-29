@@ -193,7 +193,7 @@ test('Verify on a map card saves it to Compass in one click', () => {
   const card = script.slice(script.indexOf('function MapCard('), script.indexOf('function requestFromRows('));
   assert.match(card, /onClick=\$\{verify\}>/);
   assert.match(card, /\/api\/map\/\$\{jobId\}\/save`/);
-  assert.match(card, /sector:""\}\],attest:true/);
+  assert.match(card, /new_sector_definition:newDef\.trim\(\)\}:\{\}\)\}\],attest:true/);
   assert.doesNotMatch(card, /VerifyBox|setConfirmVerify/);
   assert.doesNotMatch(script, /function VerifyBox\(/);
   assert.doesNotMatch(card, /Verified, not saved yet|Save to Compass/);

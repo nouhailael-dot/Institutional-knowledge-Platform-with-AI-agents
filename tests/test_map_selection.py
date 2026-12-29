@@ -161,6 +161,7 @@ class FollowUpTests(unittest.TestCase):
                 "requirements": {"hard_filters": [description], "preferences": [], "result_limit": 0}}
         with patch.object(research, "_collect", return_value=[{"url": "u", "text": "t"}]), \
              patch.object(research, "extract", return_value=(rows, "")) as extract, \
+             patch.object(research, "find_websites", return_value=iter(())), \
              patch.object(research, "apply_request", side_effect=select_fn) as selection:
             research.build_controlled_map(description, plan, self.run)
         return extract, selection

@@ -7,7 +7,7 @@ import {formatFactValue, ownValue} from '../frontend/review.js';
 import {SECTIONS, FIELDS} from '../frontend/labels.js';
 
 const review = fs.readFileSync(new URL('../frontend/review.js', import.meta.url), 'utf8');
-const page = fs.readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
+const page = fs.readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 test('a box never repeats its own name in front of its value', () => {
   assert.equal(formatFactValue(ownValue({member_types: ['mining companies']}, 'Member Types')), 'Mining Companies');

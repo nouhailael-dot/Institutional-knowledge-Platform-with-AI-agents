@@ -388,7 +388,7 @@ class DiscoveryBridge:
                 continue
             recorded = any(_epoch(run.get("started_at")) >= began - 120
                            for run in request.get("runs") or [])
-            if recorded or now - began > STARTING_FOR_S:
+            if recorded or now - began > STARTING_FOR_S or request.get("status") == "cancelled":
                 self._started.pop(sid, None)
                 continue
             request["starting"] = True

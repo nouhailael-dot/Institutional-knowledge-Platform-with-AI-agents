@@ -118,6 +118,21 @@ def failure_of(exc: BaseException) -> dict:
     return {"kind": kind, "status": status, "plain": PLAIN[kind], "technical": text[:300]}
 
 
+def read_failure(exc: BaseException) -> str:
+    """Why an organisation could not be checked: the AI service's refusal is never put on
+    its website (29 Dec 2026: a missing key read "its website could not be read")."""
+    said = str(exc).casefold()
+    if "api_key" in said or "api key" in said or "x-api-key" in said or "authentication" in said:
+        return "the AI service refused the request: its access key is missing or not accepted"
+    if "credit balance" in said:
+        return "the AI service account has run out of credit"
+    if "cost" in said or "budget" in said:
+        return "it reached its spending limit"
+    if "timeout" in said:
+        return "the AI service did not answer in time"
+    return failure_of(exc)["plain"].rstrip(".").lower()
+
+
 @dataclass
 class BlockedSites:
     """Hosts that refused the agent, and until when they are left alone (a JSON file)."""

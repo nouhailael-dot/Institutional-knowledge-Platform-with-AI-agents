@@ -554,7 +554,21 @@ def ask_stream(question: str = Query(..., min_length=1),
                 yield _sse("delta", {"text": chunk})
         yield _sse("done", {})
 
-    return StreamingResponse(gen(), media_type="text/event-stream")
+    def told():
+        """The answer, or why there is none: a stream that breaks off tells the reader nothing."""
+        said = False
+        try:
+            for event in gen():
+                said = said or event.startswith("event: delta")
+                yield event
+        except Exception as exc:  # noqa: BLE001 - said in plain words, details in the log
+            logger.exception("Ask could not answer")
+            reason = explain(f"{type(exc).__name__}: {exc}")
+            yield _sse("delta", {"text": ("\n\n" if said else "") + "Compass could not "
+                                 + ("finish this answer. " if said else "answer this just now. ") + reason})
+            yield _sse("done", {})
+
+    return StreamingResponse(told(), media_type="text/event-stream")
 
 
 class HandoffRequest(BaseModel):

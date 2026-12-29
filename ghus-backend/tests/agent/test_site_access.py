@@ -18,6 +18,7 @@ from agents.collection.site_access import (
     BlockedSites,
     Fallback,
     distinct_terms,
+    read_failure,
     failure_of,
     names_this_organisation,
     source_type,
@@ -342,3 +343,14 @@ def test_a_dead_address_is_replaced_by_its_current_official_site(blocked):
     assert searches == [f'"{name}" official website']
     assert ("https://watercenter.umich.edu", "moved") in [(a["url"], a["outcome"])
                                                           for a in read.attempts]
+
+
+@pytest.mark.parametrize(("raised", "said"), [
+    (RuntimeError("ANTHROPIC_API_KEY is not set"), "access key is missing"),
+    (RuntimeError("Your credit balance is too low"), "run out of credit"),
+    (RuntimeError("cost cap reached"), "spending limit"),
+    (httpx.ConnectError("getaddrinfo failed"), "website"),
+])
+def test_the_ai_services_refusal_is_never_put_on_the_website(raised, said):
+    reason = read_failure(raised)
+    assert said in reason and ("website" in reason) is (said == "website")

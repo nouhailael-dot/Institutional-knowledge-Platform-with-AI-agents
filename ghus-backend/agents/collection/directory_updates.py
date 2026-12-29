@@ -520,13 +520,10 @@ def check_update(cur, *, actor_id: str, topic_code: str | None = None, scope: st
                            topic_terms=terms, read_at=read_at, fields=plan["fields"],
                            state=str(actor.get("state") or ""))
     except Exception as exc:  # noqa: BLE001 - a stalled call or the cost cap; say what was spent
-        from agents.collection.site_access import failure_of
+        from agents.collection.site_access import read_failure
 
         spent = round(float(meter.spent_usd), 4)
-        reason = ("it reached its spending limit" if "cost" in str(exc).casefold()
-                  or "budget" in str(exc).casefold()
-                  else "the AI service did not answer in time" if "timeout" in str(exc).casefold()
-                  else failure_of(exc)["plain"].rstrip(".").lower())
+        reason = read_failure(exc)
         return {**plan, "ok": False, "cost_usd": spent,
                 "error": f"{actor['name']} could not be checked: {reason}. Nothing was written.",
                 "technical": type(exc).__name__}

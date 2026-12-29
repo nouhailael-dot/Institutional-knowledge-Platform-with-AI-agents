@@ -26,6 +26,7 @@ import {
   matchLine,
   missingRequired,
   previewCandidate,
+  rowNotes,
   rowSubtitle,
   rowTitle,
   stageable,
@@ -373,4 +374,11 @@ test('a row merged into an earlier row has its own status, filter and count', ()
   assert.ok(summaryTiles({merged: 2}).some(t => t.key === 'merged' && t.value === 2));
   // "valid" no longer counts merged rows, so what is sent is unchanged.
   assert.equal(stageable({valid: 3, merged: 2}), 3);
+});
+
+test('after storing, only rows with something to say are listed, each once', () => {
+  assert.deepEqual(rowNotes({held_for_review: [{row_number: 2, reason: ''}, {row_number: 3, reason: 'It may be X.'}],
+    not_stored: [{row_number: 3, reason: 'It may be X.'}, {row_number: 5, reason: 'Waiting for deletion.'}]})
+    .map(row => row.row_number), [3, 5]);
+  assert.deepEqual(rowNotes(), []);
 });

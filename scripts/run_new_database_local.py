@@ -50,6 +50,13 @@ def _the_one_active_account(url: str) -> str:
     return rows[0][0]
 
 
+def _backend_python(backend: Path) -> str:
+    """ghus-backend's own Python when it has one (Mac/Linux or Windows folder), else this
+    one: a path that does not exist made every Monitor and Update call fail (29 Dec 2026)."""
+    own = (backend / ".venv" / "bin" / "python", backend / ".venv" / "Scripts" / "python.exe")
+    return str(next((p for p in own if p.is_file()), sys.executable))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=8040)
@@ -59,7 +66,8 @@ def main() -> None:
 
     from dotenv import dotenv_values
     settings = dotenv_values(ROOT / ".env")
-    new_url = os.environ.get("NEW_DATABASE_URL") or settings.get("NEW_DATABASE_URL")
+    new_url = (os.environ.get("NEW_DATABASE_URL") or settings.get("NEW_DATABASE_URL")
+               or settings.get("COMPASS_NEW_DATABASE_URL"))
     if not new_url:
         raise SystemExit("NEW_DATABASE_URL is not set in .env.")
     if new_url == (settings.get("DATABASE_URL") or ""):
@@ -74,7 +82,7 @@ def main() -> None:
     backend = ROOT / "ghus-backend"
     os.environ["DISCOVERY_REQUESTS_DATABASE_URL"] = _driver_urls(new_url)[0]
     os.environ["GHUS_DISCOVERY_PROJECT_ROOT"] = str(backend)
-    os.environ.setdefault("GHUS_DISCOVERY_PYTHON", str(backend / ".venv" / "bin" / "python"))
+    os.environ.setdefault("GHUS_DISCOVERY_PYTHON", _backend_python(backend))
     os.environ["DATABASE_URL"] = new_url
     os.environ["DATABASE_SCHEMA"] = "directory"
     os.environ["MAP_RESEARCH_ENABLED"] = "1" if args.research else "false"

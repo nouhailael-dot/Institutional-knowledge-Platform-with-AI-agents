@@ -228,6 +228,8 @@
 .discovery-daterange-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 18px}
 .discovery-daterange-row label{display:grid;gap:4px;font-size:13px;color:var(--muted)}
 .discovery-daterange-row .date-input{width:100%}
+.discovery-daterange-row .date-input>input[type="text"]{box-sizing:border-box;border:1px solid var(--line-strong);border-radius:8px;padding:10px 12px;background:var(--surface);color:var(--ink);font:inherit;min-height:42px}
+.discovery-daterange-row .date-input>input[type="text"]:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
 .discovery-row3 select,.discovery-row3 .date-input{width:100%}
 .discovery-email-note{display:flex;align-items:center;gap:10px;margin:4px 0;font-size:13.5px;color:var(--muted)}
 .discovery-email-note svg{flex:none}

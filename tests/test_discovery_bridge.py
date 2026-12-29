@@ -423,6 +423,10 @@ def test_a_request_started_by_run_now_reads_running_until_its_run_appears(tmp_pa
     recorded = {"requests": [{"subscription_id": sid, "runs": [{"started_at": run_at}]}]}
     assert "starting" not in bridge.mark_starting(recorded, now=began + 100)["requests"][0]
     assert sid not in bridge._started
+    # Cancelled before its run appeared: Cancelled, not Running (29 Dec 2026).
+    bridge._started[sid] = began
+    cancelled = {"requests": [{"subscription_id": sid, "status": "cancelled", "runs": []}]}
+    assert "starting" not in bridge.mark_starting(cancelled, now=began + 60)["requests"][0]
 
 
 def test_the_app_reads_each_list_once_and_again_after_a_change(tmp_path, monkeypatch):
