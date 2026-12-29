@@ -191,6 +191,9 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 11 Dec | 014 origins Monitor and Update and Hub detection | 014 |
 | 11 Dec | 015 GHUS Notes on person and event | 015 |
 | 11 Dec | 016 the private Storage bucket `datafeed-originals` (5 MB files) for Data Feed originals | 016 |
+| 29 Dec | Backup first: `GHUS-data/backups/newdb-before-batches-load-20261229T152142-directory.dump`. To restore it outside Supabase, turn it into SQL (`pg_restore -f`) and leave out the lines with `SET (pg_attver=`, a Supabase marker plain PostgreSQL refuses (tested) | - |
+| 29 Dec | **First real data** (asked by Ismail): the 130 test records removed (113 copies from the live database, 48 of them hubs; 16 examples; 1 TEST card) and the 227 eligible organizations of `Compass_Batches_1-5_Final.xlsx` loaded with `load_batches.py`, status and origin Imported, no owner, Match Reason and Match Strength empty. Kept: the 7 records found and verified in Explore and Map. Six sectors added: Automotive, Defense, Earth Science, Environment, Public Safety, Space | (data) |
+| 29 Dec | 019 every table also shows under `public`, as a view closed to the Data API (asked by Ismail). **A migration that adds, drops or retypes a column calls `directory.hide_from_public()` before and `directory.show_in_public()` after** | 019 |
 
 ### To the code (branch `new-database` unless said)
 
