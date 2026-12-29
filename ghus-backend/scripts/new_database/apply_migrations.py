@@ -108,10 +108,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backup", type=Path)
     parser.add_argument("--by", default="Ismail Sabbar (platform owner)")
     parser.add_argument("--through", help="apply only up to this number, e.g. 012")
+    parser.add_argument("--only", help="apply only this one, e.g. 019; the others keep waiting")
     args = parser.parse_args(argv)
     with connect(database_url()) as conn:
         p = plan(conn)
-        waiting = [f for f in p["waiting"] if not args.through or f.name[:3] <= args.through]
+        waiting = [f for f in p["waiting"] if (not args.through or f.name[:3] <= args.through)
+                   and (not args.only or f.name[:3] == args.only)]
         report = {"ledger": p["ledger"], "waiting": [f.name for f in waiting], "changed_since_applied": p["changed"]}
         if not args.apply:
             print(json.dumps({"applied_now": [], **report}, indent=1))

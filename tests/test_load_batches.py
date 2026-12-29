@@ -2,7 +2,7 @@
 nothing doubled or overwritten, no Match Reason or Match Strength.
 
 The database part runs only when LOAD_BATCHES_TEST_DATABASE_URL names a LOCAL copy of the
-new database with one active account; everything it writes is rolled back.
+new database without other records; everything it writes is rolled back.
 """
 import os
 import sys
@@ -96,7 +96,18 @@ def test_load_skip_and_match(tmp_path):
                                 "'Zephyr Loader University'").fetchone()[0] == 1
 
             # Replacing the test data: it goes with its history, and row 9001 comes in.
-            replaced = "\n".join(lb.load(conn, book, None, replace=True))
+            conn.execute("INSERT INTO directory.record (record_type, name, status, origin) "
+                         "VALUES ('hub', 'Zephyr Kept Hub', 'Approved', 'Manual')")
+            with pytest.raises(SystemExit, match="1 old records would go, 2 expected"):
+                with conn.transaction():
+                    lb.load(conn, book, None, replace=True, keep=["Zephyr Kept Hub"], expected=2)
+            with pytest.raises(SystemExit, match="not exactly one"):
+                with conn.transaction():
+                    lb.load(conn, book, None, replace=True, keep=["Nobody"])
+            replaced = "\n".join(lb.load(conn, book, None, replace=True, keep=["Zephyr Kept Hub"], expected=1))
+            assert conn.execute("SELECT count(*) FROM directory.record WHERE name = 'Zephyr Kept Hub'").fetchone()[0] == 1
+            assert conn.execute("SELECT count(*) FROM directory.record WHERE origin = 'Imported' "
+                                "AND owner_user_id IS NOT NULL").fetchone()[0] == 0
             assert "Old records removed: 1 {'organization': 1}" in replaced
             assert "1 organizations added" in replaced
             assert conn.execute("SELECT count(*) FROM directory.parent_link_check WHERE name = 'Zephyr Soil Department' "

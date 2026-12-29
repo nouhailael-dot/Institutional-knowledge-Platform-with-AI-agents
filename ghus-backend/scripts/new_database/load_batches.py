@@ -24,6 +24,9 @@ transaction for the whole file, so it is all in or nothing is.
 - --replace-test-data (the user, 29 Dec 2026: what was there "was just test"): every record
   not from this workbook (organizations, events, people, hubs) is removed first, in the same
   transaction, and listed. Accounts, lists, requests and maps stay. The dry run names them.
+  --keep "NAME" keeps one (exact name, repeated for each); --expect-removed N undoes
+  everything if another number would go.
+- Made by the agent "Compass batches import", with no owner, unless --account names one.
 - Sources: the workbook itself, and each address in Source URLs with the fields the
   workbook's "Provenance" sheet says it supports.
 - Sectors not on the list yet are added with the definitions below.
@@ -61,6 +64,7 @@ from writer._core import change, require_permission  # noqa: E402
 from writer.boxes import split_items  # noqa: E402
 
 DATA, READY, PROVENANCE = "Batches 1-5", "Readiness", "Provenance"
+IMPORT = "Compass batches import"
 NOT_LOADED = ("batch", "status", "db_row")                 # the workbook's own columns
 AI_ONLY = ("match_reason", "match_strength")
 REF = "compass_batches:1-5/row-"
@@ -116,44 +120,55 @@ def columns(row: dict, kinds: dict) -> dict:
     return out
 
 
-def account(cur, given: str | None) -> str:
-    cur.execute("SELECT user_id::text, lower(email) AS email FROM directory.app_user WHERE status = 'Active'")
-    active = cur.fetchall()
-    found = [a["user_id"] for a in active
-             if given is None or given.casefold() in (a["user_id"], a["email"])]
-    if len(found) != 1:
-        raise SystemExit(f"{len(active)} active accounts: name the one to load as with --account.")
-    return found[0]
+def maker(cur, given: str | None, replace: bool) -> Who:
+    """The account named, if it may do this; else the import itself."""
+    if given is None:
+        return Who.named_agent(IMPORT)
+    cur.execute("SELECT user_id::text FROM directory.app_user WHERE lower(email) = lower(%s) "
+                "OR user_id::text = lower(%s)", (given, given))
+    row = cur.fetchone()
+    if row is None:
+        raise SystemExit("--account names no account.")
+    who = Who.person(row["user_id"])
+    require_permission(cur, who, "review.decide")
+    if replace:
+        require_permission(cur, who, "records.delete_permanent")
+    return who
 
 
-def remove_old(cur, who: Who) -> list[str]:
-    """Every record that is not from this workbook, removed for good; one line in audit."""
+def remove_old(cur, who: Who, keep: list[str], expected: int | None) -> list[str]:
+    """Every record that is not from this workbook nor kept, removed for good; one line in audit."""
     cur.execute("SELECT record_id, record_type, name, status, origin, created_at::date AS day "
                 "FROM directory.record WHERE coalesce(source_ref, '') NOT LIKE %s "
                 "ORDER BY record_type, name", (f"{REF}%",))
     old = cur.fetchall()
+    for name in keep:
+        if sum(r["name"] == name for r in old) != 1:
+            raise SystemExit(f"--keep {name}: not exactly one old record has this name.")
+    old = [r for r in old if r["name"] not in keep]
+    if expected is not None and len(old) != expected:
+        raise SystemExit(f"Undone: {len(old)} old records would go, {expected} expected.")
     if not old:
         return ["Old records removed: 0"]
     removed = remove_records(cur, [r["record_id"] for r in old])
     if removed != len(old):
         raise SystemExit(f"Undone: {removed} old records removed, {len(old)} expected.")
     kinds = dict(Counter(r["record_type"] for r in old))
-    cur.execute("INSERT INTO directory.audit (user_id, action, detail) VALUES (%s, %s, %s)",
-                (who.user_id, "Test data replaced", Jsonb({"removed": kinds})))
-    return [f"Old records removed: {removed} {kinds}"] + [
+    cur.execute("INSERT INTO directory.audit (user_id, user_label, action, detail) VALUES (%s, %s, %s, %s)",
+                (who.user_id, who.agent, "Test data replaced", Jsonb({"removed": kinds, "kept": keep})))
+    return [f"Old records kept: {len(keep)}", f"Old records removed: {removed} {kinds}"] + [
         f"  {r['record_type']}: {r['name']} [{r['status']}, {r['origin']}, {r['day']}]" for r in old]
 
 
-def load(conn, path: Path, given: str | None, replace: bool = False) -> list[str]:
+def load(conn, path: Path, given: str | None, replace: bool = False, keep: list[str] = (),
+         expected: int | None = None) -> list[str]:
     """Everything, inside the caller's transaction. Returns the report's lines."""
     rows, ready, supports = read(path)
     say = []
     with conn.cursor(row_factory=dict_row) as cur:
-        who = Who.person(account(cur, given))
-        require_permission(cur, who, "review.decide")
+        who = maker(cur, given, replace)
         if replace:
-            require_permission(cur, who, "records.delete_permanent")
-            say += remove_old(cur, who)
+            say += remove_old(cur, who, list(keep), expected)
         kinds = organization_columns(cur)
         cur.execute("SELECT r.source_ref, o.record_id::text, o.name, o.other_names, o.website, o.city, "
                     "o.state, o.country, r.status FROM directory.organization o JOIN directory.record r "
@@ -244,10 +259,12 @@ def load(conn, path: Path, given: str | None, replace: bool = False) -> list[str
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("workbook", type=Path)
-    ap.add_argument("--account", help="the account to load as: its email or id (default: the one active account)")
+    ap.add_argument("--account", help="load as this account, its owner (email or id)")
     ap.add_argument("--local", help="a local ghus_v2_*_test database instead of the new database")
     ap.add_argument("--replace-test-data", action="store_true",
                     help="first remove every record that is not from this workbook")
+    ap.add_argument("--keep", action="append", default=[], metavar="NAME", help="an old record to keep")
+    ap.add_argument("--expect-removed", type=int, metavar="N", help="undo everything unless N old records go")
     ap.add_argument("--apply", action="store_true", help="keep the load (default: rolled back)")
     ap.add_argument("--backup", type=Path, help="with --apply on the new database: a backup made in the last two hours")
     args = ap.parse_args(argv)
@@ -274,7 +291,7 @@ def main(argv: list[str] | None = None) -> None:
         if conn.execute("SELECT to_regclass('directory.parent_link_check')").fetchone()[0] is None:
             raise SystemExit("Refused: this is not the new database (or migration 012 is missing).")
         with conn.transaction(force_rollback=not args.apply):
-            report = load(conn, workbook, args.account, args.replace_test_data)
+            report = load(conn, workbook, args.account, args.replace_test_data, args.keep, args.expect_removed)
     print("LOADED." if args.apply else "DRY RUN: everything below was tried, then rolled back.")
     print("\n".join(report))
 
