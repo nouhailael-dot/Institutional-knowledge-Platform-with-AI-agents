@@ -135,7 +135,8 @@ class ThroughTheRoutesTests(unittest.TestCase):
 
     # -- tests --------------------------------------------------------------------------
     def test_a_new_record_card_reads_as_the_page_expects_and_is_verified_with_edits(self):
-        cid = self.card(name="Route Lab One")
+        tag = uuid.uuid4().hex[:8]                      # its own record: Verify stops on a twin
+        cid = self.card(name=f"Route Lab {tag}")
         card = self.listed()[cid]
         self.assertEqual(card["entity_type"], "actor")
         self.assertEqual(card["reviewed_payload"]["actor_category"], "research_center")
@@ -144,7 +145,7 @@ class ThroughTheRoutesTests(unittest.TestCase):
         opened = app.review_candidate(cid)              # what only an opened card carries
         self.assertIn("location_city", opened["editable_fields"])
         self.assertEqual(opened["evidence"][0]["url"], "https://route-card.org")
-        app.review_candidate_update(cid, app.ReviewUpdateRequest(fields={"website": "https://lab-one.org"}))
+        app.review_candidate_update(cid, app.ReviewUpdateRequest(fields={"website": f"https://lab-{tag}.org"}))
         out = self.decide(cid, "new", ghus_notes="Met them at WEFTEC")
         self.assertEqual(out["status"], "approved")
         rid = out["canonical_entity_id"]
@@ -153,7 +154,7 @@ class ThroughTheRoutesTests(unittest.TestCase):
         self.assertEqual(self.get("SELECT o.website, o.ghus_notes, o.current_activities, r.status, r.owner_user_id::text "
                                   "FROM directory.organization o JOIN directory.record r USING (record_id) "
                                   "WHERE record_id=%s", rid),
-                         ("https://lab-one.org", "Met them at WEFTEC", ["Trials"], "Verified", self.user))
+                         (f"https://lab-{tag}.org", "Met them at WEFTEC", ["Trials"], "Verified", self.user))
         self.assertNotIn(cid, self.listed())
         self.assertIn(cid, self.listed(status="approved"))
         with self.assertRaises(HTTPException) as again:
