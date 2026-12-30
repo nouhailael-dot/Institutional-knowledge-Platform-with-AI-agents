@@ -159,6 +159,10 @@ class ParkedAndRunCardTests(unittest.TestCase):
         shown = self.store.get(twin)
         self.assertEqual([m["entity_id"] for m in shown["top_matches"]], [added])
         self.assertEqual(shown["duplicate_state"], "already_exists")     # the page marks Same record
+        self.assertEqual({k: shown["top_matches"][0]["payload"][k] for k in ("location_city", "state",
+                                                                           "actor_category")},
+                         {"location_city": "Bartow", "state": "FL",       # what the existing record holds
+                          "actor_category": "university_academic"})
         with self.assertRaises(ReviewConflict) as refused:               # pressed without seeing it
             self.decide(twin, "new")
         self.assertIn("already in the Ecosystem Directory", str(refused.exception))

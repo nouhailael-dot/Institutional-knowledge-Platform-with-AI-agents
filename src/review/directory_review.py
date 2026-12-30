@@ -441,7 +441,23 @@ class DirectoryReviewStore:
         cards = self._cards(candidate_id)
         if not cards:
             raise KeyError(candidate_id)
-        return _with_current_match(cards[0])
+        return self._with_existing_values(_with_current_match(cards[0]))
+
+    def _with_existing_values(self, card: dict) -> dict:
+        """What each existing record holds, beside the card (30 Dec 2026: the comparison said
+        "No value recorded" for everything the existing record had)."""
+        kind = next((t for t, page in PAGE_TYPE.items() if page == card["entity_type"]), None)
+        ids = [str(m["entity_id"]) for m in card["top_matches"] if m.get("entity_id") and not m.get("payload")]
+        if card["status"] != "pending_review" or kind not in PAGE_FIELDS or not ids:
+            return card
+        with get_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            held = self._record_rows(cur, [{"record_id": i, "rec_type": kind} for i in ids])
+            lists = _Lists(cur)
+        for match in card["top_matches"]:
+            record = held.get(str(match.get("entity_id")))
+            if record:
+                match["payload"] = lists.page(kind, record)
+        return card
 
     def source_run_ids(self) -> list[str]:
         return []                                       # whose a card is: filtered in the query
