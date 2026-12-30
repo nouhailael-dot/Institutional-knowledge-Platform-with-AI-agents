@@ -152,7 +152,7 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 4 Dec | `hub_assignment_evidence` (why an organization is or is not in a hub): decide when hub detection is rebuilt |
 | 4 Dec | `discovered_domain` (websites the agents already read): decide when the Updating agent is rewritten |
 | 4 Dec | Origin word "Imported" or "Original Mapping" (2 Dec renaming) |
-| 4 Dec | The 48 hubs are copied as Approved: confirm for the real load |
+| 4 Dec | ~~The 48 hubs are copied as Approved: confirm for the real load~~ *Decided 30 Dec: restored as Approved.* |
 | 4 Dec | Review Results has four card kinds with no review kind in the new design (a link between organizations, hub membership, a location that could not be placed, "please verify"): add four kinds or one generic "Proposal" kind  *Deferred 9 Dec to the agents' move.* |
 | 4 Dec | Do the agents keep running as separate backend commands (the bridge stays) or inside the platform? |
 | 4 Dec | Who rewrites what the agents write (`agents/collection`, `agents/discovery`, about 30,000 lines of backend code on the old working tables)? |
@@ -193,6 +193,7 @@ Status words: **Done** (built and applied), **Written** (in a file, not applied)
 | 11 Dec | 016 the private Storage bucket `datafeed-originals` (5 MB files) for Data Feed originals | 016 |
 | 29 Dec | Backup first: `GHUS-data/backups/newdb-before-batches-load-20261229T152142-directory.dump`. To restore it outside Supabase, turn it into SQL (`pg_restore -f`) and leave out the lines with `SET (pg_attver=`, a Supabase marker plain PostgreSQL refuses (tested) | - |
 | 29 Dec | **First real data** (asked by Ismail): the 130 test records removed (113 copies from the live database, 48 of them hubs; 16 examples; 1 TEST card) and the 227 eligible organizations of `Compass_Batches_1-5_Final.xlsx` loaded with `load_batches.py`, status and origin Imported, no owner, Match Reason and Match Strength empty. Kept: the 7 records found and verified in Explore and Map. Six sectors added: Automotive, Defense, Earth Science, Environment, Public Safety, Space | (data) |
+| 30 Dec | **The 48 previous hubs are back** (asked by Ismail): restored with `restore_hubs.py` from the backup taken before the first real load, with the same ids, narratives and radius (200 miles), status Approved, origin Imported; the country completed for the 10 hubs that had a US state and none. Their text for Ask came back with its vectors. No members: the old links named the test sample's organizations | (data) |
 | 29 Dec | 019 every table also shows under `public`, as a view closed to the Data API (asked by Ismail). **A migration that adds, drops or retypes a column calls `directory.hide_from_public()` before and `directory.show_in_public()` after** | 019 |
 
 ### To the code (branch `new-database` unless said)
