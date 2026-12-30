@@ -158,7 +158,8 @@ test('a request running now is on the Dashboard, even one made before the trial'
 test('spending counts the whole month from the 1st, and Compass opens on the Dashboard', () => {
   const src = fs.readFileSync(new URL('../frontend/dashboard.js', import.meta.url), 'utf8');
   assert.match(src, /<span>\$\{monthRangeLabel\(now\)\}<\/span>/);
-  assert.match(src, /: monthSpending\(\{requests: data\.requests \|\| \[\]/);
+  // The recorded cost of every AI call comes first (8 Dec 2026); the sum is the fallback.
+  assert.match(src, /const spent = ledger \? Number\(ledger\.total_usd \|\| 0\)\s*: monthSpending\(\{requests: data\.requests \|\| \[\]/);
   const page = fs.readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
   assert.match(page, /const \[tab,setTab\]=useState\("dashboard"\)/);
 });

@@ -189,9 +189,14 @@ test('unfinished research continues only after the explicit button action',async
 // 23 Nov 2026 (GHUS): "Verify is verify". One click saves the card to Compass, with
 // nothing asked: no box, no sector, no tick. The server fills the sector and records
 // who verified. A card left ready the old way shows Verify like the others (29 Nov 2026).
-test('Verify on a map card saves it to Compass in one click', () => {
+// 14 Dec 2026 (8ae84d5a): Verify shows the sector first, and "Confirm and save" saves.
+// Without a sector list it saves at once, as before.
+test('Verify on a map card asks for the sector, then saves it to Compass', () => {
   const card = script.slice(script.indexOf('function MapCard('), script.indexOf('function requestFromRows('));
   assert.match(card, /onClick=\$\{verify\}>/);
+  assert.match(card, /if\(choosing\)\{ setSectorMsg\(null\); setConfirming\(true\); return; \}\s*save\(\);/);
+  assert.match(card, /"Confirm and save"/);
+  assert.match(card, /sector_confirmed:true/);
   assert.match(card, /\/api\/map\/\$\{jobId\}\/save`/);
   assert.match(card, /new_sector_definition:newDef\.trim\(\)\}:\{\}\)\}\],attest:true/);
   assert.doesNotMatch(card, /VerifyBox|setConfirmVerify/);
