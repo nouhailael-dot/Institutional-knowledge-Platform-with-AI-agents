@@ -645,11 +645,14 @@ def actor_rubric_record_schema(
     }
     rubric_properties["hub_matches"] = {
         "type": "array",
+        # With no hub in the database there is nothing to match, and an empty list of
+        # allowed names is not a valid schema (30 Dec 2026).
+        **({} if hub_names else {"maxItems": 0}),
         "items": {
             "type": "object",
             "additionalProperties": False,
             "properties": {
-                "name": {"type": "string", "enum": hub_names},
+                "name": {"type": "string", **({"enum": hub_names} if hub_names else {})},
                 "evidence": {"type": "string", "minLength": 1, "maxLength": 500},
             },
             "required": ["name", "evidence"],

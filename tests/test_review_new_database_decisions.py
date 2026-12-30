@@ -137,6 +137,38 @@ class ParkedAndRunCardTests(unittest.TestCase):
         self.assertEqual(self.one("SELECT reason FROM directory.decision WHERE review_item_id=%s", cid)[0],
                          "No reason given")
 
+    def test_a_twin_added_since_is_shown_and_never_added_by_accident(self):
+        """30 Dec 2026: "New York Center for AI Responsibility and Research" and "... & Research",
+        two cards of one request: verifying both made two records."""
+        def held(name, website):
+            card = self.card()
+            card.columns.update(name=f"{name} {self.tag}", website=website)
+            with psycopg.connect(URL) as conn:
+                return wa.hold_new(conn, Who.named_agent("Explore and Map"), card,
+                                   owner_user_id=self.user)["review_item_id"]
+
+        def records():
+            return self.db.execute("SELECT count(*) FROM directory.record WHERE name LIKE %s "
+                                   "AND merged_into IS NULL", (f"%{self.tag}",)).fetchone()[0]
+
+        first = held("Phosphate Center and Lab", f"https://www.fl-{self.tag}.edu/centers/phosphate")
+        twin = held("Phosphate Center & Lab", f"https://a-{self.tag}.org")
+        self.assertEqual(self.store.get(twin)["top_matches"], [])        # nothing there yet
+        added = self.decide(first, "new")["canonical_entity_id"]
+
+        shown = self.store.get(twin)
+        self.assertEqual([m["entity_id"] for m in shown["top_matches"]], [added])
+        self.assertEqual(shown["duplicate_state"], "already_exists")     # the page marks Same record
+        with self.assertRaises(ReviewConflict) as refused:               # pressed without seeing it
+            self.decide(twin, "new")
+        self.assertIn("already in the Ecosystem Directory", str(refused.exception))
+        self.assertEqual((records(), self.store.get(twin)["status"]), (1, "pending_review"))
+        self.assertEqual(self.decide(twin, "same_existing", target_id=added)["canonical_entity_id"], added)
+        self.assertEqual(records(), 1)
+        third = held("Phosphate Center & Lab", f"https://b-{self.tag}.org")
+        self.decide(third, "new", matches_seen=[added])                  # seen, and still a new record
+        self.assertEqual(records(), 2)
+
     def test_a_card_from_a_run_gives_its_run_item_the_outcome(self):
         req = self.one("INSERT INTO directory.request (kind, title) VALUES ('Data Feed import', 'Test import') "
                        "RETURNING request_id")[0]

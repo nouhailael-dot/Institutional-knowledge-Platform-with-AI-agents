@@ -45,6 +45,9 @@ MAP_CHECKS_RUN = "v2-review:agents"
 # The page's field -> (the new table's column, how it is shown and saved).
 #   text: as it is; list: "a; b"; json: text, kept as it was unless changed;
 #   category / category_type / sector: the page's code <-> the list's name.
+# How the duplicate rule (src/same_record) names each record type.
+_RULE_TYPE = {"actor": "actor", "event": "event", "person": "person"}
+
 PAGE_FIELDS = {
     "organization": {
         "name": ("name", "text"), "actor_category": ("category", "category"),
@@ -438,7 +441,7 @@ class DirectoryReviewStore:
         cards = self._cards(candidate_id)
         if not cards:
             raise KeyError(candidate_id)
-        return cards[0]
+        return _with_current_match(cards[0])
 
     def source_run_ids(self) -> list[str]:
         return []                                       # whose a card is: filtered in the query
@@ -669,6 +672,49 @@ def _changed(candidate_id: str, candidate: dict, columns: dict) -> dict:
             if not (current.get(k) == v or (v in empty and current.get(k) in empty))}
 
 
+def _current_match(card: dict) -> dict | None:
+    """The record already in the Directory that a waiting card may be, by the one duplicate
+    rule (the Data Feed's and Explore and Map's own matcher)."""
+    from src.datafeed.matching import Matcher
+
+    kind = _RULE_TYPE.get(card["entity_type"])
+    if kind is None:
+        return None
+    p = card["reviewed_payload"]
+    fields = {"name": p.get("name"), "website": p.get("website"), "country": p.get("country"),
+              "state_code": p.get("state"), "alternate_names": card["agent_metadata"].get("alt_names"),
+              "start_date": p.get("next_date"), "end_date": p.get("end_date"),
+              "affiliation": p.get("affiliation")}
+    fields = {k: str(v) if isinstance(v, date) else v for k, v in fields.items() if v not in (None, "", [])}
+    if not fields.get("name"):
+        return None
+    with get_connection() as conn:
+        conn.execute("SET LOCAL search_path TO directory, extensions, public")   # the matcher's tables
+        matcher = Matcher(conn)
+        found = matcher.flag(kind, getattr(matcher, kind)(fields))
+    return found if found.get("entity_id") and found.get("kind") in ("existing", "possible") else None
+
+
+def _with_current_match(card: dict) -> dict:
+    """A waiting card that carries a record, with the existing record it may be.
+
+    30 Dec 2026: two cards of one request were the same center ("... & Research", "... and
+    Research"). The first was verified; the second still showed no match, because a card was
+    compared only when it was raised, and Verify added it a second time."""
+    meta = card["agent_metadata"]
+    if (card["status"] != "pending_review" or meta.get("parked_record")
+            or meta.get("review_card") not in ("New record", "Possible duplicate")):
+        return card
+    found = _current_match(card)
+    if found is None or found["entity_id"] in {str(m.get("entity_id")) for m in card["top_matches"]}:
+        return card
+    match = {k: found[k] for k in ("entity_id", "name", "reason", "pending_deletion") if found.get(k)}
+    match["found_since"] = True
+    card["top_matches"] = meta["top_matches"] = [match, *card["top_matches"]]
+    card["duplicate_state"] = "already_exists" if found["kind"] == "existing" else "possible_duplicate"
+    return card
+
+
 def update(store: DirectoryReviewStore, candidate_id: str, fields: dict) -> dict:
     """Save the page's edits to a waiting card (nothing is decided)."""
     candidate = store.get(candidate_id)
@@ -706,7 +752,7 @@ def decide(store: DirectoryReviewStore, candidate_id: str, *, decision_kind: str
            target_id: str | None = None, notes: str | None = None, edited_payload: dict | None = None,
            rejection_reason: str | None = None, rejection_reason_other: str | None = None,
            confirmed: bool = False, ghus_notes: str | None = None, keep_both: bool = False,
-           **_ignored) -> dict:
+           matches_seen: list[str] | None = None, **_ignored) -> dict:
     """One of Review's buttons on a card: verify as new, same as an existing record,
     reject, or park - in what each kind of card means by them."""
     if confirmed is not True:
@@ -749,6 +795,15 @@ def decide(store: DirectoryReviewStore, candidate_id: str, *, decision_kind: str
                 raise ReviewValidationError("Select the existing record for a same-existing decision.")
             _call(w.same_as, candidate_id, str(target_id).strip(), notes=notes)
         else:
+            if edited_payload:                      # the name or website may be new: ask again
+                candidate = store.get(candidate_id)
+            unseen = [m for m in candidate["top_matches"] if m.get("found_since")
+                      and str(m["entity_id"]) not in {str(s) for s in matches_seen or []}]
+            if unseen:
+                raise ReviewConflict(
+                    f"Not saved: “{unseen[0]['name']}” is already in the Ecosystem Directory and looks like the "
+                    f"same record ({unseen[0].get('reason') or 'same name'}). It is shown on the card now: mark "
+                    "it Same record to merge, or press Verify again to add this one as a new record.")
             _call(w.add_new, candidate_id, notes=notes)
     elif kind == "pending_update":
         _call(w.decide_value, candidate_id, use_new=decision_kind == "new", notes=notes)

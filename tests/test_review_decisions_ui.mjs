@@ -17,6 +17,12 @@ test('Verify adds a record as new unless it is marked the same as a duplicate', 
   assert.match(component, />Same record</);
 });
 
+test('Verify says which existing records the card showed, and shows one it did not', () => {
+  // 30 Dec 2026: two cards of the same center were both added as new.
+  assert.match(component, /matches_seen: \(selected\.top_matches \|\| \[\]\)\.map\(m => String\(m\.entity_id/);
+  assert.match(component, /already in the Ecosystem Directory\/\.test\(exception\.message\)[\s\S]{0,400}top_matches: fresh\.top_matches/);
+});
+
 test('the Decision box no longer repeats Reject and Park', () => {
   assert.doesNotMatch(component, /<span>Decision<\/span>/);
   assert.doesNotMatch(component, /FIELDS\.rejectionReason\}<\/span>/);

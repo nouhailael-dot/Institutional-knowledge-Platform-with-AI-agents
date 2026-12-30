@@ -65,7 +65,7 @@ from src.review import (AdmissionBridge, AdmissionBridgeError, DuplicateRisk, Po
                         PostgresReviewSourceError, ReadOnlyRunStore,
                         ReviewConflict, ReviewNotConfigured, ReviewStore,
                         ReviewValidationError, TaxonomyError, catalog_payload)
-from src.router import format_sql_answer, plan, run_sql
+from src.router import NOTHING_FOUND_NOTE, format_sql_answer, found_nothing, plan, run_sql
 
 logger = logging.getLogger(__name__)
 
@@ -447,35 +447,18 @@ def _parked_hits(question: str, hits: list[dict], visible=None) -> list[dict]:
         return []
 
 
-@app.get("/api/ask/stream")
-def ask_stream(question: str = Query(..., min_length=1),
-               doc_id: str | None = Query(None),
-               history: str | None = Query(None)):
-    """Server-Sent Events: `meta` (route + sources/sql + rewritten), then `delta`*, `done`.
-
-    Multi-turn: `history` is a JSON list of prior turns [{"q":..,"a":..}, ...]. When
-    present, the follow-up is condensed into a standalone question (cheap model)
-    before routing/retrieval, so "which of those are in Florida?" resolves against
-    the previous answer instead of being searched literally. `meta.rewritten`
-    carries the standalone form when it differs (shown in the UI for transparency).
-    """
-    # Who asked, taken now: the answer streams after this function returns.
-    from src.identity import current_account
-    asker = current_account()
-    # Parked organizations come only from the asker's own maps (and those from
-    # before accounts); read now, for the same reason. Unknown owners: none.
-    try:
-        own_maps = personal.visible_test("map")
-    except personal.OwnershipUnavailable:
-        own_maps = lambda _id: False  # noqa: E731
-
+def _ask_usage(asker):
+    """``on_usage(model, usage)`` for whoever is asking, taken now (an answer streams after
+    the request returns). Every AI call of a question is recorded: reading the follow-up,
+    choosing how to answer, wording a lookup and the answer itself (30 Dec 2026; before, a
+    question answered by a lookup cost money and was recorded nowhere)."""
     from src import usage_ledger
     from src.identity import current_user_id
     new_database = usage_ledger.on_new_database()
     asker_id = current_user_id()          # on the new database: the account (or local test account)
 
     def on_usage(model, usage):
-        """The answer's token usage, priced like the maps' calls (accounts Phase 5); on the
+        """One call's token usage, priced like the maps' calls (accounts Phase 5); on the
         new database one row in usage per call (decision 8, 8 Dec 2026)."""
         if asker is None and not new_database:
             return
@@ -501,6 +484,33 @@ def ask_stream(question: str = Query(..., min_length=1),
                               input_tokens=tokens_in, output_tokens=tokens_out,
                               detail={"model": model}, account=asker)
 
+    return on_usage
+
+
+@app.get("/api/ask/stream")
+def ask_stream(question: str = Query(..., min_length=1),
+               doc_id: str | None = Query(None),
+               history: str | None = Query(None)):
+    """Server-Sent Events: `meta` (route + sources/sql + rewritten), then `delta`*, `done`.
+
+    Multi-turn: `history` is a JSON list of prior turns [{"q":..,"a":..}, ...]. When
+    present, the follow-up is condensed into a standalone question (cheap model)
+    before routing/retrieval, so "which of those are in Florida?" resolves against
+    the previous answer instead of being searched literally. `meta.rewritten`
+    carries the standalone form when it differs (shown in the UI for transparency).
+    """
+    # Who asked, taken now: the answer streams after this function returns.
+    from src.identity import current_account
+    asker = current_account()
+    # Parked organizations come only from the asker's own maps (and those from
+    # before accounts); read now, for the same reason. Unknown owners: none.
+    try:
+        own_maps = personal.visible_test("map")
+    except personal.OwnershipUnavailable:
+        own_maps = lambda _id: False  # noqa: E731
+
+    on_usage = _ask_usage(asker)
+
     def gen():
         q = question.strip()
         if not q:
@@ -512,7 +522,7 @@ def ask_stream(question: str = Query(..., min_length=1),
                 turns = json.loads(history)
             except Exception:
                 turns = []
-        standalone = condense_question(turns, q) if turns else q
+        standalone = condense_question(turns, q, on_usage=on_usage) if turns else q
         rewritten = standalone if standalone.strip().lower() != q.lower() else None
 
         # Document attached -> merge doc chunks + map hits into one cited answer.
@@ -532,15 +542,21 @@ def ask_stream(question: str = Query(..., min_length=1),
             yield _sse("done", {})
             return
 
-        mode, sql = plan(standalone)
+        mode, sql = plan(standalone, on_usage=on_usage)
+        empty = None                    # an exact lookup that matched nothing: (columns, rows)
         if mode == "sql":
             try:
                 cols, rows = run_sql(sql)
-                answer = format_sql_answer(standalone, sql, cols, rows)
-                yield _sse("meta", {"mode": "sql", "sql": sql, "rewritten": rewritten})
-                yield _sse("delta", {"text": answer})
-                yield _sse("done", {})
-                return
+                if found_nothing(rows):
+                    # 30 Dec 2026: it may have looked in the wrong place, so the records are
+                    # searched by meaning too, and the answer is told what the lookup said.
+                    empty = (cols, rows)
+                else:
+                    answer = format_sql_answer(standalone, sql, cols, rows, on_usage=on_usage)
+                    yield _sse("meta", {"mode": "sql", "sql": sql, "rewritten": rewritten})
+                    yield _sse("delta", {"text": answer})
+                    yield _sse("done", {})
+                    return
             except Exception:
                 mode = "semantic"      # fall back to map search, same as the UI
 
@@ -550,8 +566,11 @@ def ask_stream(question: str = Query(..., min_length=1),
         hits += _parked_hits(standalone, hits, own_maps)
         yield _sse("meta", {"mode": "semantic", "sources": _sources(hits), "rewritten": rewritten})
         if hits:
-            for chunk in stream_answer(standalone, hits, on_usage=on_usage):
+            told_too = {"note": NOTHING_FOUND_NOTE} if empty else {}
+            for chunk in stream_answer(standalone, hits, on_usage=on_usage, **told_too):
                 yield _sse("delta", {"text": chunk})
+        elif empty:
+            yield _sse("delta", {"text": format_sql_answer(standalone, sql, *empty, on_usage=on_usage)})
         yield _sse("done", {})
 
     def told():
@@ -584,8 +603,9 @@ def ask_to_map_handoff(payload: HandoffRequest):
     """
     if not payload.history:
         raise HTTPException(status_code=400, detail="There is no conversation to carry over.")
+    from src.identity import current_account
     try:
-        return ask_handoff(payload.history)
+        return ask_handoff(payload.history, on_usage=_ask_usage(current_account()))
     except Exception:
         raise HTTPException(status_code=502,
                             detail="Could not read the conversation. Describe the map yourself.")
@@ -1466,7 +1486,12 @@ def map_save_verified(job_id: str, payload: SaveRequest):
     uploader = current_user()
     when = time.time()
     def change(result, workflow):
-        for pick, outcome in zip(payload.records, results):
+        for pick, chosen, outcome in zip(payload.records, picks, results):
+            before = chosen[1].get("_db_save") or {}
+            if (before.get("saved_as") == "new" and outcome.get("record_id")
+                    and before.get("record_id") == outcome["record_id"]):
+                # Saved a second time: it is still the record this map added (30 Dec 2026).
+                outcome = {**outcome, "saved_as": "new"}
             review.mark_saved(result, workflow, pick.name, pick.website, pick.kind,
                               {"outcome": outcome["outcome"], "reason": outcome["reason"],
                                "by": uploader, "at": when,
@@ -1893,6 +1918,9 @@ class ReviewChangeRequest(BaseModel):
 
 class ReviewAdmissionRequest(ReviewDecisionRequest):
     decision_kind: str
+    # The existing records the card showed when Verify was pressed (30 Dec 2026): a match
+    # the person has not seen stops the save instead of making a second record.
+    matches_seen: list[str] = Field(default_factory=list, max_length=20)
     keep_both: bool = False
     target_id: str | None = None
     hub_ids: list[str] = Field(default_factory=list)

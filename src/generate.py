@@ -16,7 +16,7 @@ import os
 import anthropic
 from dotenv import load_dotenv
 
-from src.claude_models import HAIKU, OPUS, SONNET, apply_model_rules, declined
+from src.claude_models import HAIKU, OPUS, SONNET, apply_model_rules, declined, tell_usage
 
 load_dotenv()
 
@@ -40,7 +40,7 @@ rewritten question — no preamble. If the follow-up already stands on its own, 
 return it unchanged."""
 
 
-def condense_question(history: list[dict], question: str) -> str:
+def condense_question(history: list[dict], question: str, on_usage=None) -> str:
     """Turn a follow-up into a standalone query. `history` = [{'q':..,'a':..}, ...].
 
     Runs on a cheap model. Returns `question` unchanged when there's no history
@@ -55,6 +55,7 @@ def condense_question(history: list[dict], question: str) -> str:
         resp = _get_client().messages.create(**apply_model_rules(dict(
             model=CONDENSE_MODEL, max_tokens=256,
             system=_with_background(_CONDENSE_SYSTEM), messages=[{"role": "user", "content": user}])))
+        tell_usage(on_usage, CONDENSE_MODEL, resp)
         if declined(resp):
             return question
         out = "".join(b.text for b in resp.content if b.type == "text").strip()
@@ -117,7 +118,7 @@ _HANDOFF_TOOL = {
 }
 
 
-def ask_handoff(history: list[dict]) -> dict:
+def ask_handoff(history: list[dict], on_usage=None) -> dict:
     """What an Ask conversation established, for Build a Map to start from.
 
     `history` = [{'q':..,'a':..,'sources':[names]}, ...] — the WHOLE thread, not a
@@ -135,6 +136,7 @@ def ask_handoff(history: list[dict]) -> dict:
         model=HANDOFF_MODEL, max_tokens=2048, system=_with_background(_HANDOFF_SYSTEM),
         tools=[_HANDOFF_TOOL],
         messages=[{"role": "user", "content": convo[:24000]}])))
+    tell_usage(on_usage, HANDOFF_MODEL, resp)
     for block in resp.content:
         if block.type == "tool_use" and block.name == "submit_handoff":
             data = block.input
@@ -236,9 +238,10 @@ def _format_context(entities: list[dict]) -> str:
     return "\n\n".join(blocks)
 
 
-def _build_messages(question: str, entities: list[dict]) -> list[dict]:
+def _build_messages(question: str, entities: list[dict], note: str | None = None) -> list[dict]:
     context = _format_context(entities) if entities else "(no sources retrieved)"
-    user_content = f"SOURCES:\n\n{context}\n\n---\n\nQUESTION: {question}"
+    note = f"NOTE: {note}\n\n" if note else ""
+    user_content = f"SOURCES:\n\n{context}\n\n---\n\n{note}QUESTION: {question}"
     return [{"role": "user", "content": user_content}]
 
 
@@ -253,14 +256,15 @@ def answer_question(question: str, entities: list[dict]) -> str:
     return declined(resp) or "".join(b.text for b in resp.content if b.type == "text")
 
 
-def stream_answer(question: str, entities: list[dict], on_usage=None):
+def stream_answer(question: str, entities: list[dict], on_usage=None, note: str | None = None):
     """Streaming: yield answer text chunks as they arrive (used by the UI).
+    ``note`` is what the answer must know beyond its sources (router.NOTHING_FOUND_NOTE).
     ``on_usage(model, usage)`` receives the answer's token usage once it ends."""
     with _get_client().messages.stream(**apply_model_rules(dict(
         model=MODEL,
         max_tokens=MAX_TOKENS,
         system=_with_background(_system()),
-        messages=_build_messages(question, entities),
+        messages=_build_messages(question, entities, note),
     ), streaming=True)) as stream:
         wrote = False
         for text in stream.text_stream:

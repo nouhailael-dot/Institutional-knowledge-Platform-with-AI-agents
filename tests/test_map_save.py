@@ -332,6 +332,34 @@ class NewDatabaseRouteTests(unittest.TestCase):
             self.assertNotIn("datafeed", source.lower())
             self.assertNotIn("execute(", source)
 
+    def test_a_card_saved_a_second_time_is_still_the_record_this_map_added(self):
+        """30 Dec 2026: after a second save the card said "existing", and its sector could no
+        longer be changed on the card."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import backend.app as app
+
+        card = {"name": "Delta Lab", "website": None, "sector": "Water"}
+        stored = {"result": {"entities": {"actor": [card]}}, "description": "Water labs"}
+        maps = SimpleNamespace(edit_result=lambda job, change: change(stored["result"], {"found": []}))
+        outcomes = [{"outcome": "directory", "reason": "", "record_id": "r1", "saved_as": "new"},
+                    {"outcome": "directory", "reason": "", "record_id": "r1", "saved_as": "existing"},
+                    {"outcome": "directory", "reason": "", "record_id": "r2", "saved_as": "existing"}]
+        payload = app.SaveRequest(records=[app.SavePick(name="Delta Lab", sector="Water",
+                                                        sector_confirmed=True)], attest=True)
+        said = []
+        with patch.object(app, "map_record", lambda job: stored), \
+                patch.object(app, "map_store", lambda: maps), \
+                patch.object(app, "public_map", lambda job: {}), \
+                patch.object(app, "_directory_changed", lambda: None), \
+                patch.object(app, "current_user", lambda: "Tester"), \
+                patch.object(app.map_writes, "sectors", lambda: [{"code": "WATER", "label": "Water"}]), \
+                patch.object(app.map_writes, "save", lambda picks, **kw: [outcomes.pop(0)]):
+            for _ in range(3):
+                app.map_save_verified("job", payload)
+                said.append(card["_db_save"]["saved_as"])
+        self.assertEqual(said, ["new", "new", "existing"])        # another record is not this map's
+
 
 if __name__ == "__main__":
     unittest.main()

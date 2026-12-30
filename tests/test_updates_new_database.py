@@ -116,6 +116,7 @@ class BridgeTests(unittest.TestCase):
     def test_the_one_off_spending_is_counted(self):
         from src import dashboard
         self.assertNotIn("One-off organization updates", dashboard.NOT_COUNTED_YET)
+        self.assertNotIn("Monitor and Update", dashboard.NOT_COUNTED_YET)       # each run is in usage
 
 
 @unittest.skipUnless(URL, "WRITER_TEST_DATABASE_URL is not set")

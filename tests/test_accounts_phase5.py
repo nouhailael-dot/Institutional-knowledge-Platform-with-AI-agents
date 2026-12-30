@@ -187,7 +187,7 @@ def test_scheduled_runs_go_to_the_request_owner_and_run_now_to_whoever_pressed_i
     assert (_op(ops, pressed)["user"], _op(ops, pressed)["trigger"]) == ("Pat Presser", "run_now")
     assert (_op(ops, later)["user"], _op(ops, later)["trigger"]) == ("Olga Owner", "scheduled")
     assert (_op(ops, later_shared)["user"], _op(ops, later_shared)["trigger"]) == ("Not recorded", "scheduled")
-    assert _op(ops, pressed)["feature"] == "Discovery requests"
+    assert _op(ops, pressed)["feature"] == "Find New Records"
 
 
 def test_a_check_is_charged_once_whether_or_not_it_was_applied(world):
@@ -269,7 +269,7 @@ def test_ask_answers_record_tokens_and_a_cost_only_when_the_model_has_a_price(wo
         on_usage(model, SimpleNamespace(input_tokens=1200, output_tokens=300))
 
     monkeypatch.setattr(app_module, "stream_answer", fake_stream)
-    monkeypatch.setattr(app_module, "plan", lambda q: ("semantic", None))
+    monkeypatch.setattr(app_module, "plan", lambda q, on_usage=None: ("semantic", None))
     monkeypatch.setattr(app_module, "retrieve", lambda q, **kw: [{"name": "x"}])
     monkeypatch.setattr(app_module, "_parked_hits", lambda q, hits, visible=None: [])
     monkeypatch.setattr(app_module, "_sources", lambda hits: [])
@@ -277,7 +277,7 @@ def test_ask_answers_record_tokens_and_a_cost_only_when_the_model_has_a_price(wo
     async def drain(response):
         return [chunk async for chunk in response.body_iterator]
 
-    for model in ("claude-sonnet-5", "claude-opus-4-8"):
+    for model in ("claude-sonnet-5", "a-model-with-no-price"):
         with signed_in_as(account):
             response = app_module.ask_stream(question="Who works on water?", doc_id=None, history=None)
         asyncio.run(drain(response))

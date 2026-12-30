@@ -19,9 +19,10 @@ Either guard alone blocks writes; both together make it safe.
 
 import re
 import time
+from decimal import Decimal
 
 from src.db import get_readonly_connection
-from src.claude_models import HAIKU, apply_model_rules, declined
+from src.claude_models import HAIKU, apply_model_rules, declined, tell_usage
 from src.generate import _get_client, MODEL
 
 # A compact schema so Claude writes correct SQL. Only the tables useful for
@@ -162,14 +163,16 @@ def _with_background(system):
     return um6p_profile.with_context(system, "answer")
 
 
-def plan(question: str) -> tuple[str, str | None]:
-    """Return ("sql", <query>) for structured questions, else ("semantic", None)."""
+def plan(question: str, on_usage=None) -> tuple[str, str | None]:
+    """Return ("sql", <query>) for structured questions, else ("semantic", None).
+    ``on_usage(model, usage)`` receives the call's token usage (30 Dec 2026)."""
     resp = _get_client().messages.create(**apply_model_rules(dict(
         model=MODEL,
         max_tokens=600,
         system=_with_background(planner_system()),
         messages=[{"role": "user", "content": question}],
     )))   # the SQL plan decides the answer: Opus at its default effort
+    tell_usage(on_usage, MODEL, resp)
     text = "".join(b.text for b in resp.content if b.type == "text").strip()
     sql = _extract_sql(text)
     if sql and is_safe_select(sql):
@@ -199,8 +202,24 @@ def run_sql(sql: str) -> tuple[list[str], list[tuple]]:
     return cols, rows
 
 
+def found_nothing(rows: list[tuple]) -> bool:
+    """The lookup matched no record: no row, or one row of counts that are all zero."""
+    return not rows or (len(rows) == 1 and all(v is None or (isinstance(v, (int, float, Decimal)) and not isinstance(v, bool) and not v)
+                                               for v in rows[0]))
+
+
+# What the answer is told when the exact lookup matched nothing and the records are then
+# searched by meaning (30 Dec 2026): "who is in the Midwest hydrogen hub?" was looked up in
+# the hub list only and answered "none", while the alliance itself is a record.
+NOTHING_FOUND_NOTE = (
+    "An exact lookup of the database for this question matched no record (a count of 0). It may "
+    "have looked in the wrong place, for example for a hub when the name is an organization's. "
+    "If the sources above answer the question, answer from them. If they do not, say plainly that "
+    "Compass has none, and never present a source as a match when it does not fit the question.")
+
+
 def format_sql_answer(question: str, sql: str, cols: list[str],
-                      rows: list[tuple]) -> str:
+                      rows: list[tuple], on_usage=None) -> str:
     """Phrase the query result as a concise answer. The number/list is EXACT
     (it came straight from the database), so the answer can be authoritative."""
     table = " | ".join(cols) + "\n" + "\n".join(
@@ -223,6 +242,7 @@ def format_sql_answer(question: str, sql: str, cols: list[str],
         messages=[{"role": "user", "content":
                    f"Question: {question}\n\nSQL run:\n{sql}\n\nResult:\n{table}"}],
     ), effort="low"))
+    tell_usage(on_usage, HAIKU, resp)
     return declined(resp) or "".join(b.text for b in resp.content if b.type == "text")
 
 

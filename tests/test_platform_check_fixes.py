@@ -38,7 +38,7 @@ def _asked(monkeypatch, fail_after_text):
             yield "The FIPR Institute works on"
         raise RuntimeError("Error code: 400 - {'type': 'error', 'error': {'message': "
                            "'Your credit balance is too low'}}")
-    monkeypatch.setattr(app_module, "plan", lambda q: ("semantic", None))
+    monkeypatch.setattr(app_module, "plan", lambda q, on_usage=None: ("semantic", None))
     monkeypatch.setattr(app_module, "retrieve", lambda q: [{"name": "FIPR", "entity_id": "1",
                                                             "entity_type": "actor", "doc_text": "x"}])
     for name, value in (("_ask_visible", lambda hits: hits), ("_earlier_records", lambda turns, hits: []),

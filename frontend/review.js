@@ -2762,6 +2762,9 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
           edited_payload: ["reject", "defer"].includes(decisionKind)
             ? null : changedOnly(editableReviewPayload(selected, draft), prefilledFacts.current),
           target_id: targetId.trim() || null,
+          // The existing records shown on this card: one the reviewer has not seen stops
+          // the save instead of making a second record (30 Dec 2026).
+          matches_seen: (selected.top_matches || []).map(m => String(m.entity_id || "")).filter(Boolean),
           hub_ids: hubIds,
           proposed_hub: proposeHub && proposedHub.name.trim()
             ? {name: proposedHub.name.trim(), rationale: proposedHub.rationale.trim() || null}
@@ -2791,6 +2794,14 @@ export function createReviewPage({html, useEffect, useRef, useState}) {
         await load(undefined, true);
       } catch (exception) {
         setError(exception.message);
+        if (/already in the Ecosystem Directory/.test(exception.message)) {
+          // Added since this card was opened: show it here, keeping what was typed.
+          const fresh = await request(`/api/review/candidates/${selected.candidate_id}`).catch(() => null);
+          if (fresh) {
+            setSelected(current => current && current.candidate_id === fresh.candidate_id
+              ? {...current, top_matches: fresh.top_matches, duplicate_state: fresh.duplicate_state} : current);
+          }
+        }
       } finally {
         setBusy(false);
       }

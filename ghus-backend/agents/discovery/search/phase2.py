@@ -875,8 +875,8 @@ def fetch_score_stage_actors(
         raise RuntimeError("actor rubric pipeline requires actor types loaded from the database")
     if not sector_codes:
         raise RuntimeError("actor rubric pipeline requires seeded sector codes")
-    if not hub_names:
-        raise RuntimeError("actor rubric pipeline requires the canonical hub list")
+    # No hub is not a fault (30 Dec 2026): the new database starts without any, and every
+    # request for organizations failed after its paid search. A page then matches no hub.
     # Thresholds and gate settings come from configuration, so recalibrating the
     # bands is a config change, never a code change.
     quality_settings = quality_config(config)

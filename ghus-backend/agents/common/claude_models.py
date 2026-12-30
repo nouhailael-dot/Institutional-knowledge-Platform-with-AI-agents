@@ -133,6 +133,18 @@ def apply_model_rules(kwargs: dict[str, Any], *, effort: str | None = None,
     return request
 
 
+def tell_usage(on_usage: Any, model: str, response: Any) -> None:
+    """Give one call's token usage to ``on_usage(model, usage)``, when somebody counts it.
+    Recording usage never breaks an answer."""
+    usage = getattr(response, "usage", None)
+    if on_usage is None or usage is None:
+        return
+    try:
+        on_usage(model, usage)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def declined(response: Any) -> str | None:
     """A plain sentence when Claude declined the request, else None."""
     if getattr(response, "stop_reason", None) != "refusal":

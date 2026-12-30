@@ -107,6 +107,25 @@ def test_actor_record_schema_tracks_extractable_canonical_model_fields_exactly()
     assert "location_city" in record_schema["properties"]
 
 
+def test_with_no_hub_yet_the_page_is_asked_for_none_and_none_is_invented():
+    """30 Dec 2026: the new database started without a hub, and every Find New Records run
+    for organizations failed ("requires the canonical hub list") after its paid search."""
+    schema = actor_rubric_record_schema(
+        actor_types=["company", "university"], sector_codes=["WATER"], hub_names=[])
+    hubs = schema["properties"]["rubric"]["properties"]["hub_matches"]
+    assert hubs["maxItems"] == 0
+    assert "enum" not in hubs["items"]["properties"]["name"]      # an empty enum is no schema
+
+    payload = _analysis_payload()
+    payload["rubric"]["hub_matches"] = [{"name": "Invented Hub", "evidence": "a guess"}]
+    analysis = ActorRubricExtractor(StubToolClient(payload)).extract(
+        FetchedDoc.from_content(url="https://example.org/about",
+                                content="Example Research Organisation"),
+        actor_types=["company", "university"], sector_codes=["WATER"], hub_names=[])
+    assert analysis.record["name"] == "Example Research Organisation"
+    assert analysis.rubric["hub_matches"] == []                    # no hub is ever invented
+
+
 def test_actor_record_schema_carries_every_canonical_string_length():
     schema = actor_rubric_record_schema(
         actor_types=["company", "university"],
@@ -288,7 +307,8 @@ def test_actor_phase_reports_prompt_cache_hit_rate_and_truncation_count(tmp_path
     assert stats["actor_rubric_cleaned_chars"] > stats["actor_rubric_sent_chars"]
 
 
-def test_actor_fetch_failure_is_backfilled_until_loaded_page_budget_is_full(tmp_path):
+@pytest.mark.parametrize("hub_names", [["Texas Water Systems Hub"], []])      # no hub yet: 30 Dec 2026
+def test_actor_fetch_failure_is_backfilled_until_loaded_page_budget_is_full(tmp_path, hub_names):
     config = copy.deepcopy(load_sources_config(PROJECT_ROOT)["open_web_discovery"])
     # This test counts pages and calls; the official-site follow-up has its own test.
     config["actor_followup_min_score"] = 0.60
@@ -331,7 +351,7 @@ def test_actor_fetch_failure_is_backfilled_until_loaded_page_budget_is_full(tmp_
         audit_rows=[],
         actor_types=["company"],
         sector_codes=["WATER"],
-        hub_names=["Texas Water Systems Hub"],
+        hub_names=hub_names,
         actor_context={"coverage_counts": {}},
         source=source,
         rubric_extractor=ActorRubricExtractor(StubToolClient(_analysis_payload())),
