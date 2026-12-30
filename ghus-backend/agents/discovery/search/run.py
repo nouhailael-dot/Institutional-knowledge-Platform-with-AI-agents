@@ -479,6 +479,7 @@ def run_search_triage(
                     session, discovery_request, triaged_results
                 )
                 actor_context["max_new_actors"] = discovery_request.max_new_actors
+                actor_context["already_known"] = discovery_request.already_known
                 # The whole request, for the page scorer (agent optimization 4.1-4.3).
                 actor_context["request_context"] = discovery_request.scoring_context()
                 # The request's topic, for candidates that were never search

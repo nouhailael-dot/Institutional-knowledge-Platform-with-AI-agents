@@ -253,7 +253,21 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(payload["suggested_hubs"], ["Central Valley Water Hub"])
         self.assertEqual(payload["links"], [])                          # a suggestion, never a link
 
-    def test_a_category_type_from_another_category_is_left_empty(self):
+    def test_the_search_is_told_what_the_directory_already_holds(self):
+        # 30 Dec 2026: a request's places are for new records; what is held already ranks last.
+        held, fresh = f"Delta Water Lab {self.tag}", f"Desal New Lab {self.tag}"
+        self.org(held)
+        asked = {}
+
+        def discover(request, *, max_usd):
+            for name in (held, fresh):
+                asked[name] = request.already_known(self.candidate(name, "review"))
+            asked["no name"] = request.already_known({"record_preview": {}})
+            return {"candidates": [], "stats": {}, "cost_usd": 0.0}
+        answer = self.run_now(self.find_request(), discover=discover)
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(asked, {held: True, fresh: False, "no name": False})
+
         fresh = f"Desal Other Lab {self.tag}"
         found = self.candidate(fresh, "auto_high")
         found["record_preview"]["category_type"] = "medical_school"   # a university's type

@@ -210,6 +210,12 @@ class _Candidate:
     triage_reason: str | None = None
 
 
+@dataclass(frozen=True)
+class _Page(_Candidate):
+    score_breakdown: dict | None = None
+    record_preview: dict | None = None
+
+
 def test_one_run_adds_no_more_than_the_request_allows():
     candidates = [
         _Candidate("a", "u/a", "review", 0.80),
@@ -225,6 +231,30 @@ def test_one_run_adds_no_more_than_the_request_allows():
     capped = next(c for c in result if c.candidate_id == "c")
     assert capped.triage_verdict == "capped" and "at most 2" in capped.triage_reason
     assert [c.candidate_id for c in result] == ["a", "b", "c", "d", "e"]  # order kept
+
+
+def test_what_the_request_did_not_ask_for_never_takes_the_place_of_a_match():
+    """30 Dec 2026, a real run for one university hydrogen center in Illinois: the only place
+    went to an undergraduate programme, set aside afterwards, while an electrochemistry
+    institute that matched was held back. The request added nothing."""
+    def page(cid, name, fit, *, met="yes", priority=0.4):
+        return _Page(cid, f"u/{cid}", "review", fit, score_breakdown={"priority_score": priority},
+                     record_preview={"name": name, "request_checks": {"requirements": [
+                         {"requirement": "University research center on clean hydrogen", "met": met}]}})
+
+    pages = [page("reu", "Research Experiences for Undergraduates", 0.85, met="no", priority=0.49),
+             page("anl", "Argonne National Laboratory", 0.95, priority=0.9),
+             page("i2cner", "Electrochemical Energy Conversion, I2CNER", 0.775),
+             page("kenis", "Kenis Group", 0.70, met="unclear")]
+
+    def kept(cap):
+        result, _held = apply_new_actor_cap(
+            pages, cap, already_known=lambda c: c.record_preview["name"].startswith("Argonne"))
+        return [c.candidate_id for c in result if c.score_band]
+
+    assert kept(1) == ["i2cner"]                          # not the programme, not the one already held
+    assert kept(2) == ["i2cner", "kenis"]                 # "unclear" still goes to a person
+    assert kept(4) == ["reu", "anl", "i2cner", "kenis"]   # with room, still recorded as set aside
 
 
 # ------------------------------------------- the real pipeline, run for a request

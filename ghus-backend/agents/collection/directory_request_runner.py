@@ -42,6 +42,7 @@ import json
 import logging
 import os
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -357,19 +358,29 @@ def default_discover(*, runs_dir: Path = RUNS_DIR, conn=None) -> Callable:
 
 
 def outside_request(candidate) -> str | None:
-    """Why a kept page is not what the request asked for, from the page scorer's own
-    checks (15 Dec 2026): U.S. Geological Survey, El Paso Water and a national research
-    hub were held in Review, and their pages paid for, on a request for university
-    research centers. Only a requirement the page plainly fails ("no"), or a page that is
-    no organization's; "unclear" still goes to a person."""
-    checks = (_get(candidate, "record_preview") or {}).get("request_checks") or {}
-    if checks.get("identity") == "not_an_organisation":
-        return "Not kept: the page is not an organization's."
-    unmet = [r["requirement"] for r in checks.get("requirements") or []
-             if isinstance(r, dict) and r.get("met") == "no" and r.get("requirement")]
-    if unmet:
-        return ("Not kept: it does not meet the request (" + "; ".join(unmet))[:300] + ")."
-    return None
+    """Why a kept page is not what the request asked for (the page scorer's own checks)."""
+    from agents.discovery.search.discovery_request import page_outside_request
+
+    return page_outside_request(candidate)
+
+
+def known_in_directory(matcher, entity: str) -> Callable[[object], bool]:
+    """Is what the search kept already a record? By the one duplicate rule. A question that
+    cannot be answered counts as new: the run compares every record again before holding it."""
+    def known(candidate) -> bool:
+        p = dict(_get(candidate, "record_preview") or {})
+        name = p.get("name") or p.get("full_name") or p.get("title")
+        if not name:
+            return False
+        try:
+            return getattr(matcher, entity)({
+                "name": name, "website": p.get("website"), "start_date": p.get("start_date"),
+                "state_code": p.get("state") or p.get("state_code"), "alternate_names": [], "parents": [],
+                "affiliation": p.get("affiliation") or p.get("organization")}).get("kind") == "existing"
+        except Exception:  # noqa: BLE001 - only the order depends on it
+            logger.exception("Could not compare %s with the Directory", name)
+            return False
+    return known
 
 
 def _get(candidate, key, default=None):
@@ -492,7 +503,8 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
     with conn.cursor() as cur:
         cur.execute("SELECT sector_id::text AS id, code FROM directory.sector WHERE active")
         codes = {r["id"]: r["code"] for r in cur.fetchall()}
-    request = DiscoveryRequest.from_subscription(sub, topic_codes=codes)
+    request = replace(DiscoveryRequest.from_subscription(sub, topic_codes=codes),
+                      already_known=known_in_directory(matcher, entity))
     budget = _budget(row, config)
     usage = hold(conn, run_id, row, budget, stage="search", reference=str(row["request_id"]),
                  trigger=trigger)

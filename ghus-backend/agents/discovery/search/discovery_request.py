@@ -21,8 +21,8 @@ Nothing here writes. A request is read from ``actor_update_subscription``
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import date
 
 from agents.common.geography import REGION_STATES, STATE_NAMES, normalize_state
@@ -212,6 +212,8 @@ class DiscoveryRequest:
     # and every criterion read from it, for scoring - (key, items) pairs.
     brief: str | None = None
     criteria: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    # Is a kept candidate already a record in the Directory? Set by the runner (30 Dec 2026).
+    already_known: Callable[[object], bool] | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.entity not in ("actor", "event", "person"):
@@ -476,9 +478,31 @@ def request_actor_queries(
     }
 
 
-def apply_new_actor_cap(candidates, cap: int, *, noun: str = "actors"):
+def page_outside_request(candidate) -> str | None:
+    """Why a kept page is not what the request asked for, from the page scorer's own
+    checks (15 Dec 2026): U.S. Geological Survey, El Paso Water and a national research
+    hub were held in Review, and their pages paid for, on a request for university
+    research centers. Only a requirement the page plainly fails ("no"), or a page that is
+    no organization's; "unclear" still goes to a person."""
+    get = candidate.get if isinstance(candidate, dict) else lambda k: getattr(candidate, k, None)
+    checks = (get("record_preview") or {}).get("request_checks") or {}
+    if checks.get("identity") == "not_an_organisation":
+        return "Not kept: the page is not an organization's."
+    unmet = [r["requirement"] for r in checks.get("requirements") or []
+             if isinstance(r, dict) and r.get("met") == "no" and r.get("requirement")]
+    if unmet:
+        return ("Not kept: it does not meet the request (" + "; ".join(unmet))[:300] + ")."
+    return None
+
+
+def apply_new_actor_cap(candidates, cap: int, *, noun: str = "actors", already_known=None):
     """Keep at most ``cap`` candidates that would reach the map or the queue.
 
+    What the request did not ask for, and what the Directory already holds
+    (``already_known``), rank last: they are set aside later, so they never take
+    the place of a new record (30 Dec 2026: a request for one university hydrogen
+    center kept an undergraduate programme, held back an electrochemistry
+    institute that matched, and added nothing).
     Accepted candidates rank first, then review candidates, each by engagement
     priority and then relevance. The
     rest keep their score and evidence on the candidate row but get no band, so
@@ -494,9 +518,12 @@ def apply_new_actor_cap(candidates, cap: int, *, noun: str = "actors"):
         # GHUS engagement priority orders the kept set; it never excludes.
         return float((getattr(c, "score_breakdown", None) or {}).get("priority_score", 0.0))
 
+    def set_aside(c) -> bool:
+        return bool(page_outside_request(c)) or bool(already_known and already_known(c))
+
     ranked = sorted(
         live,
-        key=lambda c: (c.score_band != "auto_high", -priority(c), -float(c.fit_score or 0.0),
+        key=lambda c: (set_aside(c), c.score_band != "auto_high", -priority(c), -float(c.fit_score or 0.0),
                        c.url),
     )
     keep = {c.candidate_id for c in ranked[:cap]}

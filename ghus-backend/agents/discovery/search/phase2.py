@@ -1451,7 +1451,8 @@ def fetch_score_stage_actors(
     cap = actor_context.get("max_new_actors")
     if cap:
         # One request can never flood the map or the review queue.
-        final, held = apply_new_actor_cap(final, int(cap))
+        final, held = apply_new_actor_cap(final, int(cap),
+                                          already_known=actor_context.get("already_known"))
         stats["actor_request_cap"] = int(cap)
         stats["actor_request_capped"] = held
         if held:
@@ -2098,7 +2099,8 @@ def fetch_score_stage_events(
     stats["events_collapsed_by_name_and_date"] = merged
     if request is not None:
         # At most the request's number of new events per run, strongest first.
-        final, held_back = apply_new_actor_cap(final, request.max_new_actors, noun="events")
+        final, held_back = apply_new_actor_cap(final, request.max_new_actors, noun="events",
+                                               already_known=request.already_known)
         stats["request_cap_held_back"] = held_back
 
     routable = [
@@ -2998,7 +3000,8 @@ def fetch_score_stage_people(
 
     stats["cost_stage_followups_usd"] = round(followup_budget.spent_usd, 6)
     if request is not None:
-        final, held_back = apply_new_actor_cap(final, request.max_new_actors, noun="people")
+        final, held_back = apply_new_actor_cap(final, request.max_new_actors, noun="people",
+                                               already_known=request.already_known)
         stats["request_cap_held_back"] = held_back
 
     routable = [
