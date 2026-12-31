@@ -389,6 +389,17 @@ def _get(candidate, key, default=None):
     return getattr(candidate, key, default)
 
 
+def _why_it_matches(preview: dict) -> str | None:
+    """What the page itself shows of the request, or nothing. The search's own remarks
+    ("Score 0.75 is below the accept threshold") were put here and would have been kept on
+    the record as Match Reason (31 Dec 2026); they stay on the run and the card's note."""
+    if preview.get("match_reason"):
+        return preview["match_reason"]
+    met = [" ".join(str(r["evidence"]).split()) for r in (preview.get("request_checks") or {}).get("requirements") or []
+           if isinstance(r, dict) and r.get("met") == "yes" and str(r.get("evidence") or "").strip()]
+    return "; ".join(dict.fromkeys(met))[:600] or None
+
+
 def _organization(cur, candidate, row: dict) -> tuple[dict, dict]:
     """The card's columns and the run_item's payload, from what the search found."""
     preview = dict(_get(candidate, "record_preview") or {})
@@ -437,7 +448,7 @@ def _organization(cur, candidate, row: dict) -> tuple[dict, dict]:
                "category_type": category_type,
                "classification_note": preview.get("category_note") if category_type else None,
                "primary_sector": sector, **read,
-               "match_reason": preview.get("match_reason") or _get(candidate, "triage_reason")}
+               "match_reason": _why_it_matches(preview)}
     payload = {"name": name, "website": website, "url": _get(candidate, "url"),
                "description": preview.get("description"), "city": columns["city"], "state": state,
                "country": preview.get("country"), "category": category,

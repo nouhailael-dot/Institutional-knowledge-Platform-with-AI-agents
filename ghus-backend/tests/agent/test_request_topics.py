@@ -6,7 +6,7 @@ award" and "programs" added, which found news of government grants and lists of 
 """
 from types import SimpleNamespace
 
-from agents.collection.directory_request_runner import _queries, run_stop
+from agents.collection.directory_request_runner import _queries, _why_it_matches, run_stop
 from agents.discovery.search.discovery_request import (
     COMPANY_SUFFIXES, DiscoveryRequest, request_actor_queries)
 from agents.discovery.search.phase2 import _with_list_pages
@@ -129,6 +129,16 @@ def test_pages_that_could_not_be_read_are_a_note_not_a_stop():
     assert run_stop({"status": "succeeded"}) == (None, None)
     more = {"status": "attention", "status_reason": "request cap: 3 further candidate(s) held back beyond 1"}
     assert run_stop(more) == (None, "3 more found than the request's limit of 1")     # finished
+
+
+def test_a_match_reason_is_what_the_page_shows_never_the_scoring():
+    checks = {"requirements": [
+        {"requirement": "Illinois", "met": "yes", "evidence": "Based in Urbana, Illinois"},
+        {"requirement": "clean hydrogen", "met": "yes", "evidence": "enable a hydrogen economy"},
+        {"requirement": "electrolysis", "met": "unclear", "evidence": "not stated"}]}
+    assert _why_it_matches({"request_checks": checks}) == "Based in Urbana, Illinois; enable a hydrogen economy"
+    assert _why_it_matches({"match_reason": "Runs a pilot.", "request_checks": checks}) == "Runs a pilot."
+    assert _why_it_matches({}) is None
 
 
 def test_the_searches_made_are_kept_whatever_their_shape():
