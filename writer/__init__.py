@@ -6,10 +6,11 @@ rule 1). Each change is one transaction with who made it named: a person's accou
 (``Who.person``) or an agent by name (``Who.named_agent``).
 
 Today: the Ecosystem Directory's buttons (``writer.directory``), Explore and Map's Save
-(``writer.save``) and Review Results' decisions (``writer.review``). Data Feed and the
-agents come next.
+(``writer.save``), Review Results' decisions (``writer.review``), the agents' cards
+(``writer.agent``) and the removal of deleted records after 30 days (``writer.purge``).
 """
 from ._core import NotAllowed, NotFound, Who, WriterError, change, washington_dc
-from . import agent, directory, review, save
+from . import agent, directory, purge, review, save
 
-__all__ = ["Who", "WriterError", "NotFound", "NotAllowed", "change", "washington_dc", "agent", "directory", "review", "save"]
+__all__ = ["Who", "WriterError", "NotFound", "NotAllowed", "change", "washington_dc", "agent", "directory", "purge", "review",
+           "save"]

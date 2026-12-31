@@ -16,6 +16,10 @@ the next run, because each run takes everything that is due.
 
 The same job can instead run as an external cron (Render Cron Job) with
 ``python -m agents.review.purge --live``; see docs/ACCOUNTS_ACTIVATION.md.
+
+On the new database (31 Dec 2026) the job is the writer's own (``writer.purge``), run inside
+this server (``new_database_job``); the timer, the modes and the audit entry are the same. By
+hand: ``python -m scripts.remove_deleted_records``.
 """
 
 from __future__ import annotations
@@ -48,13 +52,26 @@ def _hours(name: str, default: float) -> float:
         return default
 
 
-class PurgeScheduler:
-    """Runs the backend cleanup once a day in a background thread."""
+def new_database_job(live: bool) -> dict:
+    """The writer's removal job on the database this server runs on."""
+    from src import db
+    from writer import purge
 
-    def __init__(self, *, bridge, store=None, mode: str | None = None,
+    def connect():
+        return db.connect_resilient(db.psycopg_database_url(db.DATABASE_URL), connect_timeout=30, autocommit=True)
+    return purge.run(connect, live=live)
+
+
+class PurgeScheduler:
+    """Runs the cleanup once a day in a background thread: ``job(live)`` when given (the new
+    database), otherwise the backend's own command."""
+
+    def __init__(self, *, bridge=None, job: Callable[[bool], dict] | None = None, store=None,
+                 mode: str | None = None,
                  run_command: Callable[..., Any] = subprocess.run,
                  interval_hours: float | None = None, first_delay_minutes: float | None = None):
         self.bridge = bridge                  # AdmissionBridge: backend folder, interpreter, database
+        self.job = job
         self.store = store                    # AccountStore, for the audit entry and the hidden cache
         self.mode = mode or purge_mode()
         self._run = run_command
@@ -72,6 +89,13 @@ class PurgeScheduler:
         live = self.mode == "live"
         if self.mode == "off":
             return {"skipped": "GHUS_PURGE_MODE is off"}
+        if self.job is not None:
+            try:
+                report = self.job(live)
+            except Exception as exc:  # noqa: BLE001 - the next run takes everything that is due
+                logger.exception("The cleanup could not run")          # the audit entry is kept for ever:
+                report = {"live": live, "error": f"The cleanup could not run ({type(exc).__name__})."}
+            return self._done(report, live)
         if not self.bridge.configured:
             report = {"live": live, "error": "Review's decision writer is not configured on this server."}
             self._audit(report)
@@ -96,9 +120,13 @@ class PurgeScheduler:
                 report = {"live": live, "error": (tail[-1] if tail else f"exit code {completed.returncode}")[:400]}
         except (OSError, subprocess.TimeoutExpired) as exc:
             report = {"live": live, "error": f"{type(exc).__name__}: {exc}"[:400]}
+        return self._done(report, live)
+
+    def _done(self, report: dict, live: bool) -> dict:
         self.last_report = report
         self._audit(report)
-        if live and (report.get("outcomes") or {}).get("purged") and self.store is not None:
+        outcomes = report.get("outcomes") or {}
+        if live and (outcomes.get("purged") or outcomes.get("removed")) and self.store is not None:
             self.store.forget_hidden()
         return report
 

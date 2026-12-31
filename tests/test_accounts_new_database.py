@@ -332,6 +332,43 @@ def test_owners_that_cannot_be_read_refuse_rather_than_show_everyone(world, monk
     assert a.get("/api/maps").status_code == 503
 
 
+def test_nothing_the_site_wrote_about_a_person_outlives_their_removal(world):
+    """Through the real routes: the audit and the owner's notices are written there, not by the
+    writer (tests/test_remove_deleted_records.py covers the rest)."""
+    from writer import purge
+    ana, bob = member(world, "editor", "Ana Owner"), member(world, "editor", "Bob Deleter")
+    t = uuid.uuid4().hex[:8]
+    record, name = add_record(ana, name=f"Quillon Vantreight{t}", record_type="person", email=f"{t}@lab.example")
+    a, b = signed_in(world, ana), signed_in(world, bob)
+    for step, body in (("edit", {"changes": {"title": f"Dean {t}"}}), ("park", {"reason": f"ask {name}"}),
+                       ("verify", {"verified": False, "rejection_reason": f"{name} left"}),
+                       ("delete", {"reason": f"{name} asked us to"})):
+        answer = b.post(f"/api/browse/people/{record}/{step}", json={**body, "confirm": True}, headers=H)
+        assert answer.status_code == 200, (step, answer.text)
+    about = "SELECT count(*) FROM directory.notification WHERE user_id = %s AND body LIKE %s"
+    assert sql(about, ana.id, f"%{name}%")[0][0] == 2                     # the reasons, told to the owner
+    assert sql("SELECT count(*) FROM directory.audit WHERE detail::text LIKE %s", f"%{t}%") == [(0,)]
+    entries = sql("SELECT count(*) FROM directory.audit WHERE detail->>'entity_id' = %s", record)[0][0]
+    assert entries >= 4                                                   # who did what is still there
+    sql("UPDATE directory.record SET purge_after = now() - interval '1 second' WHERE record_id = %s", record)
+    with psycopg.connect(URL, autocommit=True) as conn:
+        assert purge.remove(conn, record, live=True)["outcome"] == "removed"
+    for table in (r[0] for r in sql("SELECT relname FROM pg_class WHERE relnamespace = 'directory'::regnamespace "
+                                    "AND relkind = 'r'")):
+        assert sql(f"SELECT count(*) FROM directory.{table} x WHERE x::text LIKE %s", f"%{t}%") == [(0,)], table
+    assert a.get("/api/account/notifications").json()["items"] == []
+    # The history pages still open, and restoring is refused.
+    trail = a.get(f"/api/account/record-trail?entity_type=person&entity_id={record}")
+    assert trail.status_code in (200, 404) and name not in trail.text
+    deletion = sql("SELECT decision_id::text FROM directory.decision WHERE record_id = %s AND action = 'Delete'", record)
+    refused = b.post(f"/api/review/deleted/{deletion[0][0]}/restore", json={"confirm": True}, headers=H)
+    assert refused.status_code in (404, 409) and name not in refused.text
+    admin = signed_in(world, member(world, "admin"))
+    for page in ("/api/review/deleted", "/api/review/candidates?limit=50", "/api/admin/audit"):
+        answer = admin.get(page)
+        assert answer.status_code == 200 and t not in answer.text, page
+
+
 # ------------------------------------------------------------------------- Delete and Restore
 @pytest.mark.parametrize("kind, record_type, columns", [
     ("actors", "organization", {"city": "Reno", "state": "NV"}), ("events", "event", {}),

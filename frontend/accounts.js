@@ -497,7 +497,8 @@ export function createAccountPages({html, useState, useEffect}) {
           <option value="browse.">Directory changes</option><option value="map.">Maps</option>
           <option value="discovery.">Requests</option><option value="datafeed.">Imports</option>
           <option value="user.">User management</option><option value="invitation.">Invitations</option>
-          <option value="auth.">Sign-ins</option><option value="access.">Refused attempts</option></select></label></div>
+          <option value="auth.">Sign-ins</option><option value="access.">Refused attempts</option>
+          <option value="cleanup.">Permanent removals</option></select></label></div>
       ${error && html`<div class="whynot" role="alert">${error}</div>`}
       <div class="card pad" style=${{marginTop: "14px", overflowX: "auto"}}>
         ${!entries ? html`<p class="hint">Loading…</p>` : entries.length === 0 ? html`<p class="hint">Nothing recorded.</p>`
@@ -609,7 +610,10 @@ function activityWords(entry) {
     "admin.bootstrap_invited": "Invited the first administrator", "upload.create": "Uploaded a file",
     "user.role_changed": "Changed a role", "user.deactivated": "Deactivated an account",
     "user.activated": "Activated an account", "profile.updated": "Updated their profile",
-    "auth.password_changed": "Changed their password"})[a] || plainAction(a);
+    "auth.password_changed": "Changed their password",
+    "cleanup.removed": "Removed a deleted record for good",
+    "cleanup.purge": entry.detail?.mode === "dry-run" ? "Checked which deleted records are due" :
+      "Ran the daily removal of deleted records"})[a] || plainAction(a);
 }
 
 const STEP_WORDS = {run: "Ran", pause: "Paused", resume: "Resumed", cancel: "Cancelled"};
@@ -621,7 +625,7 @@ export function plainAction(code) {
 }
 
 const TYPE_WORDS = {actor: "Organization", person: "Person", event: "Event", hub: "Hub", request: "Request",
-  map: "Map", import: "Import", review_candidate: "Review item"};
+  map: "Map", import: "Import", review_candidate: "Review item", deletion: "Deleted records"};
 const ORIGIN_WORDS = {created: "Created", imported: "Imported", discovered: "Verified from discovery",
   mapped: "Saved from a map", requested: "Requested"};
 const DECISION_WORDS = {new: "Verified as a new record", same_existing: "Verified as an existing record",

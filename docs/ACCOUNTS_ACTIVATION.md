@@ -179,8 +179,19 @@ and 007 hold their tables and rules). What the switch still needs, in this order
 4. **The team**: one administrator is already there (8 Dec), so step 6 is not needed. Invite the
    others from Users; each chooses a password. Their old passwords and ids are not copied, and
    nothing in the new database names the old ids.
-5. Leave `GHUS_PURGE_MODE=off`: removing deleted records for good is not built for the new
-   database. They stay hidden, and nobody can restore them after 30 days.
+5. **Removing deleted records for good after 30 days** (built 31 Dec 2026, `writer/purge.py`).
+   Off until switched on: they stay hidden, and nobody can restore them after 30 days. To
+   switch it on, in this order:
+   1. Migration 020 applied to the new database (approval, fresh backup, ledger). Without it
+      the job says so and removes nothing. `check_accounts_config` shows whether it is ready.
+   2. `GHUS_PURGE_MODE=dry-run`, restart. Each day (first run 10 minutes after start) Audit
+      History gets one entry with what would be removed. By hand, in the Shell:
+      `python -m scripts.remove_deleted_records` (dry by default).
+   3. `GHUS_PURGE_MODE=live`, restart, once a dry run shows no `blocked` or `error`. Each
+      removal is one line in Audit History. By hand: `--live --expect N`, N being the number
+      the dry run gave. `off` stops it at any time.
+   What goes and what stays is written at the top of `writer/purge.py`. Section 9's own
+   commands (`agents.review.purge`) are the live platform's.
 
 ## Health checks and monitoring
 

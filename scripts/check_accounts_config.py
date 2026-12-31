@@ -75,6 +75,12 @@ def main() -> int:
         with store.connect() as conn:
             found = conn.execute("SELECT to_regclass(%s) IS NOT NULL", (table,)).fetchone()[0]
         print(f"{'ok ' if found else '-- '} record deletion {'applied' if found else 'not applied'}")
+        if DATABASE_SCHEMA == "directory":
+            from psycopg.rows import dict_row
+            from writer import purge as removal
+            with store.connect() as conn, conn.cursor(row_factory=dict_row) as cur:
+                reason = removal.not_ready(cur)
+            print(f"{'-- ' if reason else 'ok '} removal for good after 30 days: {reason or 'ready'}")
     except Exception:
         pass
     purge = os.environ.get("GHUS_PURGE_MODE", "off") or "off"

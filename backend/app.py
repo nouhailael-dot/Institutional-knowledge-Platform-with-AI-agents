@@ -193,14 +193,13 @@ def _start_purge_scheduler():
     from backend.purge_scheduler import PurgeScheduler, purge_mode
     if purge_mode() == "off" or not accounts_routes.accounts_enabled():
         return None
-    if on_new_database():
-        # agents.review.purge knows the live platform's tables only. On the new database a
-        # deleted record stays hidden and restorable until its own removal job is built.
-        logger.warning("GHUS_PURGE_MODE is on, but permanent removal is not built for the new database: "
-                       "deleted records stay hidden and nothing is removed for good.")
-        return None
     try:
-        scheduler = PurgeScheduler(bridge=review_admission_bridge(), store=accounts_routes.accounts_store())
+        store = accounts_routes.accounts_store()
+        if on_new_database():                       # the writer's own job (31 Dec 2026)
+            from backend.purge_scheduler import new_database_job
+            scheduler = PurgeScheduler(job=new_database_job, store=store)
+        else:
+            scheduler = PurgeScheduler(bridge=review_admission_bridge(), store=store)
         scheduler.start()
         return scheduler
     except Exception:  # noqa: BLE001 - the server runs without the cleanup; the log says so
@@ -755,6 +754,13 @@ def _lists_read_again() -> None:
         accounts_store().forget_hidden()            # a restored record shows at once
 
 
+def _audited_reason(kind: str, reason: str) -> str | None:
+    """The reason as the audit may keep it. The audit can never be changed, and a reason typed
+    about a person can name them: theirs stays with the decision, which is blanked when the
+    person is removed for good (writer/purge.py)."""
+    return None if kind == "people" else reason.strip()[:500] or None
+
+
 def _tell_owner(kind: str, record_id: str, outcome: dict, what: str, *, body: str, key: str,
                 link: str = "browse") -> None:
     """Tell whoever brought a record in that someone else acted on it (back with the accounts
@@ -836,7 +842,7 @@ def directory_verify(kind: str, record_id: str, payload: DirectoryVerification):
     if payload.confirm is not True:
         raise HTTPException(status_code=400, detail="Confirm the decision first.")
     outcome = _writer_call(dw.verify, record_id, verified=payload.verified, reason=reason[:500])
-    activity.note(result=outcome["status"], decision=outcome["current_status"], reason=reason[:500] or None)
+    activity.note(result=outcome["status"], decision=outcome["current_status"], reason=_audited_reason(kind, reason))
     _tell_owner(kind, record_id, outcome, "verified" if payload.verified else "rejected",
                 body="" if payload.verified else f"Reason: {reason[:200]}",
                 key=f"decision:{record_id}:{time.time_ns()}")
@@ -859,7 +865,7 @@ def directory_park(kind: str, record_id: str, payload: DirectoryPark):
         raise HTTPException(status_code=400, detail="Confirm the decision first.")
     reason = " ".join(payload.reason.split())[:500]
     outcome = _writer_call(dw.park, record_id, reason)
-    activity.note(result=outcome["status"], decision="parked", reason=reason or None)
+    activity.note(result=outcome["status"], decision="parked", reason=_audited_reason(kind, reason))
     _lists_read_again()
     return outcome
 
@@ -880,7 +886,7 @@ def directory_delete(kind: str, record_id: str, payload: RecordDeletion):
     # A person's name stays out of the permanent audit history.
     activity.note(record_name=None if kind == "people" else outcome.get("name"),
                   deletion_id=outcome["deletion_id"], purge_after=outcome.get("purge_after"),
-                  reason=payload.reason.strip() or None)
+                  reason=_audited_reason(kind, payload.reason))
     _tell_owner(kind, record_id, outcome, "deleted", key=f"deleted:{outcome['deletion_id']}",
                 body=f"It can be restored for {dw.buttons.KEEP_DELETED_DAYS} days by whoever deleted it."
                      + (f" Reason: {payload.reason.strip()[:200]}" if payload.reason.strip() else ""))
@@ -2210,7 +2216,8 @@ def review_candidate_approve(candidate_id: str, payload: ReviewDecisionRequest):
 
 @app.post("/api/review/candidates/{candidate_id}/reject")
 def review_candidate_reject(candidate_id: str, payload: ReviewRejectionRequest):
-    activity.note(decision="reject", reason=payload.rejection_reason)
+    # On the new database the decision keeps the reason: a card can be about a person (_audited_reason).
+    activity.note(decision="reject", reason=None if on_new_database() else payload.rejection_reason)
     if on_new_database():
         from src.review import directory_review
         return _new_review(directory_review.decide, candidate_id, decision_kind="reject",
