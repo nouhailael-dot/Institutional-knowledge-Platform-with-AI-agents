@@ -17,8 +17,8 @@ agent, backend), **G** a GHUS decision.
   - Ask's index: text refreshed 14 Dec (Ismail), embeddings still to rebuild
   - the origin labels on the page
   - the Data Feed storage key on the server
-- **New 14 Dec:** Washington DC (migration 017, Ismail) merged but not applied, and decided
-  without Nouhaila; who applies migrations to the new project is still to agree.
+- **14 Dec, applied 31 Dec:** Washington DC (migration 017, Ismail), decided without Nouhaila;
+  who applies migrations to the new project is still to agree.
 - **Still open from 11 Dec:** the writer tests' leftover sectors in the test database.
 ---
 
@@ -401,8 +401,9 @@ organizations 75 light + 37 deep, events 27, people 18). Found while starting th
 - [ ] **4 Dec 2026** - The Directory's lists open their own connection (`src/browse.py`
       `_readonly`, `BROWSE_DATABASE_URL`), so they do not get `DATABASE_SCHEMA`: fix with the
       Directory page. N
-- [ ] **4 Dec 2026** - Ask's cost per signed-in user is recorded through the accounts tables,
+- [x] **4 Dec 2026** - Ask's cost per signed-in user is recorded through the accounts tables,
       not yet on the new database; Ask answers, the cost is not recorded until accounts move. N
+      *Done: every AI call of a question is a row of `usage` with who asked (8 and 30 Dec).*
 - [ ] **4 Dec 2026** - Two platform tests already fail on `main` (checked on a clean copy):
       `test_review_runs.py::test_every_actor_review_kind_the_database_allows_reaches_the_screen`,
       and `test_discovery_bridge.py::test_plan_and_check_never_set_the_write_switch_and_only_apply_does`
@@ -561,12 +562,14 @@ or only part of one:
 - [x] **8 Dec 2026** - **Bug in the new project (004 applied 4 Dec)**: the name rule reads
       `name`, but `person` has `full_name`, so adding or editing any person fails. Fix drafted
       as migration 008, tested locally. Applied 8 Dec. N
-- [ ] **8 Dec 2026** - The Directory's buttons need a signed-in account, but signing in still
+- [x] **8 Dec 2026** - The Directory's buttons need a signed-in account, but signing in still
       reads the old accounts tables (`compass.user_profile`), which the new database does not
       have: on the new database nobody can use the buttons until accounts move to
       `directory.app_user`. N
-- [ ] **8 Dec 2026** - Owner notifications from the Directory buttons are off on the new
+      *Done 31 Dec: accounts read `directory.app_user`.*
+- [x] **8 Dec 2026** - Owner notifications from the Directory buttons are off on the new
       database (they read the old accounts tables); back with the accounts move. N
+      *Back 31 Dec.*
 - [ ] **8 Dec 2026** - With individual accounts off, the record page offers "Delete" as Remove
       from the Directory (no 30 days, no Pending Deletion), and there is no button to restore a
       removed record: the 30-day Delete only shows once sign-in is on. N
@@ -677,10 +680,11 @@ or only part of one:
       *Done 14 Dec: only the card's own sector is suggested; with none, the confirm step at Verify opens on "No sector for now".*
 - [ ] **14 Dec 2026** - Washington DC was decided by Ismail alone, twice in one day (13:22 "a city with no
       state", 14:46 "keeps the state DC"), on the new database, which is Nouhaila's build. To agree together. N + I
-- [ ] **14 Dec 2026** - Migration 017 (Washington DC) is written and merged into `new-database` but not applied.
+- [x] **14 Dec 2026** - Migration 017 (Washington DC) is written and merged into `new-database` but not applied.
       The test database already has it (18 migrations); the new project does not. It needs a yes, a backup, and
       an agreement on who applies it (after the double apply of 013). N + I
       What 017 does, line by line, and how it was tested: `docs/NOTE_MIGRATION_017.md` (Ismail, 14 Dec).
+      *Applied 31 Dec by Ismail, after a backup.*
 - [ ] **15 Dec 2026** - Agent optimization merged into `new-database` (merge e38b56d): new agent models, the one duplicate rule on the new tables, Complete and Update for organizations. See `docs/NOTE_AGENT_MERGE_2026-12-15.md` (Ismail). N
 - [ ] **14 Dec 2026** - Ismail refreshed Ask's index text on the new project on 14 Dec without telling Nouhaila
       first (search text only, no records). N + I

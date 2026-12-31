@@ -210,6 +210,10 @@ def restore_deleted(conn, who: Who, record_id: str) -> dict:
     with change(conn, who) as cur:
         require_permission(cur, who, "records.delete_permanent")
         record = lock_record(cur, record_id, deleted=True)
+        cur.execute("SELECT purge_after <= now() AS over FROM directory.record WHERE record_id = %s",
+                    (record["record_id"],))
+        if cur.fetchone()["over"]:                          # the promise made when it was deleted
+            raise WriterError(f"The {KEEP_DELETED_DAYS} days are over: this record can no longer be restored.")
         cur.execute(
             """UPDATE directory.record SET deleted_at = NULL, deleted_by = NULL
                 WHERE record_id = %s""", (record["record_id"],))

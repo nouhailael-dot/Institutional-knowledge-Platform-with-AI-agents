@@ -38,7 +38,7 @@ from backend.access import FAILURES, SECURITY_HEADERS, UNSAFE_METHODS, same_orig
 from src.accounts import activity, personal
 from src.accounts.permissions import (PUBLIC, SIGNED_IN, audit_entity, audit_name, permission_for,
                                       rule_for)
-from src.accounts.store import Account, AccountsStore
+from src.accounts.store import Account, AccountsStore, open_store
 from src.accounts.supabase_auth import AuthError, AuthSettings, SupabaseAuth
 from src.accounts.tokens import InvalidToken, sign, unsign
 from src.identity import signed_in_as
@@ -74,7 +74,7 @@ def auth_service() -> SupabaseAuth:
 
 def accounts_store() -> AccountsStore:
     if "store" not in _services:
-        _services["store"] = AccountsStore()
+        _services["store"] = open_store()
     return _services["store"]  # type: ignore[return-value]
 
 

@@ -347,7 +347,7 @@ the Dashboard shows the whole cost for the first time.
 | Review Results | New records and possible duplicates **done** (9 Dec) | the four agent card kinds, with the agents |
 | Data Feed | Matching **done** | the writer, `stage_import` and Light Pull writing the new tables, two `run_item` outcomes, where the files go |
 | Dashboard | **Done** (8 Dec) | - |
-| Accounts | To do | accounts in the new project (`compass` -> `app_user`, `role`, `notification`, `audit`, `usage`) |
+| Accounts | **Done** (31 Dec) | the team's own accounts in the new project (see `docs/ACCOUNTS_ACTIVATION.md`, "On the new database") |
 
 **Three places outside the database, all to end:** the maps' SQLite file, Review's SQLite
 store, and the files on disk (Monitor's checks, Data Feed's originals and lists). Render

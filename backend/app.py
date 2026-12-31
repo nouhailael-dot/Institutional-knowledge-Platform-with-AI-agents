@@ -193,6 +193,12 @@ def _start_purge_scheduler():
     from backend.purge_scheduler import PurgeScheduler, purge_mode
     if purge_mode() == "off" or not accounts_routes.accounts_enabled():
         return None
+    if on_new_database():
+        # agents.review.purge knows the live platform's tables only. On the new database a
+        # deleted record stays hidden and restorable until its own removal job is built.
+        logger.warning("GHUS_PURGE_MODE is on, but permanent removal is not built for the new database: "
+                       "deleted records stay hidden and nothing is removed for good.")
+        return None
     try:
         scheduler = PurgeScheduler(bridge=review_admission_bridge(), store=accounts_routes.accounts_store())
         scheduler.start()
@@ -744,6 +750,18 @@ def _writer_call(call, *args, **kwargs) -> dict:
 def _lists_read_again() -> None:
     for cached in (_actors, _hubs, _events, _people):
         cached.cache_clear()
+    if _accounts_on():
+        from backend.accounts_routes import accounts_store
+        accounts_store().forget_hidden()            # a restored record shows at once
+
+
+def _tell_owner(kind: str, record_id: str, outcome: dict, what: str, *, body: str, key: str,
+                link: str = "browse") -> None:
+    """Tell whoever brought a record in that someone else acted on it (back with the accounts
+    move, 31 Dec 2026). Never a person's name: only that it is a person's record."""
+    name = "A person" if kind == "people" else f"'{outcome.get('name') or 'A record'}'"
+    activity.notify_owner(dw.PAGE_TYPE[dw.KINDS[kind]], record_id, title=f"{name} you brought in was {what}",
+                          body=f"By {current_user()}. {body}".strip(), key=key, link=link)
 
 
 class DirectoryDecision(BaseModel):
@@ -760,6 +778,8 @@ def directory_remove(actor_id: str, payload: DirectoryDecision):
         raise HTTPException(status_code=400, detail="Confirm the removal first.")
     outcome = _writer_call(dw.remove, actor_id, reason[:500])
     activity.note(reason=reason[:500], result=outcome["status"])
+    _tell_owner("actors", actor_id, outcome, "removed from the Directory", body=f"Reason: {reason[:200]}",
+                key=f"removed:{actor_id}:{time.time_ns()}")
     _lists_read_again()
     return outcome
 
@@ -789,6 +809,9 @@ def directory_edit(kind: str, record_id: str, payload: DirectoryEdit):
         raise HTTPException(status_code=400, detail="Nothing to save: no field was changed.")
     outcome = _writer_call(dw.edit, kind, record_id, payload.changes, payload.ghus_notes)
     activity.note(changed=outcome.get("changed"), result=outcome["status"])
+    if outcome.get("changed"):
+        _tell_owner(kind, record_id, outcome, "edited", body=f"Changed: {', '.join(outcome['changed'])}.",
+                    key=f"edit:{record_id}:{time.time_ns()}")
     _lists_read_again()
     return outcome
 
@@ -814,6 +837,9 @@ def directory_verify(kind: str, record_id: str, payload: DirectoryVerification):
         raise HTTPException(status_code=400, detail="Confirm the decision first.")
     outcome = _writer_call(dw.verify, record_id, verified=payload.verified, reason=reason[:500])
     activity.note(result=outcome["status"], decision=outcome["current_status"], reason=reason[:500] or None)
+    _tell_owner(kind, record_id, outcome, "verified" if payload.verified else "rejected",
+                body="" if payload.verified else f"Reason: {reason[:200]}",
+                key=f"decision:{record_id}:{time.time_ns()}")
     _lists_read_again()
     return outcome
 
@@ -855,6 +881,9 @@ def directory_delete(kind: str, record_id: str, payload: RecordDeletion):
     activity.note(record_name=None if kind == "people" else outcome.get("name"),
                   deletion_id=outcome["deletion_id"], purge_after=outcome.get("purge_after"),
                   reason=payload.reason.strip() or None)
+    _tell_owner(kind, record_id, outcome, "deleted", key=f"deleted:{outcome['deletion_id']}",
+                body=f"It can be restored for {dw.buttons.KEEP_DELETED_DAYS} days by whoever deleted it."
+                     + (f" Reason: {payload.reason.strip()[:200]}" if payload.reason.strip() else ""))
     _lists_read_again()
     return outcome
 
@@ -2811,6 +2840,8 @@ REVIEW_ACTIONS = ("review.", "map.save", "map.review", "browse.", "datafeed.prev
 # is copied. One's own usage needs usage.view_own; everyone's, usage.view_all.
 def _usage_ops(store):
     from src.accounts import usage
+    if on_new_database():
+        return usage.operations(store), True            # maps are in ``usage`` like every AI call
     try:
         with map_store().connect() as map_db:
             return usage.operations(store, map_db), map_db_ok(map_db)
@@ -2883,6 +2914,8 @@ def admin_usage(since: str | None = None, until: str | None = None, user_id: str
     ops, map_ok = _usage_ops(store)
     chosen = usage.filtered(ops, **filters)
     try:
+        if on_new_database():
+            raise LookupError("one ledger")             # no separate map ledger to add
         with map_store().connect() as map_db:
             reconciliation = usage.reconcile(store, ops, map_db)
     except Exception:
@@ -2974,7 +3007,7 @@ def account_notifications_read_all():
 
 
 @app.post("/api/account/notifications/{notification_id}/read")
-def account_notification_read(notification_id: int):
+def account_notification_read(notification_id: str):
     store, me = _accounts_or_none()
     if me is None:
         raise HTTPException(status_code=401, detail="Sign in first.")

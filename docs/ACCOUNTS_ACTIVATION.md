@@ -163,6 +163,25 @@ password reset, role change and deactivation (also blocked in Supabase Auth), se
 people at once, backend authorization, cookie flags (HttpOnly, Secure behind HTTPS,
 SameSite=Lax) and recovery of a forgotten password.
 
+## On the new database (31 Dec 2026)
+
+The code is ready: with `DATABASE_SCHEMA=directory` the server reads accounts from
+`directory.app_user` and `directory.role`, and migrations 700 and 710 are not needed (002, 004
+and 007 hold their tables and rules). What the switch still needs, in this order:
+
+1. **Supabase Auth of the new project**: steps 1 and 2 above again (site URL, redirect URLs, the
+   two email templates, the SMTP sender). They belong to the project, so the live one's do not
+   carry over.
+2. **Render**: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` and
+   `SUPABASE_JWT_SECRET` of the new project, changed together with `DATABASE_URL` and
+   `DATABASE_SCHEMA=directory`. `GHUS_SESSION_KEY` stays. Everyone signs in again.
+3. **`python -m scripts.check_accounts_config`** in the service Shell: every line `ok`.
+4. **The team**: one administrator is already there (8 Dec), so step 6 is not needed. Invite the
+   others from Users; each chooses a password. Their old passwords and ids are not copied, and
+   nothing in the new database names the old ids.
+5. Leave `GHUS_PURGE_MODE=off`: removing deleted records for good is not built for the new
+   database. They stay hidden, and nobody can restore them after 30 days.
+
 ## Health checks and monitoring
 
 - Render health check: `GET /api/health` (public, no database call) — unchanged.

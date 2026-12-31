@@ -1,8 +1,7 @@
 # Migration 017 - Washington DC (note for Nouhaila, 14 Dec 2026)
 
-**Status:** written and pushed to `new-database`, **not applied** to the new project.
-Nothing happens to the new project until we agree who applies it. It needs a fresh backup
-first, and gets a row in `directory.migration_ledger` like 000-016.
+**Status:** **applied** to the new project on 31 Dec 2026 (Ismail), after a fresh backup, and
+recorded in `directory.migration_ledger`.
 
 Files:
 - `ghus-backend/migrations/proposed/new_database/017_washington_dc_city.sql`

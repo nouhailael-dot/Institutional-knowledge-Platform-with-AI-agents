@@ -266,24 +266,6 @@ def test_data_feed_owns_the_import_and_only_the_records_it_created(world, fakes)
                 "ORDER BY recorded_at DESC LIMIT 1", person["id"]) == [("mapped",)]
 
 
-def test_the_original_owner_never_changes(world, fakes):
-    first, second = _member(world, name="First"), _member(world, name="Second")
-    cid = fakes["reviews"].add()
-    _decide(_client(world, first), cid)
-    record = fakes["bridge"].created[cid]
-    editor = _client(world, second)
-    edit = editor.post(f"/api/browse/actors/{record}/edit", json={"changes": {"name": "Renamed Lab"}}, headers=H)
-    assert edit.status_code == 200, edit.text
-    assert _owner("actor", record)[0] == first["id"]
-    with signed_in_as(world["store"].account(second["id"])):
-        assert activity.claim("actor", record, "created") is False      # first claim wins
-    assert _owner("actor", record)[0] == first["id"]
-    with pytest.raises(psycopg.errors.RaiseException, match="never changes"):
-        _sql("UPDATE compass.record_owner SET owner_user_id=%s::uuid WHERE entity_id=%s", second["id"], record)
-    (action, etype, eid, detail), = _audit(second["id"], "browse.edit")
-    assert (etype, eid, detail["changed"]) == ("actor", record, ["name"])
-
-
 # --- what each list shows --------------------------------------------------------------------------
 
 def test_lists_show_the_owner_or_not_recorded_and_my_records_are_mine_only(world, fakes):

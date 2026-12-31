@@ -56,6 +56,16 @@ class Account:
         return self.active and permission in self.permissions
 
 
+def open_store(conninfo: str | None = None, **options) -> "AccountsStore":
+    """The accounts of the database this server runs on (31 Dec 2026): the new database's own
+    tables when DATABASE_SCHEMA is "directory", the live platform's ``compass`` ones otherwise."""
+    from src.db import DATABASE_SCHEMA
+    if DATABASE_SCHEMA == "directory":
+        from src.accounts.directory_store import DirectoryAccountsStore
+        return DirectoryAccountsStore(conninfo, **options)
+    return AccountsStore(conninfo, **options)
+
+
 # A deactivated account: its data is shown nowhere but Users (GHUS, 29 Nov 2026).
 HIDDEN_ACCOUNTS = "SELECT d.user_id FROM compass.user_profile d WHERE d.status = 'deactivated'"
 
@@ -655,12 +665,27 @@ class AccountsStore:
 
     def mark_read(self, user_id: str, notification_id: int | None = None) -> int:
         """Mark one (or every) notification of this person read. Someone else's: 0."""
+        if notification_id is not None and not str(notification_id).isdigit():
+            return 0
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute("""
                 UPDATE compass.notification SET read_at = now()
                  WHERE user_id = %s::uuid AND read_at IS NULL AND (%s::bigint IS NULL OR notification_id = %s)
             """, (user_id, notification_id, notification_id))
             return cur.rowcount
+
+    _EMAILS_SQL = """
+        SELECT n.notification_id, p.email, p.full_name, n.title, n.body, n.link, n.created_at
+          FROM compass.notification n JOIN compass.user_profile p ON p.user_id = n.user_id
+         WHERE n.email_requested AND n.emailed_at IS NULL AND p.status = 'active'
+         ORDER BY n.created_at LIMIT %s"""
+
+    def emails_waiting(self, limit: int = 100) -> list[dict]:
+        """Notifications whose owner asked for email and that were not emailed yet."""
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(self._EMAILS_SQL, (limit,))
+            keys = ("id", "to", "name", "title", "body", "link", "created_at")
+            return [dict(zip(keys, row)) for row in cur.fetchall()]
 
     # -- what a person's work is doing (Phase 4; existing tables, read only) ------------
     def _has_tables(self, cur, *names: str) -> bool:

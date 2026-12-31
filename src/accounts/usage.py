@@ -57,7 +57,10 @@ def _status_basis(status: str | None) -> str:
 
 def operations(store, map_db=None) -> list[dict]:
     """Every paid operation known to Compass, attributed and labelled. ``map_db`` is
-    an open sqlite3 connection to the map store (or None)."""
+    an open sqlite3 connection to the map store (or None). On the new database every
+    AI call is a row of ``usage`` and the store reads them itself (31 Dec 2026)."""
+    if hasattr(store, "operations"):
+        return store.operations()
     people = store.people()
     hidden = store.deactivated_ids() if hasattr(store, "deactivated_ids") else set()
     events = [e for e in store.usage_events() if e.get("user_id") not in hidden]
@@ -245,6 +248,12 @@ def reconcile(store, ops, map_db=None) -> list[dict]:
                 round(sum(o["cost_usd"] for o in part if not o["user_id"]), 6))
 
     rows = []
+    if hasattr(store, "ledger_total"):                 # the new database: one ledger holds every call
+        attributed, unattributed = sums("usage")
+        total = round(store.ledger_total(), 6)
+        return [{"ledger": "AI calls, every feature", "ledger_total_usd": total, "attributed_usd": attributed,
+                 "not_recorded_usd": unattributed,
+                 "difference_usd": round(total - attributed - unattributed, 6)}]
     ledgers = [("collection_run", "Discovery, Update and check runs",
                 round(sum(r["spent_usd"] for r in store.run_ledger()), 6)),
                ("scrape_run", "Data Feed runs", round(sum(r["cost_usd"] for r in store.datafeed_ledger()), 6))]

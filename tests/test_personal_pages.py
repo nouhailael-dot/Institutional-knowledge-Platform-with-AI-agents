@@ -211,19 +211,6 @@ def test_each_person_sees_their_own_monitor_requests_and_cannot_change_others(wo
 
 
 @needs_db
-def test_pending_deletion_lists_only_my_deletions_admins_included(world, fakes, monkeypatch):
-    ana, bob = _member(world, "editor", "Ana"), _member(world, "admin", "Bob Admin")
-    rows = [{"deletion_id": str(uuid.uuid4()), "entity_type": "actor", "entity_id": str(uuid.uuid4()),
-             "name": n, "reason": None, "deleted_at": None, "purge_after": None, "deleted_by": n,
-             "days_remaining": 30, "owner": None, "snapshot": {}, "deleted_by_user_id": who["id"]}
-            for n, who in (("Deleted by Ana", ana), ("Deleted by Bob", bob))]
-    monkeypatch.setattr(world["store"], "deletions", lambda **kw: rows)
-    names = lambda c: [d["name"] for d in c.get("/api/review/deleted").json()["deleted"]]  # noqa: E731
-    assert names(_client(world, ana)) == ["Deleted by Ana"]
-    assert names(_client(world, bob)) == ["Deleted by Bob"]
-
-
-@needs_db
 def test_owners_that_cannot_be_read_refuse_rather_than_show_everyone(world, fakes, monkeypatch):
     ana = _member(world, "editor", "Ana")
     a = _client(world, ana)

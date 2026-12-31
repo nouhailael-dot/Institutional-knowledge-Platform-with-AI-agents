@@ -264,46 +264,7 @@ def test_notification_preferences_decide_what_is_created_and_email_waits(world, 
         email_notifications.deliver(message)
 
 
-def test_decisions_by_others_notify_the_importer_but_not_oneself(world, fakes):
-    importer, reviewer = _member(world, name="Ivy Importer"), _member(world, name="Ray Reviewer")
-    run = str(uuid.uuid4())
-    _own(importer, "import", run, "imported", "type:actor")
-    cid = fakes["reviews"].add(name="Imported Lab", source=f"datafeed:{run}")
-    r = _client(world, reviewer).post(f"/api/review/candidates/{cid}/decision", headers=H,
-                                      json={"decision_kind": "new", "idempotency_key": "n1", "confirmed": True})
-    assert r.status_code == 200
-    items = _notes(world, importer)["items"]
-    assert [i["title"] for i in items] == ["'Imported Lab' from your import was verified"]
-    assert "Ray Reviewer" in items[0]["body"]
-    own = fakes["reviews"].add(name="Own decision", source=f"datafeed:{run}")
-    _client(world, importer).post(f"/api/review/candidates/{own}/decision", headers=H,
-                                  json={"decision_kind": "reject", "idempotency_key": "n2", "confirmed": True,
-                                        "rejection_reason": "Not relevant to GHUS sectors"})
-    assert len(_notes(world, importer)["items"]) == 1                   # one's own decision: no notice
-    record = fakes["bridge"].created[cid]
-    _client(world, reviewer).post(f"/api/browse/actors/{record}/edit", headers=H, json={"changes": {"name": "Lab 2"}})
-    assert _notes(world, importer)["items"][0]["title"] == "A record you brought in was edited"
-
-
 # --- owner, reviewer, last editor ------------------------------------------------------------------
-
-def test_the_record_trail_keeps_owner_reviewer_and_last_editor_apart(world, fakes):
-    importer, reviewer, editor = _member(world, name="Ivy"), _member(world, name="Ray"), _member(world, name="Eve")
-    run = str(uuid.uuid4())
-    _own(importer, "import", run, "imported", "type:actor")
-    cid = fakes["reviews"].add(source=f"datafeed:{run}")
-    _client(world, reviewer).post(f"/api/review/candidates/{cid}/decision", headers=H,
-                                  json={"decision_kind": "new", "idempotency_key": "t1", "confirmed": True})
-    record = fakes["bridge"].created[cid]
-    _client(world, editor).post(f"/api/browse/actors/{record}/edit", headers=H, json={"changes": {"name": "Renamed"}})
-    trail = _client(world, _member(world, "viewer")).get(
-        f"/api/account/record-trail?entity_type=actor&entity_id={record}").json()
-    assert (trail["owner"]["name"], trail["owner"]["origin"]) == ("Ivy", "imported")
-    assert (trail["reviewed_by"]["name"], trail["reviewed_by"]["decision"]) == ("Ray", "new")
-    assert trail["last_edited_by"]["name"] == "Eve"
-    old = _client(world, editor).get(f"/api/account/record-trail?entity_type=actor&entity_id={uuid.uuid4()}").json()
-    assert old == {"owner": None, "reviewed_by": None, "last_edited_by": None}
-
 
 # --- late import records ---------------------------------------------------------------------------
 

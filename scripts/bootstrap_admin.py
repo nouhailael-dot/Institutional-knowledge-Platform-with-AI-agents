@@ -30,10 +30,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--site (or GHUS_PUBLIC_URL) must be the https:// address of Compass")
 
     from src.accounts.bootstrap import bootstrap_admin
-    from src.accounts.store import AccountsStore
+    from src.accounts.store import open_store
     from src.accounts.supabase_auth import AuthSettings, SupabaseAuth
 
-    result = bootstrap_admin(AccountsStore(), SupabaseAuth(AuthSettings.from_env()),
+    result = bootstrap_admin(open_store(), SupabaseAuth(AuthSettings.from_env()),
                              email=args.email, full_name=args.name, confirm_email=args.confirm_email,
                              site_url=args.site.rstrip("/"), days=max(1 / 24, min(args.days, 14)),
                              live=args.live)

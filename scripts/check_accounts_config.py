@@ -49,12 +49,12 @@ def main() -> int:
     for ok, text in results:
         print(f"{'ok ' if ok else 'NO '} {text}")
     try:
-        from src.accounts.store import AccountsStore
-        store = AccountsStore()
+        from src.accounts.store import open_store
+        store = open_store()
         managers = store.active_manager_count()
         print(f"ok  accounts tables reachable; active administrators: {managers}")
     except Exception as exc:
-        print(f"NO  accounts tables not reachable ({type(exc).__name__}); is migration 700 applied?")
+        print(f"NO  accounts tables not reachable ({type(exc).__name__}); are its migrations applied (700, or 002 and 007 on the new database)?")
         results.append((False, "tables"))
     from src.accounts.supabase_auth import project_url
     url = project_url(os.environ.get("SUPABASE_URL", ""))
@@ -70,10 +70,11 @@ def main() -> int:
             print(f"NO  Supabase Auth not reachable ({type(exc).__name__})")
             results.append((False, "auth"))
     try:
-        from src.accounts.store import AccountsStore
-        with AccountsStore().connect() as conn:
-            found = conn.execute("SELECT to_regclass('compass.deleted_record') IS NOT NULL").fetchone()[0]
-        print(f"{'ok ' if found else '-- '} record deletion (migration 710) {'applied' if found else 'not applied'}")
+        from src.db import DATABASE_SCHEMA
+        table = "directory.decision" if DATABASE_SCHEMA == "directory" else "compass.deleted_record"
+        with store.connect() as conn:
+            found = conn.execute("SELECT to_regclass(%s) IS NOT NULL", (table,)).fetchone()[0]
+        print(f"{'ok ' if found else '-- '} record deletion {'applied' if found else 'not applied'}")
     except Exception:
         pass
     purge = os.environ.get("GHUS_PURGE_MODE", "off") or "off"

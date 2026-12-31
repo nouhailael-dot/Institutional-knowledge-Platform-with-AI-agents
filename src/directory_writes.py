@@ -341,10 +341,12 @@ def deletions(user_id: str) -> list[dict]:
     sql = """
         SELECT DISTINCT ON (r.record_id)
                d.decision_id, r.record_id, r.record_type, r.name, d.reason, r.deleted_at,
-               r.purge_after, u.full_name AS deleted_by, d.snapshot
+               r.purge_after, u.full_name AS deleted_by, d.snapshot,
+               CASE WHEN o.status = 'Deactivated' THEN NULL ELSE o.full_name END AS owner
           FROM directory.record r
           JOIN directory.decision d ON d.record_id = r.record_id AND d.action = 'Delete'
           LEFT JOIN directory.app_user u ON u.user_id = r.deleted_by
+          LEFT JOIN directory.app_user o ON o.user_id = r.owner_user_id
          WHERE r.deleted_at IS NOT NULL AND r.deleted_by = %s
          ORDER BY r.record_id, d.decided_at DESC"""
     now = datetime.now(timezone.utc)
@@ -362,7 +364,7 @@ def deletions(user_id: str) -> list[dict]:
             "purge_after": r["purge_after"].isoformat() if r["purge_after"] else None,
             "deleted_by": r["deleted_by"],
             "days_remaining": max(0, (r["purge_after"] - now).days) if r["purge_after"] else None,
-            "owner": None,
+            "owner": r["owner"],
             "details": {k: (v.isoformat() if isinstance(v, date) else v)
                         for k in _DETAILS if (v := row.get(k))},
             "links": {},
