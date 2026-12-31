@@ -210,3 +210,21 @@ def test_a_batch_over_the_spending_cap_is_not_sent():
                                  input_schema={"type": "object"})
     with pytest.raises(RuntimeError, match="over the"):
         client.run_pending()
+
+
+def test_one_stalled_call_never_holds_a_run_for_long(monkeypatch):
+    """31 Dec 2026: the SDK waits ten minutes a call, three times over."""
+    import anthropic
+
+    from agents.common import llm
+    from agents.discovery.search import providers
+
+    made = []
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **options: made.append(options) or object())
+    llm.ClaudeToolClient("claude-haiku-5-5")._get_client()
+    provider = object.__new__(providers.ClaudeWebSearchProvider)
+    provider.client = None
+    provider._client()
+    assert len(made) == 2 and all(o["max_retries"] == 2 for o in made)
+    assert all((o["timeout"].read, o["timeout"].connect) == (240.0, 15.0) for o in made)

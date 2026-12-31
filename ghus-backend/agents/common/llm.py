@@ -126,6 +126,21 @@ def unwrap_tool_input(answer: dict[str, Any], input_schema: Mapping[str, Any]) -
     return answer
 
 
+# One stalled call held a run for the SDK's own ten minutes, three times over: on a poor
+# connection a search of eight minutes took more than half an hour (31 Dec 2026). A call
+# that has not answered by then is tried again, then recorded against its page only.
+CALL_TIMEOUT_S = 240.0
+CONNECT_TIMEOUT_S = 15.0
+
+
+def claude_client():
+    """The Claude service, with a limit on how long one call may hold a run."""
+    import httpx
+    from anthropic import Anthropic
+
+    return Anthropic(timeout=httpx.Timeout(CALL_TIMEOUT_S, connect=CONNECT_TIMEOUT_S), max_retries=2)
+
+
 class ClaudeToolClient:
     """Thin Anthropic client wrapper for structured tool output."""
 
@@ -158,9 +173,7 @@ class ClaudeToolClient:
         if self._client is None:
             if not os.environ.get("ANTHROPIC_API_KEY"):
                 raise RuntimeError("ANTHROPIC_API_KEY is not set")
-            from anthropic import Anthropic
-
-            self._client = Anthropic()
+            self._client = claude_client()
         return self._client
 
     def extract_with_tool(

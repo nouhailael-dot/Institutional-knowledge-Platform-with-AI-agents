@@ -151,9 +151,9 @@ class ClaudeWebSearchProvider:
             return self.client
         if not os.environ.get("ANTHROPIC_API_KEY"):
             raise RuntimeError("ANTHROPIC_API_KEY is not set")
-        from anthropic import Anthropic
+        from agents.common.llm import claude_client
 
-        self.client = Anthropic()
+        self.client = claude_client()
         return self.client
 
     def _record_usage(self, response) -> None:
