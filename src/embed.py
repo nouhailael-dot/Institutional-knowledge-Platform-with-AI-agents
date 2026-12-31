@@ -48,6 +48,21 @@ def _voyageai():
     return voyageai
 
 
+# A question waits this long for its vector, then the words alone are searched (31 Dec 2026:
+# with the service not answering, a question took 75 seconds and got no answer at all).
+QUERY_TIMEOUT_SECONDS = 12
+_query_client = None
+
+
+def _get_query_client():
+    global _query_client
+    if _query_client is None:
+        if not os.environ.get("VOYAGE_API_KEY"):
+            raise RuntimeError("VOYAGE_API_KEY is not set. Add it to .env.")
+        _query_client = _voyageai().Client(timeout=QUERY_TIMEOUT_SECONDS, max_retries=1)
+    return _query_client
+
+
 def _get_client():
     global _client
     if _client is None:
@@ -60,7 +75,7 @@ def _get_client():
 def embed_texts(texts: list[str], input_type: str) -> list[list[float]]:
     """Embed a list of texts. input_type is 'document' when indexing and
     'query' when searching — Voyage optimizes the vector differently for each."""
-    client = _get_client()
+    client = _get_query_client() if input_type == "query" else _get_client()
     out: list[list[float]] = []
     for i in range(0, len(texts), BATCH):
         chunk = texts[i:i + BATCH]

@@ -14,8 +14,12 @@ the two lists with Reciprocal Rank Fusion (RRF) — a simple, robust scheme that
 needs no score calibration between the two very different scoring scales.
 """
 
+import logging
+
 from src.db import get_connection
 from src.embed import embed_texts, _to_pgvector
+
+logger = logging.getLogger(__name__)
 
 RRF_K = 60  # RRF constant; 60 is the standard default, tune against evals later
 
@@ -32,9 +36,16 @@ DOCS = """(SELECT d.record_id AS entity_id,
               AND r.status <> 'Rejected') AS docs"""
 
 
+class MeaningSearchUnavailable(RuntimeError):
+    """The service that turns a question into its vector did not answer."""
+
+
 def vector_search(question: str, limit: int = 20) -> list[dict]:
     """Semantic search: embed the question, find the nearest doc embeddings."""
-    (query_vec,) = embed_texts([question], input_type="query")
+    try:
+        (query_vec,) = embed_texts([question], input_type="query")
+    except Exception as exc:
+        raise MeaningSearchUnavailable(str(exc)) from exc
     sql = f"""
         SELECT entity_id, entity_type, name, doc_text,
                embedding <=> %s::vector AS distance
@@ -48,14 +59,18 @@ def vector_search(question: str, limit: int = 20) -> list[dict]:
         return [dict(zip(cols, row)) for row in cur.fetchall()]
 
 
-def keyword_search(question: str, limit: int = 20) -> list[dict]:
+def keyword_search(question: str, limit: int = 20, *, any_word: bool = False) -> list[dict]:
     """Lexical search over the tsvector. websearch_to_tsquery handles free text
-    (quotes, OR, minus) gracefully, so raw user questions just work."""
+    (quotes, OR, minus) gracefully, so raw user questions just work. Every word must be
+    there; ``any_word`` ranks the records holding the most of them instead."""
+    query = "websearch_to_tsquery('english', %s)"
+    if any_word:
+        query = f"nullif(replace({query}::text, ' & ', ' | '), '')::tsquery"
     sql = f"""
         SELECT entity_id, entity_type, name, doc_text,
-               ts_rank(doc_tsv, websearch_to_tsquery('english', %s)) AS rank
+               ts_rank(doc_tsv, {query}) AS rank
         FROM {DOCS}
-        WHERE doc_tsv @@ websearch_to_tsquery('english', %s)
+        WHERE doc_tsv @@ {query}
         ORDER BY rank DESC
         LIMIT %s
     """
@@ -95,9 +110,23 @@ def _rrf_fuse(lists: list[list[dict]], top_k: int) -> list[dict]:
 def retrieve(question: str, top_k: int = 10) -> list[dict]:
     """The public entry point: question -> top_k entities (hybrid).
     Each result is {entity_id, entity_type, name, doc_text, score}."""
-    vector_hits = vector_search(question, limit=20)
+    try:
+        vector_hits = vector_search(question, limit=20)
+    except MeaningSearchUnavailable as exc:
+        return _by_words_alone(question, top_k, exc)
     keyword_hits = keyword_search(question, limit=20)
     return _rrf_merge(vector_hits, keyword_hits, top_k)
+
+
+def _by_words_alone(question: str, top_k: int, why: Exception) -> list[dict]:
+    """Ask still answers when only the search by meaning is down (31 Dec 2026). A question
+    is a sentence, so the records holding the most of its words are taken. Nothing found
+    that way either: the reason is raised, never an answer that there is nothing."""
+    logger.warning("Ask searched by words alone: %s", why)
+    hits = _rrf_fuse([keyword_search(question, limit=20), keyword_search(question, limit=20, any_word=True)], top_k)
+    if not hits:
+        raise why
+    return hits
 
 
 # --- Ask with a document (fix A, 30 Nov 2026): a question like "who could we work
@@ -109,7 +138,10 @@ PASSAGE_CHARS = 2000
 
 
 def retrieve_for_document(question: str, passages: list[str], top_k: int = 10) -> list[dict]:
-    lists = [vector_search(question, limit=20), keyword_search(question, limit=20)]
+    try:
+        lists = [vector_search(question, limit=20), keyword_search(question, limit=20)]
+    except MeaningSearchUnavailable as exc:
+        return _by_words_alone(question, top_k, exc)
     for passage in [p for p in passages if p and p.strip()][:DOC_PASSAGES]:
         lists.append(vector_search(passage[:PASSAGE_CHARS], limit=20))
     return _rrf_fuse(lists, top_k)

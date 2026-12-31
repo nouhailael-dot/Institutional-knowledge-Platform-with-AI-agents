@@ -106,3 +106,48 @@ def test_the_note_reaches_the_answer_between_the_sources_and_the_question():
     text = generate._build_messages("Who?", [], "nothing matched")[0]["content"]
     assert text.index("SOURCES") < text.index("NOTE: nothing matched") < text.index("QUESTION: Who?")
     assert "NOTE" not in generate._build_messages("Who?", [])[0]["content"]
+
+
+# ------------------------------------------------------- the search by meaning is down (31 Dec 2026)
+def _down(*_args, **_kwargs):
+    raise TimeoutError("api.voyageai.com took too long to answer")
+
+
+def test_ask_searches_by_words_when_the_search_by_meaning_does_not_answer(monkeypatch):
+    from src import retrieve
+    asked = []
+
+    def words(question, limit=20, *, any_word=False):
+        asked.append(any_word)
+        return [{"entity_id": "m", "name": "MACHH2"}] if any_word else []
+
+    monkeypatch.setattr(retrieve, "embed_texts", _down)
+    monkeypatch.setattr(retrieve, "keyword_search", words)
+    for hits in (retrieve.retrieve("Who is in the Midwest hydrogen hub?"),
+                 retrieve.retrieve_for_document("Who could we work with?", ["hydrogen"])):
+        assert [h["name"] for h in hits] == ["MACHH2"]
+    assert asked == [False, True] * 2                       # every word first, then the most of them
+    monkeypatch.setattr(retrieve, "keyword_search", lambda *a, **k: [])
+    with pytest.raises(retrieve.MeaningSearchUnavailable, match="too long"):
+        retrieve.retrieve("Who is in the Midwest hydrogen hub?")   # never "there is nothing"
+
+
+def test_a_question_waits_seconds_for_its_vector_an_index_build_does_not(monkeypatch):
+    from src import embed
+    made = []
+
+    class Client:
+        def __init__(self, **options):
+            made.append(options)
+
+        def embed(self, texts, **_kwargs):
+            from types import SimpleNamespace as N
+            return N(embeddings=[[0.0]] * len(texts))
+
+    monkeypatch.setenv("VOYAGE_API_KEY", "fake")
+    monkeypatch.setattr(embed, "_client", None)
+    monkeypatch.setattr(embed, "_query_client", None)
+    monkeypatch.setattr(embed, "_voyageai", lambda: SimpleNamespace(Client=Client))
+    embed.embed_texts(["a question"], "query")
+    embed.embed_texts(["a record"], "document")
+    assert made == [{"timeout": embed.QUERY_TIMEOUT_SECONDS, "max_retries": 1}, {}]
