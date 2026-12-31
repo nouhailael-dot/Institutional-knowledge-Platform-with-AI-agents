@@ -707,9 +707,9 @@ def test_every_theme_and_event_type_pair_is_searched():
                                event_types=("conference", "summit"))
     queries, _ = request_event_queries(request, SECTORS, today=date(2026, 10, 25), max_queries=16)
     grid = [q for q in queries if "official site" not in q]
-    assert {(t, k) for t in ("water reuse", "desalination") for k in ("conference", "summit")} == {
-        (t, k) for q in grid for t in ("water reuse", "desalination") for k in ("conference", "summit")
-        if q.startswith(f"{t} {k} ")}
+    searched = ("water reuse", "desalination water")          # a single word with its sector (31 Dec 2026)
+    assert {(t, k) for t in searched for k in ("conference", "summit")} == {
+        (t, k) for q in grid for t in searched for k in ("conference", "summit") if q.startswith(f"{t} {k} ")}
 
 
 def test_a_website_with_text_after_it_still_gives_a_clean_search_domain():

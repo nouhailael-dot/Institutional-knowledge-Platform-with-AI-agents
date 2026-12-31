@@ -342,6 +342,18 @@ class DiscoveryRequest:
             names.get(code, code).lower() for code in self.sector_codes if names.get(code, code)
         ]
 
+    def search_themes(self, sectors: Sequence[Mapping[str, str]]) -> list[str]:
+        """The themes as they are searched. A single word is never searched alone: a request
+        on "clean hydrogen" and "electrolysis" brought back schools of hair-removal
+        electrolysis (31 Dec 2026). It is searched with its sector: "electrolysis energy"."""
+        themes = self.themes(sectors)
+        names = {str(s.get("code") or "").upper(): str(s.get("name") or "") for s in sectors}
+        beside = next((names[c].lower() for c in self.sector_codes if names.get(c)), "")
+        return [theme if len(theme.split()) > 1 else
+                " ".join([theme, *(w for w in beside.split() if w.casefold() not in theme.casefold()
+                                   and w.isalnum())])
+                for theme in themes]
+
     def describe(self) -> dict[str, object]:
         described: dict[str, object] = {
             "subscription_id": self.subscription_id,
@@ -383,7 +395,7 @@ def request_actor_queries(
 
     if max_queries <= 0:
         raise DiscoveryRequestError("max_queries must be positive")
-    themes = request.themes(sectors)
+    themes = request.search_themes(sectors)
     geos = request.geographies()
     # A request that names the kind of organization it wants is searched for that
     # kind only; otherwise every kind is, as before.
@@ -580,7 +592,7 @@ def request_event_queries(
     """
     if max_queries <= 0:
         raise DiscoveryRequestError("max_queries must be positive")
-    themes = request.themes(sectors)
+    themes = request.search_themes(sectors)
     if not themes:
         raise DiscoveryRequestError("a request produced no searchable theme")
     types = list(request.event_types or _DEFAULT_EVENT_TYPES)
@@ -637,7 +649,7 @@ def request_person_queries(
     """
     if max_queries <= 0:
         raise DiscoveryRequestError("max_queries must be positive")
-    themes = request.themes(sectors)
+    themes = request.search_themes(sectors)
     if not themes:
         raise DiscoveryRequestError("a request produced no searchable theme")
     roles = [request.role] if request.role else list(_DEFAULT_ROLES)

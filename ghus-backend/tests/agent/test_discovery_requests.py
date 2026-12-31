@@ -110,6 +110,19 @@ def test_without_sub_topic_terms_the_topic_name_is_searched():
     assert all("energy transition" in q for q in queries)
 
 
+def test_a_single_word_is_searched_with_its_subject_never_alone():
+    """"electrolysis" alone found hair-removal schools for a hydrogen request (31 Dec 2026)."""
+    hydrogen = DiscoveryRequest.from_subscription(_subscription(focus_terms=("clean hydrogen", "electrolysis")))
+    queries, _ = request_actor_queries(hydrogen, SECTORS, max_queries=20)
+    assert [q for q in queries if "electrolysis" in q]
+    assert all("electrolysis energy transition" in q for q in queries if "electrolysis" in q)
+    assert not any("clean hydrogen energy" in q for q in queries)     # a full topic stays as written
+    alone = DiscoveryRequest.from_subscription(_subscription(focus_terms=("electrolysis",)))
+    assert alone.search_themes(SECTORS) == ["electrolysis energy transition"]
+    agri = DiscoveryRequest.from_subscription(_subscription(sector_codes=("AGRI",), focus_terms=("agriculture",)))
+    assert agri.search_themes(SECTORS) == ["agriculture"]           # never a word twice
+
+
 def test_a_cap_trims_depth_not_whole_states():
     request = DiscoveryRequest.from_subscription(_subscription())
     queries, _ = request_actor_queries(request, SECTORS, max_queries=12)
