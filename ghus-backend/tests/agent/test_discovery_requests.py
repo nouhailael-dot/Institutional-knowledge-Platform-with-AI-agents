@@ -556,3 +556,46 @@ def test_every_sector_without_topics_is_refused():
                            "sector_codes": ["ANY"]}, codes)
     two = expand_any_sector({"title": "Irrigation", "sector_codes": ["WATER", "AGRI"]}, codes)
     assert two["sector_codes"] == ["WATER", "AGRI"]
+
+
+# ------------------------------------------- pages lost for the wrong reason (30 Dec 2026)
+
+def test_a_site_that_moved_is_read_and_a_site_left_out_stays_out():
+    """Real pages a request lost: the University of Illinois's energy institute, ASU's
+    people and the NSF institute IAIFI all answer from another address."""
+    from agents.discovery.search.phase2 import InMemoryDiscoveredDomainStore, check_redirect
+
+    domains, config = InMemoryDiscoveredDomainStore(), {"actor_blocklist_domains": ["linkedin.com"]}
+
+    def check(old, new, kind="actor"):
+        return check_redirect(old, new, entity_type=kind, config=config, domain_store=domains)
+
+    check("sustainability.illinois.edu", "isee.illinois.edu")
+    check("isearch.asu.edu", "search.asu.edu", "person")
+    check("iaifi.github.io", "iaifi.org")
+    for refused in ("linkedin.com", "www2.linkedin.com"):
+        with pytest.raises(RuntimeError, match="moved to a site the search leaves out"):
+            check("lab.example.edu", refused)
+    domains.touch("spam.example")
+    domains.rows["spam.example"]["status"] = "blocked"
+    with pytest.raises(RuntimeError, match="leaves out"):
+        check("lab.example.edu", "spam.example")
+
+
+@pytest.mark.parametrize("band, kind, expected", [
+    ("review", "group", "review"), ("auto_high", "group", "review"),       # a person decides
+    ("review", "event", "auto_low"), ("review", "person", "auto_low")])
+def test_a_partnership_or_research_group_goes_to_a_person(monkeypatch, band, kind, expected):
+    """"Midwestern Hydrogen Partnership" scored 1.00 and was thrown away as "a group, not an
+    actor", though GHUS keeps partnerships (Association / Consortium / Network)."""
+    from agents.discovery.search import phase2
+
+    class Extractor:
+        def classify(self, analysis):
+            raise RuntimeError(f"actor rubric page resolved to {kind}, not an actor")
+
+    monkeypatch.setattr(phase2, "needs_classification", lambda analysis: True)
+    kept = phase2._classify_kept([_Page("c1", "u/c1", band, 1.0, record_preview={"name": "Partnership"})],
+                                 {"c1": object()}, Extractor(), {}, {})[0]
+    assert kept.score_band == expected
+    assert ("a person decides" in kept.triage_reason) == (expected == "review")

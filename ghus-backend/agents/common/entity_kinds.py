@@ -15,13 +15,14 @@ ENTITY_KINDS = (
     "place", "other",
 )
 ENTITY_KIND_MEANINGS = (
-    "organization (a standalone organisation), unit (a department, school, centre, "
-    "institute, lab or programme office inside a larger organisation, run as its own "
-    "unit), facility (a site, station, testbed or plant run by an organisation), program "
+    "organization (a standalone organisation, or a named partnership, consortium, alliance or "
+    "network that acts under its own name), unit (a department, school, centre, "
+    "institute, lab, research group or programme office inside a larger organisation, run as "
+    "its own unit), facility (a site, station, testbed or plant run by an organisation), program "
     "(a programme, initiative, project or fund that is not an organisation), event (a "
     "conference, summit, workshop, call or programme intake bounded in time), person (a "
-    "named human being), group (several organisations, a list, a sector or a network "
-    "that is not itself an organisation), place, or other"
+    "named human being), group (a list, a sector, or several organisations with "
+    "no common name or programme of their own), place, or other"
 )
 # An entity of these kinds is a record of the directory (Architecture V2): an
 # organisation, a unit of one, or a facility.

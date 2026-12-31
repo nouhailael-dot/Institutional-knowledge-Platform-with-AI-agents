@@ -635,7 +635,7 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
     stopped, pages_note = run_stop(result)
     return {"counts": counts, "state": {"stopped": stopped, "light_pull": note,
                                         "pages_not_read": pages_note,
-                                        "queries": list(result.get("queries") or [])},
+                                        "queries": _queries(result.get("queries"))},
             "status": "Stopped" if stopped else "Finished", "entity": entity,
             "findings": {"staged": sum(1 for c in kept if _get(c, "score_band") == STRONG),
                          "review": counts["review_items"]}}
@@ -644,16 +644,27 @@ def run_find(conn, run_id: str, row: dict, *, trigger: str, config: dict, discov
 # A page that refused the reader or timed out is skipped and the run goes on: it is a
 # note, never a stop (16 Dec 2026: two such pages labelled a finished run "Stopped").
 _PAGE_FAILURES = re.compile(r"^open-web \w+ (fetch/rubric|fetch/extract) failures: \d+ page\(s\)$")
+# A request that found more than it asked for is finished, not stopped (30 Dec 2026).
+_LIMIT_REACHED = re.compile(r"^request cap: (\d+) further candidate\(s\) held back beyond (\d+)$")
+
+
+def _queries(found) -> list[str]:
+    """The searches made. The search gives them by record type; only the types' names were
+    kept ("actor"), so no run could say what it had searched for (30 Dec 2026)."""
+    if isinstance(found, dict):
+        return [q for listed in found.values() for q in listed or []]
+    return list(found or [])
 
 
 def run_stop(result) -> tuple[str | None, str | None]:
-    """(why the run stopped, pages it could not read) from the search's own report."""
+    """(why the run stopped, what to note on a finished run) from the search's own report."""
     if result.get("status") != "attention":
         return None, None
     reasons = [r.strip() for r in str(result.get("status_reason") or "").split(";") if r.strip()]
-    pages = [r for r in reasons if _PAGE_FAILURES.match(r)]
-    other = [r for r in reasons if r not in pages]
-    return ("; ".join(other) or None), ("; ".join(pages) or None)
+    notes = [r for r in reasons if _PAGE_FAILURES.match(r) or _LIMIT_REACHED.match(r)]
+    other = [r for r in reasons if r not in notes]
+    said = [_LIMIT_REACHED.sub(r"\1 more found than the request's limit of \2", r) for r in notes]
+    return ("; ".join(other) or None), ("; ".join(said) or None)
 
 
 # ------------------------------------------------------------------ one run

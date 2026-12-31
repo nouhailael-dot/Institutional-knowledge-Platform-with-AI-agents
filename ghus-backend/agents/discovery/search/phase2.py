@@ -138,6 +138,7 @@ from agents.discovery.search.person_scoring import (
     write_analysis_cache as write_person_analysis_cache,
 )
 from agents.discovery.search.triage import (
+    blocklist_domains_for_entity,
     existing_actor_count_for_candidate,
     normalized_domain,
     registrable_domain,
@@ -454,6 +455,35 @@ def _plan_fetches(
     )
 
 
+def check_redirect(candidate_domain: str, final_domain: str, *, entity_type: str,
+                   config: dict[str, object], domain_store) -> None:
+    """Refuse a page only when it moved to a site the search leaves out.
+
+    30 Dec 2026: any change of host was refused, so a request for hydrogen centers in
+    Illinois lost the state university's own energy institute (sustainability.illinois.edu
+    now opens isee.illinois.edu), as earlier runs lost ASU's people and the NSF institute
+    IAIFI (iaifi.github.io opens iaifi.org). What the page is about is judged from its
+    content afterwards, as for every other page."""
+    if final_domain == candidate_domain:
+        return
+    left_out = set(blocklist_domains_for_entity(entity_type, config))
+    if domain_store.status_for(final_domain) == "blocked" or any(
+            final_domain == site or final_domain.endswith(f".{site}") for site in left_out):
+        raise RuntimeError(f"open-web candidate moved to a site the search leaves out: "
+                           f"{candidate_domain!r} to {final_domain!r}")
+
+
+# A page judged to be a "group" that scored well: a named partnership, a consortium or a
+# research group is often called one, and GHUS keeps those (Association / Consortium /
+# Network; a university's Research Lab / Center). A person decides (30 Dec 2026).
+GROUP_FOR_REVIEW = ("It may be a partnership, a network or a research group rather than one "
+                    "organization; a person decides and sets its category.")
+
+
+def _for_a_person(exc: Exception, band: str | None) -> bool:
+    return "resolved to group" in str(exc) and band in ("auto_high", "review")
+
+
 def _collapse_candidates_by_registrable_domain(
     candidates: list[CandidateRecord],
 ) -> tuple[list[CandidateRecord], dict[str, str]]:
@@ -736,7 +766,11 @@ def _classify_kept(final, analyses, rubric_extractor, actor_context, stats, can_
         except CostLimitExceeded:
             raise
         except RuntimeError as exc:
-            if "not an actor" in str(exc):
+            if _for_a_person(exc, candidate.score_band):
+                result.append(replace(
+                    candidate, score_band="review", triage_verdict="review",
+                    triage_reason=f"{candidate.triage_reason or ''} {GROUP_FOR_REVIEW}".strip()))
+            elif "not an actor" in str(exc):
                 result.append(replace(
                     candidate, score_band="auto_low", triage_verdict="rejected",
                     triage_reason=f"The page describes something other than an organisation: {exc}",
@@ -1002,10 +1036,8 @@ def fetch_score_stage_actors(
                         stats.get("actor_official_unconfirmed", 0) or 0) + 1
                     return
             elif final_domain != candidate_domain:
-                raise RuntimeError(
-                    "open-web candidate redirected across domains after admission: "
-                    f"{candidate_domain!r} to {final_domain!r}"
-                )
+                check_redirect(candidate_domain, final_domain, entity_type="actor", config=config,
+                               domain_store=domain_store)
             domain_store.touch(final_domain)
             stats["pages_fetched"] += 1
             domain_store.add_counts(final_domain, pages_fetched=1)
@@ -1138,7 +1170,9 @@ def fetch_score_stage_actors(
                 except CostLimitExceeded:
                     raise
                 except Exception as exc:  # noqa: BLE001 - one page must not stop the run
-                    if "not an actor" in str(exc):
+                    if _for_a_person(exc, band):
+                        band, reasons = "review", (*reasons, GROUP_FOR_REVIEW)
+                    elif "not an actor" in str(exc):
                         band = "auto_low"
                         reasons = (*reasons, (f"The page describes something other than an "
                                               f"organisation: {exc}"))
@@ -1750,11 +1784,8 @@ def fetch_score_stage_events(
             final_domain = normalized_domain(doc.url)
             if not final_domain:
                 raise RuntimeError(f"fetched open-web page has invalid final URL {doc.url!r}")
-            if final_domain != candidate_domain:
-                raise RuntimeError(
-                    "open-web candidate redirected across domains after admission: "
-                    f"{candidate_domain!r} to {final_domain!r}"
-                )
+            check_redirect(candidate_domain, final_domain, entity_type="event", config=config,
+                           domain_store=domain_store)
             domain_store.touch(final_domain)
             stats["pages_fetched"] += 1
             domain_store.add_counts(final_domain, pages_fetched=1)
@@ -2679,11 +2710,8 @@ def fetch_score_stage_people(
             final_domain = normalized_domain(doc.url)
             if not final_domain:
                 raise RuntimeError(f"fetched open-web page has invalid final URL {doc.url!r}")
-            if final_domain != candidate_domain:
-                raise RuntimeError(
-                    "open-web candidate redirected across domains after admission: "
-                    f"{candidate_domain!r} to {final_domain!r}"
-                )
+            check_redirect(candidate_domain, final_domain, entity_type="person", config=config,
+                           domain_store=domain_store)
             domain_store.touch(final_domain)
             stats["pages_fetched"] += 1
             domain_store.add_counts(final_domain, pages_fetched=1)
@@ -3171,11 +3199,8 @@ def fetch_extract_stage_events(
             final_domain = normalized_domain(doc.url)
             if not final_domain:
                 raise RuntimeError(f"fetched open-web page has invalid final URL {doc.url!r}")
-            if final_domain != candidate_domain:
-                raise RuntimeError(
-                    "open-web candidate redirected across domains after admission: "
-                    f"{candidate_domain!r} to {final_domain!r}"
-                )
+            check_redirect(candidate_domain, final_domain, entity_type="event", config=config,
+                           domain_store=domain_store)
             domain_store.touch(final_domain)
             stats["pages_fetched"] += 1
             domain_store.add_counts(final_domain, pages_fetched=1)

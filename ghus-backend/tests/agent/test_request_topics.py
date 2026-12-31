@@ -6,7 +6,7 @@ award" and "programs" added, which found news of government grants and lists of 
 """
 from types import SimpleNamespace
 
-from agents.collection.directory_request_runner import run_stop
+from agents.collection.directory_request_runner import _queries, run_stop
 from agents.discovery.search.discovery_request import (
     COMPANY_SUFFIXES, DiscoveryRequest, request_actor_queries)
 from agents.discovery.search.phase2 import _with_list_pages
@@ -127,3 +127,12 @@ def test_pages_that_could_not_be_read_are_a_note_not_a_stop():
     assert run_stop(both) == ("max_usd_per_run cap hit: $3.01 of $3.00",
                               "open-web actor fetch/rubric failures: 1 page(s)")
     assert run_stop({"status": "succeeded"}) == (None, None)
+    more = {"status": "attention", "status_reason": "request cap: 3 further candidate(s) held back beyond 1"}
+    assert run_stop(more) == (None, "3 more found than the request's limit of 1")     # finished
+
+
+def test_the_searches_made_are_kept_whatever_their_shape():
+    assert _queries({"actor": ["hydrogen Illinois", "electrolysis Illinois"], "event": []}) == [
+        "hydrogen Illinois", "electrolysis Illinois"]
+    assert _queries(["desalination California"]) == ["desalination California"]
+    assert _queries(None) == []
